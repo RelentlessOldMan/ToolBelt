@@ -300,7 +300,7 @@ namespace ToolBelt.Logging
                 Exception e = seen[i];
                 if (i > 0) sb.Append(System.Environment.NewLine).Append(" ---> ");
                 sb.Append(e.GetType().FullName).Append(": ");
-                try { sb.Append(e.Message); }
+                try { sb.Append(ReadMessage(e)); }
                 catch (Exception inner) { sb.Append("(its Message threw ").Append(inner.GetType().FullName).Append(')'); }
                 string? trace;
                 try { trace = e.StackTrace; }
@@ -310,6 +310,45 @@ namespace ToolBelt.Logging
             if (again) sb.Append(System.Environment.NewLine).Append(" ---> (an exception shown above appears again)");
             if (more) sb.Append(System.Environment.NewLine).Append(" ---> (more inner exceptions not shown)");
             return sb.ToString();
+        }
+
+        // AggregateException.Message (on .NET Core) holds the message of every exception inside it, read recursively: a
+        // chain of aggregates thousands deep overflowed the stack (which no catch stops), one made by reflection to contain
+        // itself never returned, and a wide or deep one was huge. Past 32 levels or 256 exceptions inside, only the
+        // aggregate's own message is read.
+        private static string ReadMessage(Exception ex)
+        {
+            if (ex is AggregateException agg && !Shallow(agg))
+                return (OwnMessage(agg) ?? agg.GetType().FullName) + " (the messages inside are nested too deeply to show)";
+            return ex.Message;
+        }
+
+        private static bool Shallow(AggregateException agg)
+        {
+            var todo = new System.Collections.Generic.Stack<(AggregateException Aggregate, int Depth)>();
+            todo.Push((agg, 0));
+            int count = 1;
+            while (todo.Count > 0)
+            {
+                var (a, depth) = todo.Pop();
+                var inner = a.InnerExceptions;
+                if (inner.Count == 0) continue;
+                count += inner.Count;
+                if (depth == 32 || count > 256) return false;
+                foreach (Exception e in inner)
+                    if (e is AggregateException nested) todo.Push((nested, depth + 1));
+            }
+            return true;
+        }
+
+        // The message the aggregate was made with, without its members' (Exception's own field, on every runtime).
+        private static string? OwnMessage(Exception ex)
+        {
+            try
+            {
+                return typeof(Exception).GetField("_message", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(ex) as string;
+            }
+            catch (Exception) { return null; }
         }
 
         /// <summary>The RFC 5424 line for an event (no framing).</summary>

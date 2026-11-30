@@ -82,7 +82,7 @@ namespace ToolBelt.Cli
                     try { cts.Cancel(); }
                     catch (ObjectDisposedException) { }   // Ctrl+C racing with RunAsync unwinding
                     // A token callback the body registered threw: out of the CancelKeyPress handler, that ended the process.
-                    catch (AggregateException ex) { TryWrite(err, "A cancellation callback failed: " + Text(ex, () => Unwrap(ex).Message)); }
+                    catch (AggregateException ex) { TryWrite(err, "A cancellation callback failed: " + Text(ex, () => ReadMessage(Unwrap(ex)))); }
                 };
                 Console.CancelKeyPress += handler;
             }
@@ -108,10 +108,10 @@ namespace ToolBelt.Cli
                 }
                 if (ex is ArgumentException)
                 {
-                    TryWrite(err, "error: " + OneLine(Text(ex, () => ex.Message)));
+                    TryWrite(err, "error: " + OneLine(Text(ex, () => ReadMessage(ex))));
                     return ExitCodes.Usage;
                 }
-                TryWrite(err, verbose ? "error: " + Text(ex, () => Describe(ex)) : $"error: {OneLine(Text(ex, () => ex.Message))} ({ex.GetType().Name})");
+                TryWrite(err, verbose ? "error: " + Text(ex, () => Describe(ex)) : $"error: {OneLine(Text(ex, () => ReadMessage(ex)))} ({ex.GetType().Name})");
                 return ExitCodes.Software;
             }
             finally
@@ -131,10 +131,40 @@ namespace ToolBelt.Cli
         {
             if (ex is AggregateException agg)
             {
-                var inner = agg.Flatten().InnerExceptions;
-                if (inner.Count == 1) return inner[0];
+                var inner = Leaves(agg, 1);
+                if (inner != null && inner.Count == 1) return inner[0];
             }
             return ex;
+        }
+
+        // The members that are not aggregates, as AggregateException.Flatten gives them (null past max). Flatten has no
+        // cycle check: an aggregate made by reflection to contain itself grew its list until memory ran out. Each
+        // aggregate is walked once.
+        private static System.Collections.Generic.List<Exception>? Leaves(AggregateException agg, int max)
+        {
+            var leaves = new System.Collections.Generic.List<Exception>();
+            var seen = new System.Collections.Generic.HashSet<AggregateException>(SameInstance.Instance);
+            var todo = new System.Collections.Generic.Stack<AggregateException>();
+            todo.Push(agg);
+            while (todo.Count > 0)
+            {
+                AggregateException a = todo.Pop();
+                if (!seen.Add(a)) continue;
+                foreach (Exception e in a.InnerExceptions)
+                {
+                    if (e is AggregateException nested) todo.Push(nested);
+                    else if (leaves.Count == max) return null;
+                    else leaves.Add(e);
+                }
+            }
+            return leaves;
+        }
+
+        private sealed class SameInstance : System.Collections.Generic.IEqualityComparer<AggregateException>
+        {
+            public static readonly SameInstance Instance = new SameInstance();
+            public bool Equals(AggregateException? x, AggregateException? y) => ReferenceEquals(x, y);
+            public int GetHashCode(AggregateException obj) => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(obj);
         }
 
         // An exception whose ToString throws (a broken override) escaped RunAsync. ToString recurses once per
@@ -182,7 +212,7 @@ namespace ToolBelt.Cli
                 Exception e = seen[i];
                 if (i > 0) sb.Append(System.Environment.NewLine).Append(" ---> ");
                 sb.Append(e.GetType().FullName).Append(": ");
-                try { sb.Append(e.Message); }
+                try { sb.Append(ReadMessage(e)); }
                 catch (Exception inner) { sb.Append("(its Message threw ").Append(inner.GetType().FullName).Append(')'); }
                 string? trace;
                 try { trace = e.StackTrace; }
@@ -192,6 +222,45 @@ namespace ToolBelt.Cli
             if (again) sb.Append(System.Environment.NewLine).Append(" ---> (an exception shown above appears again)");
             if (more) sb.Append(System.Environment.NewLine).Append(" ---> (more inner exceptions not shown)");
             return sb.ToString();
+        }
+
+        // AggregateException.Message (on .NET Core) holds the message of every exception inside it, read recursively: a
+        // chain of aggregates thousands deep overflowed the stack (which no catch stops), one made by reflection to contain
+        // itself never returned, and a wide or deep one was huge. Past 32 levels or 256 exceptions inside, only the
+        // aggregate's own message is read.
+        private static string ReadMessage(Exception ex)
+        {
+            if (ex is AggregateException agg && !Shallow(agg))
+                return (OwnMessage(agg) ?? agg.GetType().FullName) + " (the messages inside are nested too deeply to show)";
+            return ex.Message;
+        }
+
+        private static bool Shallow(AggregateException agg)
+        {
+            var todo = new System.Collections.Generic.Stack<(AggregateException Aggregate, int Depth)>();
+            todo.Push((agg, 0));
+            int count = 1;
+            while (todo.Count > 0)
+            {
+                var (a, depth) = todo.Pop();
+                var inner = a.InnerExceptions;
+                if (inner.Count == 0) continue;
+                count += inner.Count;
+                if (depth == 32 || count > 256) return false;
+                foreach (Exception e in inner)
+                    if (e is AggregateException nested) todo.Push((nested, depth + 1));
+            }
+            return true;
+        }
+
+        // The message the aggregate was made with, without its members' (Exception's own field, on every runtime).
+        private static string? OwnMessage(Exception ex)
+        {
+            try
+            {
+                return typeof(Exception).GetField("_message", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(ex) as string;
+            }
+            catch (Exception) { return null; }
         }
 
         // An exception whose Message or ToString throws escaped RunAsync, and the exit code was lost.
@@ -222,7 +291,7 @@ namespace ToolBelt.Cli
             if (ex is OperationCanceledException) return true;
             if (ex is AggregateException agg)
             {
-                var inner = agg.Flatten().InnerExceptions;
+                var inner = Leaves(agg, int.MaxValue)!;
                 if (inner.Count == 0) return false;
                 foreach (Exception e in inner)
                     if (!(e is OperationCanceledException)) return false;

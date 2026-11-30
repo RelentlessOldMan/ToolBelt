@@ -100,7 +100,7 @@ Run from the repo root in Git Bash (Windows; the satellites need net8.0-windows)
 
 The runner's filter is a case-insensitive substring, not a regex. A filter that matches nothing exits 3.
 
-Job sizes: see `docs/status.md`, "Job sizes". The full verify takes about 3 minutes.
+Job sizes: see `docs/status.md`, "Job sizes". The full verify takes about 13 minutes.
 
 ## Where things are
 

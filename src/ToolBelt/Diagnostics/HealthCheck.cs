@@ -242,90 +242,140 @@ namespace ToolBelt.Diagnostics
         private static async Task<ProbeReport> RunOneAsync(Registration reg, CancellationToken outer)
         {
             var watch = Stopwatch.StartNew();
-            using var probeCts = CancellationTokenSource.CreateLinkedTokenSource(outer);
-            using var delayCts = CancellationTokenSource.CreateLinkedTokenSource(outer);
-            // Cancelled below when the timeout wins, not by CancelAfter: its timer could lose the race to the delay (then the
-            // source was disposed with the timer pending, and the abandoned probe's token was never cancelled), and a callback
-            // the probe registered that threw on the timer's thread ended the process.
-
-            Task<ProbeResult> probeTask;
+            // Disposed when the probe is done, not when this returns: an abandoned probe still running got
+            // ObjectDisposedException from its token's WaitHandle and Register.
+            var probeCts = CancellationTokenSource.CreateLinkedTokenSource(outer);
+            bool abandoned = false;
             try
             {
-                // Started on another thread: an "async" probe that blocks before its first await would otherwise run on this
-                // thread, defeating the timeout race and holding up every probe after it. While the last start has not
-                // returned (the probe is still blocked before its first await), no new one starts, as for a synchronous
-                // probe: each check took one more pool thread, without limit. Only an abandoned start (its token
-                // cancelled) counts: two checks at once reported the other's start, merely queued, as hung.
-                var previous = Volatile.Read(ref reg.Starting);
-                if (previous != null && !previous.Item1.IsCompleted && previous.Item2.IsCancellationRequested)
-                    return new ProbeReport(reg.Name, reg.FailureStatus, "The previous run of this probe has not returned.", watch.Elapsed, false, null);
-                CancellationToken probeToken = probeCts.Token;
-                // On a thread of its own (LongRunning), not a pool thread: with the pool starved (one core), a probe that
-                // blocked held the only worker, the timeout's continuation waited behind it, and a probe hung 400 ms
-                // against a 100 ms timeout reported Healthy.
-                Task<Task<ProbeResult>> start = Task.Factory.StartNew(
-                    () => reg.Probe(probeToken) ?? throw new InvalidOperationException("The probe returned a null task."),
-                    CancellationToken.None, TaskCreationOptions.DenyChildAttach | TaskCreationOptions.LongRunning, TaskScheduler.Default);
-                Volatile.Write(ref reg.Starting, Tuple.Create(start, probeToken));
-                probeTask = start.Unwrap();
-            }
-            catch (Exception ex) when (!(ex is OperationCanceledException && outer.IsCancellationRequested))
-            {
-                // A probe that throws synchronously, before producing a task.
-                return new ProbeReport(reg.Name, reg.FailureStatus, MessageOf(ex), watch.Elapsed, false, ex);
-            }
+                using var delayCts = CancellationTokenSource.CreateLinkedTokenSource(outer);
+                // Cancelled below when the timeout wins, not by CancelAfter: its timer could lose the race to the delay (then the
+                // source was disposed with the timer pending, and the abandoned probe's token was never cancelled), and a callback
+                // the probe registered that threw on the timer's thread ended the process.
 
-            Task timeoutTask = Task.Delay(WholeMilliseconds(reg.Timeout), delayCts.Token);
-            Task winner = await Task.WhenAny(probeTask, timeoutTask).ConfigureAwait(false);
-            delayCts.Cancel(); // release the timer if the probe won
+                Task<ProbeResult> probeTask;
+                try
+                {
+                    // Started on another thread: an "async" probe that blocks before its first await would otherwise run on this
+                    // thread, defeating the timeout race and holding up every probe after it. While the last start has not
+                    // returned (the probe is still blocked before its first await), no new one starts, as for a synchronous
+                    // probe: each check took one more pool thread, without limit. Only an abandoned start (its token
+                    // cancelled) counts: two checks at once reported the other's start, merely queued, as hung.
+                    var previous = Volatile.Read(ref reg.Starting);
+                    if (previous != null && !previous.Item1.IsCompleted && previous.Item2.IsCancellationRequested)
+                        return new ProbeReport(reg.Name, reg.FailureStatus, "The previous run of this probe has not returned.", watch.Elapsed, false, null);
+                    CancellationToken probeToken = probeCts.Token;
+                    // On a thread of its own (LongRunning), not a pool thread: with the pool starved (one core), a probe that
+                    // blocked held the only worker, the timeout's continuation waited behind it, and a probe hung 400 ms
+                    // against a 100 ms timeout reported Healthy.
+                    Task<Task<ProbeResult>> start = Task.Factory.StartNew(
+                        () => reg.Probe(probeToken) ?? throw new InvalidOperationException("The probe returned a null task."),
+                        CancellationToken.None, TaskCreationOptions.DenyChildAttach | TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                    Volatile.Write(ref reg.Starting, Tuple.Create(start, probeToken));
+                    probeTask = start.Unwrap();
+                }
+                catch (Exception ex) when (!(ex is OperationCanceledException && outer.IsCancellationRequested))
+                {
+                    // A probe that throws synchronously, before producing a task.
+                    return new ProbeReport(reg.Name, reg.FailureStatus, MessageOf(ex), watch.Elapsed, false, ex);
+                }
 
-            if (winner != probeTask)
-            {
-                // A callback the probe registered may throw; the probe is abandoned, so that is dropped like its outcome.
-                try { probeCts.Cancel(); }
-                catch (AggregateException) { }
-                ObserveLater(probeTask); // abandoned either way; never let its later fault go unobserved
-                outer.ThrowIfCancellationRequested();
-                return new ProbeReport(reg.Name, reg.FailureStatus,
-                    "Timed out after " + reg.Timeout.TotalMilliseconds.ToString("0", CultureInfo.InvariantCulture) + " ms.",
-                    reg.Timeout, true, null);
-            }
+                Task timeoutTask = Task.Delay(WholeMilliseconds(reg.Timeout), delayCts.Token);
+                Task winner = await Task.WhenAny(probeTask, timeoutTask).ConfigureAwait(false);
+                delayCts.Cancel(); // release the timer if the probe won
 
-            watch.Stop();
-            try
-            {
-                ProbeResult result = await probeTask.ConfigureAwait(false);
-                return new ProbeReport(reg.Name, result.Status, result.Message, watch.Elapsed, false, null);
+                if (winner != probeTask)
+                {
+                    // A callback the probe registered may throw; the probe is abandoned, so that is dropped like its outcome.
+                    try { probeCts.Cancel(); }
+                    catch (AggregateException) { }
+                    ObserveLater(probeTask, probeCts); // abandoned either way; never let its later fault go unobserved
+                    abandoned = true;
+                    outer.ThrowIfCancellationRequested();
+                    return new ProbeReport(reg.Name, reg.FailureStatus,
+                        "Timed out after " + reg.Timeout.TotalMilliseconds.ToString("0", CultureInfo.InvariantCulture) + " ms.",
+                        reg.Timeout, true, null);
+                }
+
+                watch.Stop();
+                try
+                {
+                    ProbeResult result = await probeTask.ConfigureAwait(false);
+                    return new ProbeReport(reg.Name, result.Status, result.Message, watch.Elapsed, false, null);
+                }
+                catch (OperationCanceledException) when (outer.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (OperationCanceledException ex) when (probeCts.IsCancellationRequested)
+                {
+                    // The probe honoured its timeout token just before the race noticed — still a timeout.
+                    return new ProbeReport(reg.Name, reg.FailureStatus,
+                        "Timed out after " + reg.Timeout.TotalMilliseconds.ToString("0", CultureInfo.InvariantCulture) + " ms.",
+                        watch.Elapsed, true, ex);
+                }
+                catch (Exception ex)
+                {
+                    return new ProbeReport(reg.Name, reg.FailureStatus, MessageOf(ex), watch.Elapsed, false, ex);
+                }
             }
-            catch (OperationCanceledException) when (outer.IsCancellationRequested)
+            finally
             {
-                throw;
-            }
-            catch (OperationCanceledException ex) when (probeCts.IsCancellationRequested)
-            {
-                // The probe honoured its timeout token just before the race noticed — still a timeout.
-                return new ProbeReport(reg.Name, reg.FailureStatus,
-                    "Timed out after " + reg.Timeout.TotalMilliseconds.ToString("0", CultureInfo.InvariantCulture) + " ms.",
-                    watch.Elapsed, true, ex);
-            }
-            catch (Exception ex)
-            {
-                return new ProbeReport(reg.Name, reg.FailureStatus, MessageOf(ex), watch.Elapsed, false, ex);
+                if (!abandoned) probeCts.Dispose();
             }
         }
 
         // An exception whose Message threw faulted the whole run, losing every probe's result.
         private static string MessageOf(Exception ex)
         {
-            try { return ex.Message; }
+            try { return ReadMessage(ex); }
             catch (Exception inner) { return "(its Message threw " + inner.GetType().FullName + ")"; }
         }
 
-        private static void ObserveLater(Task task)
+        // AggregateException.Message (on .NET Core) holds the message of every exception inside it, read recursively: a
+        // chain of aggregates thousands deep overflowed the stack (which no catch stops), one made by reflection to contain
+        // itself never returned, and a wide or deep one was huge. Past 32 levels or 256 exceptions inside, only the
+        // aggregate's own message is read.
+        private static string ReadMessage(Exception ex)
+        {
+            if (ex is AggregateException agg && !Shallow(agg))
+                return (OwnMessage(agg) ?? agg.GetType().FullName) + " (the messages inside are nested too deeply to show)";
+            return ex.Message;
+        }
+
+        private static bool Shallow(AggregateException agg)
+        {
+            var todo = new System.Collections.Generic.Stack<(AggregateException Aggregate, int Depth)>();
+            todo.Push((agg, 0));
+            int count = 1;
+            while (todo.Count > 0)
+            {
+                var (a, depth) = todo.Pop();
+                var inner = a.InnerExceptions;
+                if (inner.Count == 0) continue;
+                count += inner.Count;
+                if (depth == 32 || count > 256) return false;
+                foreach (Exception e in inner)
+                    if (e is AggregateException nested) todo.Push((nested, depth + 1));
+            }
+            return true;
+        }
+
+        // The message the aggregate was made with, without its members' (Exception's own field, on every runtime).
+        private static string? OwnMessage(Exception ex)
+        {
+            try
+            {
+                return typeof(Exception).GetField("_message", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(ex) as string;
+            }
+            catch (Exception) { return null; }
+        }
+
+        private static void ObserveLater(Task task, CancellationTokenSource probeCts)
             => task.ContinueWith(
-                t => { _ = t.Exception; },
+                t => { _ = t.Exception; probeCts.Dispose(); },
                 CancellationToken.None,
-                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskContinuationOptions.ExecuteSynchronously,
                 TaskScheduler.Default);
 
         // Rounded up to a whole millisecond: the timers truncate, so a timeout under 1 ms raced a zero delay and a probe

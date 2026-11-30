@@ -66,7 +66,9 @@ namespace ToolBelt.Diagnostics
         {
             public int Count;
             public int Suppressed;
-            public DateTimeOffset LastReported = DateTimeOffset.MinValue;
+            // A flag, not a MinValue sentinel: a clock at MinValue left every signature unreported, so none was throttled.
+            public bool Reported;
+            public DateTimeOffset LastReported;
         }
 
         /// <param name="report">Called synchronously on the throwing thread — keep it fast and non-blocking.</param>
@@ -190,13 +192,14 @@ namespace ToolBelt.Diagnostics
                 {
                     if (sig.Count < int.MaxValue) sig.Count++; // saturates: it wrapped negative
                     occurrence = sig.Count;
-                    if (sig.LastReported != DateTimeOffset.MinValue && now >= sig.LastReported && now - sig.LastReported < ThrottleWindow)
+                    if (sig.Reported && now >= sig.LastReported && now - sig.LastReported < ThrottleWindow)
                     {
                         if (sig.Suppressed < int.MaxValue) sig.Suppressed++;
                         return;
                     }
                     suppressed = sig.Suppressed;
                     sig.Suppressed = 0;
+                    sig.Reported = true;
                     sig.LastReported = now;
                 }
                 _report(new FirstChanceRecord(exception, now, occurrence, suppressed));
@@ -214,8 +217,47 @@ namespace ToolBelt.Diagnostics
         // An exception whose Message threw was dropped without being counted or reported (and broke ToString).
         internal static string MessageOf(Exception exception)
         {
-            try { return exception.Message ?? string.Empty; }
+            try { return ReadMessage(exception) ?? string.Empty; }
             catch (Exception ex) { return "(its Message threw " + ex.GetType().FullName + ")"; }
+        }
+
+        // AggregateException.Message (on .NET Core) holds the message of every exception inside it, read recursively: a
+        // chain of aggregates thousands deep overflowed the stack (which no catch stops), one made by reflection to contain
+        // itself never returned, and a wide or deep one was huge. Past 32 levels or 256 exceptions inside, only the
+        // aggregate's own message is read.
+        private static string ReadMessage(Exception ex)
+        {
+            if (ex is AggregateException agg && !Shallow(agg))
+                return (OwnMessage(agg) ?? agg.GetType().FullName) + " (the messages inside are nested too deeply to show)";
+            return ex.Message;
+        }
+
+        private static bool Shallow(AggregateException agg)
+        {
+            var todo = new System.Collections.Generic.Stack<(AggregateException Aggregate, int Depth)>();
+            todo.Push((agg, 0));
+            int count = 1;
+            while (todo.Count > 0)
+            {
+                var (a, depth) = todo.Pop();
+                var inner = a.InnerExceptions;
+                if (inner.Count == 0) continue;
+                count += inner.Count;
+                if (depth == 32 || count > 256) return false;
+                foreach (Exception e in inner)
+                    if (e is AggregateException nested) todo.Push((nested, depth + 1));
+            }
+            return true;
+        }
+
+        // The message the aggregate was made with, without its members' (Exception's own field, on every runtime).
+        private static string? OwnMessage(Exception ex)
+        {
+            try
+            {
+                return typeof(Exception).GetField("_message", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(ex) as string;
+            }
+            catch (Exception) { return null; }
         }
 
         private bool IsIgnored(Type t)

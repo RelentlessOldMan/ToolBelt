@@ -63,6 +63,45 @@ namespace ToolBelt.Diagnostics
             catch (Exception ex) { return "<" + ex.GetType().Name + " reading the text>"; }
         }
 
+        // AggregateException.Message (on .NET Core) holds the message of every exception inside it, read recursively: a
+        // chain of aggregates thousands deep overflowed the stack (which no catch stops), one made by reflection to contain
+        // itself never returned, and a wide or deep one was huge. Past 32 levels or 256 exceptions inside, only the
+        // aggregate's own message is read.
+        private static string ReadMessage(Exception ex)
+        {
+            if (ex is AggregateException agg && !Shallow(agg))
+                return (OwnMessage(agg) ?? agg.GetType().FullName) + " (the messages inside are nested too deeply to show)";
+            return ex.Message;
+        }
+
+        private static bool Shallow(AggregateException agg)
+        {
+            var todo = new System.Collections.Generic.Stack<(AggregateException Aggregate, int Depth)>();
+            todo.Push((agg, 0));
+            int count = 1;
+            while (todo.Count > 0)
+            {
+                var (a, depth) = todo.Pop();
+                var inner = a.InnerExceptions;
+                if (inner.Count == 0) continue;
+                count += inner.Count;
+                if (depth == 32 || count > 256) return false;
+                foreach (Exception e in inner)
+                    if (e is AggregateException nested) todo.Push((nested, depth + 1));
+            }
+            return true;
+        }
+
+        // The message the aggregate was made with, without its members' (Exception's own field, on every runtime).
+        private static string? OwnMessage(Exception ex)
+        {
+            try
+            {
+                return typeof(Exception).GetField("_message", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(ex) as string;
+            }
+            catch (Exception) { return null; }
+        }
+
         private static IEnumerable<Exception> Children(Exception e)
         {
             if (e is AggregateException agg)
@@ -94,7 +133,7 @@ namespace ToolBelt.Diagnostics
                 Exception current = e;
                 // A message or value of several lines: its later lines started at column 0 and read as a new root entry.
                 sb.Append(indent).Append(e.GetType().FullName).Append(": ");
-                AppendLines(sb, Safe(() => current.Message), indent + "  ");
+                AppendLines(sb, Safe(() => ReadMessage(current)), indent + "  ");
                 try
                 {
                     // A Data value whose ToString threw took the whole report down.
@@ -125,19 +164,25 @@ namespace ToolBelt.Diagnostics
             return sb.ToString();
         }
 
-        // Appends text and a line break, each later line of the text (after CR LF, CR or LF) starting with the indent.
+        // Appends text and a line break, each later line of the text (after CR LF, CR or LF) starting with the indent. An
+        // empty line gets no indent, and a line break ending the text is the one appended: a message ending in a line
+        // break left a last line of only spaces.
         private static void AppendLines(StringBuilder sb, string text, string indent, bool lineBreak = true)
         {
+            int end = text.Length;
+            if (end > 0 && text[end - 1] == '\n') end--;
+            if (end > 0 && text[end - 1] == '\r') end--;
             int start = 0;
-            for (int i = 0; i < text.Length; i++)
+            for (int i = 0; i < end; i++)
             {
                 char c = text[i];
                 if (c != '\r' && c != '\n') continue;
-                sb.Append(text, start, i - start).AppendLine().Append(indent);
-                if (c == '\r' && i + 1 < text.Length && text[i + 1] == '\n') i++;
+                sb.Append(text, start, i - start).AppendLine();
+                if (c == '\r' && i + 1 < end && text[i + 1] == '\n') i++;
                 start = i + 1;
+                if (start < end && text[start] != '\r' && text[start] != '\n') sb.Append(indent);
             }
-            sb.Append(text, start, text.Length - start);
+            sb.Append(text, start, end - start);
             if (lineBreak) sb.AppendLine();
         }
 

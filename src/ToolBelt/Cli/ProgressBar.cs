@@ -11,12 +11,17 @@ namespace ToolBelt.Cli
     /// </summary>
     public static class ProgressBar
     {
+        private const int MaxWidth = 0x3FFFFFDF - 7;
+
         /// <summary>
         /// Renders just the bar body of the given <paramref name="width"/>, e.g. <c>████░░░░░░</c>.
         /// </summary>
         public static string Render(double fraction, int width = 20, char filledChar = '█', char emptyChar = '░')
         {
-            if (width < 1) throw new ArgumentOutOfRangeException(nameof(width), width, "Width must be positive.");
+            // Past the longest string (less RenderWithPercent's brackets and percentage) the StringBuilder threw
+            // OutOfMemoryException.
+            if (width < 1 || width > MaxWidth)
+                throw new ArgumentOutOfRangeException(nameof(width), width, "Width must be from 1 to " + MaxWidth.ToString(CultureInfo.InvariantCulture) + ".");
             fraction = Clamp01(fraction);
 
             int filled = Floor(fraction, width);
