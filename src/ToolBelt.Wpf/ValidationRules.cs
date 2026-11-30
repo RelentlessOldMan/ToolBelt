@@ -136,25 +136,40 @@ namespace ToolBelt.Wpf
             // The default comparer orders NaN below everything: a NaN minimum was ignored and a NaN value then passed.
             if (IsNaN(min)) throw new ArgumentOutOfRangeException(nameof(min), "min must not be NaN.");
             if (IsNaN(max)) throw new ArgumentOutOfRangeException(nameof(max), "max must not be NaN.");
-            if (cmp.Compare(min, max) > 0) throw new ArgumentException("min must not exceed max.", nameof(max));
+            // Bounds of two types (Range(1, 2.5) as object) threw the comparer's ArgumentException, naming no argument.
+            int order;
+            try { order = cmp.Compare(min, max); }
+            catch (ArgumentException ex) { throw new ArgumentException("min and max must be comparable with each other.", nameof(max), ex); }
+            if (order > 0) throw new ArgumentException("min must not exceed max.", nameof(max));
             _set.Add(_property, () =>
             {
                 T v = _get();
                 if (v is null) return null;
-                return cmp.Compare(v, min) < 0 || cmp.Compare(v, max) > 0
-                    ? message ?? string.Format(CultureInfo.CurrentCulture, "{0} must be between {1} and {2}.", _property, min, max) : null;
+                // A value the bounds can't be compared with ("x" against Range(1, 5) as object) threw out of Validate, and
+                // so out of the property setter; it is outside the range.
+                bool outside;
+                try { outside = cmp.Compare(v, min) < 0 || cmp.Compare(v, max) > 0; }
+                catch (ArgumentException) { outside = true; }
+                return outside ? message ?? string.Format(CultureInfo.CurrentCulture, "{0} must be between {1} and {2}.", _property, min, max) : null;
             }, stopOnFailure: false);
             return this;
         }
 
-        /// <summary>Minimum string length (null passes). The length must not be negative.</summary>
+        /// <summary>
+        /// Minimum string length (null passes). The length must not be negative. Lengths count UTF-16 code units
+        /// (<see cref="string.Length"/>), as <see cref="TextBox.MaxLength"/> and a database's nvarchar(n) do: an emoji or a
+        /// letter with a combining accent counts as two.
+        /// </summary>
         public RuleBuilder<T> MinLength(int length, string? message = null)
         {
             NonNegative(length);
             return Must(v => v is not string s || s.Length >= length, message ?? $"{_property} must be at least {length} characters.");
         }
 
-        /// <summary>Maximum string length (null passes). The length must not be negative.</summary>
+        /// <summary>
+        /// Maximum string length (null passes). The length must not be negative. Lengths count UTF-16 code units, as
+        /// <see cref="MinLength"/> says.
+        /// </summary>
         public RuleBuilder<T> MaxLength(int length, string? message = null)
         {
             NonNegative(length);
@@ -223,7 +238,7 @@ namespace ToolBelt.Wpf
         protected ValidationRuleSet Rules { get; } = new ValidationRuleSet();
 
         /// <summary>
-        /// Sets the field, raises PropertyChanged, and re-validates this property and its dependents. A PropertyChanged
+        /// Sets the field, raises PropertyChanged, and re-validates this property and its dependents (and theirs). A PropertyChanged
         /// handler that throws does not stop the validation: its exception is rethrown after it.
         /// </summary>
         protected bool SetAndValidate<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)
@@ -236,7 +251,17 @@ namespace ToolBelt.Wpf
             try { changed = SetProperty(ref field, value, propertyName); }
             catch (Exception ex) { failures.Add(ex); }
             Validate(failures, propertyName);
-            foreach (string dependent in Rules.Dependents(propertyName).ToList()) Validate(failures, dependent);
+            // Dependents of dependents too: with Total DependsOn Price and Warning DependsOn Total, a change to Price left
+            // Warning's errors stale. Each property is checked once, so a cycle ends.
+            var seen = new HashSet<string>(StringComparer.Ordinal) { propertyName };
+            var todo = new Queue<string>(Rules.Dependents(propertyName));
+            while (todo.Count > 0)
+            {
+                string dependent = todo.Dequeue();
+                if (!seen.Add(dependent)) continue;
+                Validate(failures, dependent);
+                foreach (string next in Rules.Dependents(dependent)) todo.Enqueue(next);
+            }
             ThrowIfAny(failures);
             return changed;
         }

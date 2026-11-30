@@ -4,7 +4,7 @@
 # too) on net8.0, net48 and net8.0-windows with the satellites. Prints one summary line per suite; each suite's full output goes
 # to <log dir>/verify-<suite>.log (default: $TMPDIR or /tmp; a relative path is from where you run it). Exits non-zero if the build or any suite fails.
 # Run from Git Bash on Windows (the satellites target net8.0-windows). Each suite, MathChecks included, is capped at
-# 15 minutes so a hang shows up as a failure instead of a stalled run.
+# 30 minutes (MathChecks 15) so a hang shows up as a failure instead of a stalled run.
 set -o pipefail
 LOG=${1:-${TMPDIR:-/tmp}}
 case "$LOG" in /* | [A-Za-z]:*) ;; *) LOG="$(pwd)/$LOG" ;; esac

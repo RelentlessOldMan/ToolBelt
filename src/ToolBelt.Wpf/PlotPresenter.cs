@@ -150,6 +150,10 @@ namespace ToolBelt.Wpf
             Matrix fit = FitMatrix(new Size(src.Width, src.Height), new Size(ActualWidth, ActualHeight));
             double s = Clamp(fit.M11, MinZoom, MaxZoom);
             Matrix m = s != fit.M11 ? FitAtScale(new Size(src.Width, src.Height), new Size(ActualWidth, ActualHeight), s) : fit;
+            // A figure too big to fit at a scale WPF can invert (with MinZoom below that scale) kept the old view: it is
+            // shown at the smallest invertible scale, centred, when MaxZoom allows it.
+            if (!m.HasInverse && SmallestInvertibleScale <= MaxZoom && s < SmallestInvertibleScale)
+                m = FitAtScale(new Size(src.Width, src.Height), new Size(ActualWidth, ActualHeight), SmallestInvertibleScale);
             // A 1e10-wide figure fitted to a scale ViewToContent could not invert; a clamp to 1e308 gave infinite offsets,
             // which every later pan and zoom then refused.
             return m.HasInverse && IsFinite(m) ? m : _view;
@@ -223,7 +227,16 @@ namespace ToolBelt.Wpf
             => double.IsFinite(m.M11) && double.IsFinite(m.M12) && double.IsFinite(m.M21) && double.IsFinite(m.M22)
             && double.IsFinite(m.OffsetX) && double.IsFinite(m.OffsetY);
 
-        /// <summary>The uniform scale-and-centre transform that fits <paramref name="content"/> inside <paramref name="viewport"/>.</summary>
+        // WPF treats a matrix whose determinant is under 10 * double.Epsilon (2.2e-15) as singular: a uniform scale under
+        // 4.72e-8. This is the smallest round scale above that.
+        private const double SmallestInvertibleScale = 5e-8;
+
+        /// <summary>
+        /// The uniform scale-and-centre transform that fits <paramref name="content"/> inside <paramref name="viewport"/>.
+        /// A figure more than about 2e7 times the viewport needs a scale below about 5e-8, which WPF treats as singular:
+        /// the matrix is the exact fit but has no inverse (<see cref="Matrix.HasInverse"/> is false), and
+        /// <see cref="ZoomAbout"/> leaves such a view unchanged. The control's own fit uses the smallest invertible scale.
+        /// </summary>
         public static Matrix FitMatrix(Size content, Size viewport)
         {
             // NaN and ∞ sizes gave a NaN matrix, which can't be inverted or drawn.

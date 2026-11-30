@@ -20,8 +20,59 @@ namespace ToolBelt.Wpf
             Code = code;
             Message = message;
             // WPF follows the path with "; DataItem=": a ';' inside an indexer ("Map[a;b].Name") cut the path at "Map[a".
-            Path = Match(message, @"BindingExpression:Path=(.*?); DataItem=") ?? Match(message, @"BindingExpression:Path=((?:\[[^\]]*\]|[^;\[])*);");
-            TargetProperty = Match(message, @"target property is '([^']*)'");
+            Path = PathBeforeDataItem(message) ?? PathBeforeSemicolon(message);
+            TargetProperty = Between(message, "target property is '", '\'');
+        }
+
+        // These were regular expressions that rescanned the rest of the message from every "Path=" that led nowhere: a
+        // 192,000-character message took 99 s inside WPF's binding engine, on the UI thread. Each is one pass now.
+        private const string PathTag = "BindingExpression:Path=";
+
+        // As "Path=(.*?); DataItem=": the first "Path=" with a "; DataItem=" after it, up to the first such.
+        private static string? PathBeforeDataItem(string s)
+        {
+            const string Item = "; DataItem=";
+            int last = s.LastIndexOf(Item, StringComparison.Ordinal);
+            if (last < 0) return null;
+            int start = s.IndexOf(PathTag, StringComparison.Ordinal);
+            if (start < 0 || start + PathTag.Length > last) return null;
+            start += PathTag.Length;
+            return s.Substring(start, s.IndexOf(Item, start, StringComparison.Ordinal) - start);
+        }
+
+        // As "Path=((?:\[[^\]]*\]|[^;\[])*);": from the first "Path=" whose text, skipping [indexers] (which may hold
+        // ';'), reaches a ';' before an unclosed '[' or the end. end[i] is where the scan from i stops, filled from the
+        // right so every start shares it.
+        private static string? PathBeforeSemicolon(string s)
+        {
+            int n = s.Length;
+            var end = new int[n + 1];
+            end[n] = -1;
+            int close = -1;   // the nearest ']' at or after i
+            for (int i = n - 1; i >= 0; i--)
+            {
+                char c = s[i];
+                if (c == ']') close = i;
+                end[i] = c == ';' ? i
+                    : c == '[' ? (close < 0 ? -1 : end[close + 1])
+                    : end[i + 1];
+            }
+            for (int at = s.IndexOf(PathTag, StringComparison.Ordinal); at >= 0; at = s.IndexOf(PathTag, at + 1, StringComparison.Ordinal))
+            {
+                int start = at + PathTag.Length;
+                if (end[start] >= 0) return s.Substring(start, end[start] - start);
+            }
+            return null;
+        }
+
+        // As "open([^c]*)c": the first open has the first c after it, or no later open has one either.
+        private static string? Between(string s, string open, char c)
+        {
+            int start = s.IndexOf(open, StringComparison.Ordinal);
+            if (start < 0) return null;
+            start += open.Length;
+            int stop = s.IndexOf(c, start);
+            return stop < 0 ? null : s.Substring(start, stop - start);
         }
 
         /// <summary>The WPF trace id (40 = path error, 4 = source not found, 23 = conversion failure, …).</summary>
@@ -36,12 +87,6 @@ namespace ToolBelt.Wpf
         public string? TargetProperty { get; }
 
         public override string ToString() => $"Binding error {Code}: {Message}";
-
-        private static string? Match(string s, string pattern)
-        {
-            var m = Regex.Match(s, pattern, RegexOptions.Singleline);
-            return m.Success ? m.Groups[1].Value : null;
-        }
     }
 
     /// <summary>
@@ -215,23 +260,35 @@ namespace ToolBelt.Wpf
 
         public void Clear() { lock (_gate) _failures.Clear(); }
 
+        // Filter was ignored: a filter that refused everything still recorded every failure (the base class's overrides
+        // check it; these replaced them without the check).
         public override void TraceEvent(TraceEventCache? eventCache, string source, TraceEventType eventType, int id, string? message)
         {
             if (eventType > TraceEventType.Warning || (eventType == TraceEventType.Warning && !IncludeWarnings)) return;
+            if (Filter != null && !Filter.ShouldTrace(eventCache, source, eventType, id, message, null, null, null)) return;
             Report(id, message ?? "");
         }
 
         public override void TraceEvent(TraceEventCache? eventCache, string source, TraceEventType eventType, int id, string? format, params object?[]? args)
         {
             if (eventType > TraceEventType.Warning || (eventType == TraceEventType.Warning && !IncludeWarnings)) return;
+            if (Filter != null && !Filter.ShouldTrace(eventCache, source, eventType, id, format, args, null, null)) return;
             Report(id, args is { Length: > 0 } && format != null ? Format(format, args) : format ?? "");
         }
 
-        // A malformed format threw FormatException out of the traced call, which may be inside WPF's binding engine.
+        // A malformed format threw FormatException out of the traced call, which may be inside WPF's binding engine, and
+        // an argument whose ToString threw escaped the same way.
         private static string Format(string format, object?[] args)
         {
             try { return string.Format(CultureInfo.InvariantCulture, format, args); }
-            catch (FormatException) { return format + " " + string.Join(" ", args); }
+            catch (Exception) { return format + " " + string.Join(" ", args.Select(Text)); }
+        }
+
+        // An object's text, or a placeholder when its ToString throws.
+        internal static string Text(object? o)
+        {
+            try { return o?.ToString() ?? ""; }
+            catch (Exception ex) { return "<ToString threw " + ex.GetType().Name + ">"; }
         }
 
         // TraceSource.TraceData went to the base class, which wrote a "Critical: " or "Warning: " header the line parser
@@ -239,13 +296,15 @@ namespace ToolBelt.Wpf
         public override void TraceData(TraceEventCache? eventCache, string source, TraceEventType eventType, int id, object? data)
         {
             if (eventType > TraceEventType.Warning || (eventType == TraceEventType.Warning && !IncludeWarnings)) return;
-            Report(id, data?.ToString() ?? "");
+            if (Filter != null && !Filter.ShouldTrace(eventCache, source, eventType, id, null, null, data, null)) return;
+            Report(id, Text(data));
         }
 
         public override void TraceData(TraceEventCache? eventCache, string source, TraceEventType eventType, int id, params object?[]? data)
         {
             if (eventType > TraceEventType.Warning || (eventType == TraceEventType.Warning && !IncludeWarnings)) return;
-            Report(id, data is null ? "" : string.Join(", ", data.Select(o => o?.ToString())));
+            if (Filter != null && !Filter.ShouldTrace(eventCache, source, eventType, id, null, null, null, data)) return;
+            Report(id, data is null ? "" : string.Join(", ", data.Select(Text)));
         }
 
         // Plain Write/WriteLine (used by some WPF paths): accumulate until a line ends. Text that never ends a line is
@@ -348,8 +407,9 @@ namespace ToolBelt.Wpf
 
         private void Trace(string direction, object? value, Type targetType, object? parameter)
         {
-            string shown = value is null ? "null" : value == DependencyProperty.UnsetValue ? "UnsetValue" : $"'{value}' ({value.GetType().Name})";
-            Log($"[{Name ?? "DebugConverter"}] {direction}: value={shown} target={targetType?.Name ?? "?"}" + (parameter != null ? $" parameter='{parameter}'" : ""));
+            // A value or parameter whose ToString threw made Convert throw, so WPF dropped the value the binding carried.
+            string shown = value is null ? "null" : value == DependencyProperty.UnsetValue ? "UnsetValue" : $"'{BindingFailureListener.Text(value)}' ({value.GetType().Name})";
+            Log($"[{Name ?? "DebugConverter"}] {direction}: value={shown} target={targetType?.Name ?? "?"}" + (parameter != null ? $" parameter='{BindingFailureListener.Text(parameter)}'" : ""));
             if (BreakOnConvert && Debugger.IsAttached) Debugger.Break();
         }
     }
