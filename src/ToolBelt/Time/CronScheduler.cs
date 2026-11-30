@@ -77,6 +77,7 @@ namespace ToolBelt.Time
         private Task? _loop;
         private int _skipped;
         private int _loopThread;   // the managed thread id while the loop is inside RunDue or the delay's call, else 0
+        private int _cancelThread;   // the managed thread id while Dispose's cancel runs the token's callbacks, else 0
 
         /// <param name="onError">Receives exceptions from jobs, and the failure when a job's schedule has no later occurrence.
         /// The job is null for a failure of the scheduler's own: the clock or delay throwing (the loop tries again a second
@@ -353,9 +354,14 @@ namespace ToolBelt.Time
         public async Task DisposeAsync()
         {
             // A callback a running job registered on its token may throw here; it threw out of Dispose, skipping the wait.
+            // A Dispose from a callback that cancel is running (a job's ct.Register(() => scheduler.Dispose())) waited for
+            // the loop, whose own callback cancel had yet to run behind it: neither returned. The outer call does the waiting.
+            if (Volatile.Read(ref _cancelThread) == Environment.CurrentManagedThreadId) return;
             AggregateException? cancelError = null;
+            Volatile.Write(ref _cancelThread, Environment.CurrentManagedThreadId);
             try { _cts.Cancel(); }
             catch (AggregateException ex) { cancelError = ex; }
+            finally { Volatile.Write(ref _cancelThread, 0); }
             bool fromLoop = Volatile.Read(ref _loopThread) == Environment.CurrentManagedThreadId;
             if (_loop != null && !fromLoop) { try { await _loop.ConfigureAwait(false); } catch (OperationCanceledException) { } }
             Task[] pending;

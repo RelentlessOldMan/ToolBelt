@@ -381,7 +381,10 @@ namespace ToolBelt.Net
                         Progress(options, downloaded, total);
                     }
                 }
-                catch (Exception ex) when (idle.IsCancellationRequested && !ct.IsCancellationRequested)
+                // The idle timer can fire between a read that returned data and its reset: a progress callback's or the
+                // disk's failure then is the caller's, not a stall, and wrapped as a timeout it was retried.
+                catch (Exception ex) when (idle.IsCancellationRequested && !ct.IsCancellationRequested
+                                           && !(ex is ProgressFailure) && !(ex is LocalFailure))
                 {
                     throw new TimeoutException($"No data from {url} for {options.ReadTimeout}.", ex);
                 }
