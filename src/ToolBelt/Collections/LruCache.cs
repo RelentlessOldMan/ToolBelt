@@ -129,11 +129,13 @@ namespace ToolBelt.Collections
         // Set while a change runs a key's GetHashCode or Equals. A change made from there (re-entrantly) is refused:
         // the outer call went on from what it had looked up, so it overwrote or half undid the inner one (a hash that
         // set the same key left two nodes for one entry). Reads from there are fine.
+        // Lookups set it too, keeping what it held (round 232): an Equals that changed the collection during one left the
+        // lookup holding a removed entry (a NullReferenceException, or a hit with the removed value).
         private bool _changing;
 
         private void ThrowIfChanging()
         {
-            if (_changing) throw new InvalidOperationException("A key's GetHashCode or Equals tried to change the collection while it was being changed.");
+            if (_changing) throw new InvalidOperationException("A key's GetHashCode or Equals tried to change the collection while it was being changed or searched.");
         }
 
         private void BeginChange()
@@ -141,6 +143,14 @@ namespace ToolBelt.Collections
             ThrowIfChanging();
             _changing = true;
         }
+        private bool Find(TKey key, out LinkedListNode<Entry>? node)
+        {
+            bool was = _changing;
+            _changing = true;
+            try { return _map.TryGetValue(key, out node); }
+            finally { _changing = was; }
+        }
+
         // Most-recently-used at the head, least-recently-used at the tail.
         private readonly LinkedList<Entry> _order = new LinkedList<Entry>();
 
@@ -172,6 +182,15 @@ namespace ToolBelt.Collections
         public bool TryGet(TKey key, out TValue value)
         {
             ThrowIfKeyNull(key);
+            // A change, since it moves the entry: an Equals that evicted it during the lookup had TryGet move a node no
+            // longer on the list (an ArgumentNullException for a "node" the caller never passed).
+            BeginChange();
+            try { return TryGetCore(key, out value); }
+            finally { _changing = false; }
+        }
+
+        private bool TryGetCore(TKey key, out TValue value)
+        {
             if (_map.TryGetValue(key, out var node))
             {
                 _order.Remove(node);
@@ -202,43 +221,46 @@ namespace ToolBelt.Collections
                 return;
             }
 
-            var fresh = new LinkedListNode<Entry>(new Entry(key, value));
-            _map[key] = fresh; // first: a key whose hash throws must leave no orphan node to be evicted later
-            _order.AddFirst(fresh);
-
-            // A loop that takes off the node it evicted, not whatever is last: a key whose hash re-enters Set evicted that
-            // node itself during _map.Remove, and RemoveLast then took a different node off the list, leaving its key in
-            // the map for good and the cache one over capacity.
-            while (_map.Count > _capacity && _order.Last is { } lru)
+            // The eviction first, so a failed insert has nothing of its own to undo: the new entry went in first, and when
+            // the evicted key's hash threw, the undo hashed the new key again; a hash that threw then too (a disposed
+            // object) left that key in the map with no node, the cache over capacity and the key failing every call.
+            // The map before the list: a key whose hash throws on a later call stays on both. If the eviction throws, the
+            // cache is as it was; if the insert then does, the evicted entry is put back if it can be.
+            LinkedListNode<Entry>? evicted = null;
+            if (_map.Count >= _capacity && _order.Last is { } lru)
             {
-                // The map first: a key whose hash throws on a later call (a disposed object) was taken off the list and
-                // left in the map, so the cache grew past its capacity and that key failed every call after. If it
-                // throws, the new entry is undone and the cache is as it was.
-                try { _map.Remove(lru.Value.Key); }
-                catch
-                {
-                    if (fresh.List != null) _order.Remove(fresh);
-                    _map.Remove(key);
-                    throw;
-                }
-                if (lru.List != null) _order.Remove(lru);
+                _map.Remove(lru.Value.Key);
+                _order.Remove(lru);
+                evicted = lru;
             }
+            var fresh = new LinkedListNode<Entry>(new Entry(key, value));
+            try { _map[key] = fresh; }   // first: a key whose hash throws must leave no orphan node to be evicted later
+            catch
+            {
+                if (evicted != null)
+                {
+                    try { _map.Add(evicted.Value.Key, evicted); _order.AddLast(evicted); }
+                    catch { }   // its hash threw too: the cache is one entry short, but consistent
+                }
+                throw;
+            }
+            _order.AddFirst(fresh);
         }
 
         /// <summary>Tests membership without affecting recency.</summary>
         public bool ContainsKey(TKey key)
         {
             ThrowIfKeyNull(key);
-            return _map.ContainsKey(key);
+            return Find(key, out _);
         }
 
         /// <summary>Reads a value without affecting recency.</summary>
         public bool Peek(TKey key, out TValue value)
         {
             ThrowIfKeyNull(key);
-            if (_map.TryGetValue(key, out var node))
+            if (Find(key, out var node))
             {
-                value = node.Value.Value;
+                value = node!.Value.Value;
                 return true;
             }
             value = default!;

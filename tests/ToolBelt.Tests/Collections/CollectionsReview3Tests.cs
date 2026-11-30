@@ -115,11 +115,21 @@ namespace ToolBelt.Tests.Collections
             Check.Equal(2, cache.Keys.Count);
         }
 
+        // A stored value that collides with every other and whose Equals throws on its second call. Since round 232 BiMap
+        // hashes each item once per call, so a value's insert fails through a colliding Equals, not a second hash.
+        private sealed class Collider
+        {
+            private int _calls;
+            public override int GetHashCode() => 1;
+            public override bool Equals(object? obj)
+                => ReferenceEquals(this, obj) || (++_calls == 2 ? throw new InvalidOperationException("equals failed") : false);
+        }
+
         public void BiMap_FailedValueInsert_LeavesNoOneSidedPair()
         {
             var map = new BiMap<int, object>();
-            map.Add(0, "x");
-            Check.Throws<InvalidOperationException>(() => map.Add(1, new Flaky()));
+            map.Add(0, new Collider());
+            Check.Throws<InvalidOperationException>(() => map.Add(1, new Collider()));
             Check.Equal(1, map.Count);
             Check.Equal(1, map.Values.Count);
             Check.False(map.ContainsKey(1));

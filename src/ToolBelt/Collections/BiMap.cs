@@ -123,17 +123,89 @@ namespace ToolBelt.Collections
 #endif
         }
 
-        private readonly Dictionary<TKey, TValue> _forward = new Dictionary<TKey, TValue>(ValueKeys.For<TKey>());
-        private readonly Dictionary<TValue, TKey> _backward = new Dictionary<TValue, TKey>(ValueKeys.For<TValue>());
+        // Each side hashes the item a change works on once: when the second side threw, the undo hashed the first side's
+        // item again, and a hash that threw then too (a disposed object, or a change refused from inside it) left a
+        // one-sided pair, and later one value with two keys.
+        private readonly HashOnce<TKey> _keys = new HashOnce<TKey>(ValueKeys.For<TKey>());
+        private readonly HashOnce<TValue> _values = new HashOnce<TValue>(ValueKeys.For<TValue>());
+        private readonly Dictionary<TKey, TValue> _forward;
+        private readonly Dictionary<TValue, TKey> _backward;
+
+        public BiMap()
+        {
+            _forward = new Dictionary<TKey, TValue>(_keys);
+            _backward = new Dictionary<TValue, TKey>(_values);
+        }
+
+        // Remembers the hash of the one item pinned (by reference; a value type is hashed each time, as before) and
+        // treats it as equal to itself without asking, so an undo runs none of its code.
+        private sealed class HashOnce<T> : IEqualityComparer<T>
+        {
+            private static readonly bool ByReference = !typeof(T).IsValueType;
+            private readonly IEqualityComparer<T> _inner;
+            private object? _item;
+            private int _hash;
+            private bool _hashed;
+
+            public HashOnce(IEqualityComparer<T> inner) => _inner = inner;
+
+            public void Pin(T item)
+            {
+                _item = ByReference ? item : null;
+                _hashed = false;
+            }
+
+            public void Unpin() => _item = null;
+
+            private bool IsPinned(T x) => _item != null && ReferenceEquals(x, _item);
+
+            public bool Equals(T? x, T? y) => (IsPinned(x!) && IsPinned(y!)) || _inner.Equals(x!, y!);
+
+            public int GetHashCode(T obj)
+            {
+                if (!IsPinned(obj)) return _inner.GetHashCode(obj!);
+                if (!_hashed)
+                {
+                    _hash = _inner.GetHashCode(obj!);
+                    _hashed = true;
+                }
+                return _hash;
+            }
+        }
+
+        private void Pin(TKey key, TValue value)
+        {
+            _keys.Pin(key);
+            _values.Pin(value);
+        }
+
+        private void EndChange()
+        {
+            _keys.Unpin();
+            _values.Unpin();
+            _changing = false;
+        }
+
+        // Lookups set the mark too, keeping what it held (round 232): an Equals that removed the pair during one left the
+        // lookup holding the removed slot (TryGetByKey returned true with a null value, the map empty).
+        private bool Find<TK, TV>(Dictionary<TK, TV> map, TK item, out TV found) where TK : notnull
+        {
+            bool was = _changing;
+            _changing = true;
+            try { return map.TryGetValue(item, out found!); }
+            finally { _changing = was; }
+        }
 
         // Set while a change runs a key's or a value's GetHashCode or Equals. A change made from there (re-entrantly)
         // is refused: the outer call went on from what it had looked up, so it overwrote or half undid the inner one (a
         // value's hash that added it under another key left one value with two keys). Reads from there are fine.
+        // Lookups set it too, keeping what it held (round 232): an Equals that changed the collection during one left the
+        // lookup holding a removed entry (a NullReferenceException, or a hit with the removed value).
         private bool _changing;
 
         private void ThrowIfChanging()
         {
-            if (_changing) throw new InvalidOperationException("A key's GetHashCode or Equals tried to change the collection while it was being changed.");
+            if (_changing) throw new InvalidOperationException("A key's GetHashCode or Equals tried to change the collection while it was being changed or searched.");
         }
 
         private void BeginChange()
@@ -155,8 +227,9 @@ namespace ToolBelt.Collections
             if (key is null) throw new ArgumentNullException(nameof(key));
             if (value is null) throw new ArgumentNullException(nameof(value));
             BeginChange();
+            Pin(key, value);
             try { AddCore(key, value); }
-            finally { _changing = false; }
+            finally { EndChange(); }
         }
 
         private void AddCore(TKey key, TValue value)
@@ -174,51 +247,53 @@ namespace ToolBelt.Collections
         public TValue GetByKey(TKey key)
         {
             if (key is null) throw new ArgumentNullException(nameof(key));
-            return _forward[key];
+            return Find(_forward, key, out var value) ? value : throw new KeyNotFoundException($"Key '{key}' was not found.");
         }
 
         public TKey GetByValue(TValue value)
         {
             if (value is null) throw new ArgumentNullException(nameof(value));
-            return _backward[value];
+            return Find(_backward, value, out var key) ? key : throw new KeyNotFoundException($"Value '{value}' was not found.");
         }
 
         public bool TryGetByKey(TKey key, out TValue value)
         {
             if (key is null) throw new ArgumentNullException(nameof(key));
-            return _forward.TryGetValue(key, out value!);
+            return Find(_forward, key, out value);
         }
 
         public bool TryGetByValue(TValue value, out TKey key)
         {
             if (value is null) throw new ArgumentNullException(nameof(value));
-            return _backward.TryGetValue(value, out key!);
+            return Find(_backward, value, out key);
         }
 
         public bool ContainsKey(TKey key)
         {
             if (key is null) throw new ArgumentNullException(nameof(key));
-            return _forward.ContainsKey(key);
+            return Find(_forward, key, out _);
         }
 
         public bool ContainsValue(TValue value)
         {
             if (value is null) throw new ArgumentNullException(nameof(value));
-            return _backward.ContainsKey(value);
+            return Find(_backward, value, out _);
         }
 
         public bool RemoveByKey(TKey key)
         {
             if (key is null) throw new ArgumentNullException(nameof(key));
             BeginChange();
+            _keys.Pin(key);
             try { return RemoveByKeyCore(key); }
-            finally { _changing = false; }
+            finally { EndChange(); }
         }
 
         private bool RemoveByKeyCore(TKey key)
         {
             if (_forward.TryGetValue(key, out var value))
             {
+                _values.Pin(value);
                 // The other side first, undone if this side then throws: a value whose hash throws on a later call (a
                 // disposed object) left a one-sided pair, and that value could never be added again. As Add does.
                 _backward.Remove(value);
@@ -233,14 +308,16 @@ namespace ToolBelt.Collections
         {
             if (value is null) throw new ArgumentNullException(nameof(value));
             BeginChange();
+            _values.Pin(value);
             try { return RemoveByValueCore(value); }
-            finally { _changing = false; }
+            finally { EndChange(); }
         }
 
         private bool RemoveByValueCore(TValue value)
         {
             if (_backward.TryGetValue(value, out var key))
             {
+                _keys.Pin(key);
                 // As RemoveByKey: the other side first, undone if this side then throws.
                 _forward.Remove(key);
                 try { _backward.Remove(value); }

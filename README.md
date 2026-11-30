@@ -715,6 +715,7 @@ tests/
       CollectionsReview199Tests.cs (round 199: DataTableLite's shortest text worked out exactly on every runtime, mixed numbers in OrderBy, ObjectPool's last slot, BitSet no-op changes and enumerators)
       CollectionsReview220Tests.cs (round 220: LruCache's re-entrant hash, the sampler's 53-bit draw, TtlCache's re-entrant clock, enumerators that notice a list grown after the last item)
       CollectionsReview230Tests.cs (round 230: changes from a key's hash or Equals refused, Summarize's exact sum and mean, StratifiedFraction as written, DataTableLite's number types and tuple hashes)
+      CollectionsReview232Tests.cs (round 232: changes from a lookup's Equals refused, LruCache's eviction before the insert, BiMap's items hashed once per change)
       CounterTests.cs
       CountMinSketchTests.cs
       DataTableLiteTests.cs

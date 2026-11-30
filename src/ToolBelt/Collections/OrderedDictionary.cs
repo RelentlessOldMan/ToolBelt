@@ -134,17 +134,27 @@ namespace ToolBelt.Collections
         // Set while a change runs a key's GetHashCode or Equals. A change made from there (re-entrantly) is refused:
         // the outer call went on from what it had looked up, so it overwrote or half undid the inner one (a hash that
         // set the same key left two nodes for one entry). Reads from there are fine.
+        // Lookups set it too, keeping what it held (round 232): an Equals that changed the collection during one left the
+        // lookup holding a removed entry (a NullReferenceException, or a hit with the removed value).
         private bool _changing;
 
         private void ThrowIfChanging()
         {
-            if (_changing) throw new InvalidOperationException("A key's GetHashCode or Equals tried to change the collection while it was being changed.");
+            if (_changing) throw new InvalidOperationException("A key's GetHashCode or Equals tried to change the collection while it was being changed or searched.");
         }
 
         private void BeginChange()
         {
             ThrowIfChanging();
             _changing = true;
+        }
+
+        private bool Find(TKey key, out LinkedListNode<KeyValuePair<TKey, TValue>>? node)
+        {
+            bool was = _changing;
+            _changing = true;
+            try { return _map.TryGetValue(key, out node); }
+            finally { _changing = was; }
         }
 
         /// <summary>Adds a new entry at the end. Throws if the key already exists.</summary>
@@ -169,8 +179,8 @@ namespace ToolBelt.Collections
             get
             {
                 ThrowIfKeyNull(key);
-                if (_map.TryGetValue(key, out var node))
-                    return node.Value.Value;
+                if (Find(key, out var node))
+                    return node!.Value.Value;
                 throw new KeyNotFoundException($"Key '{key}' was not found.");
             }
             set
@@ -199,9 +209,9 @@ namespace ToolBelt.Collections
         public bool TryGetValue(TKey key, out TValue value)
         {
             ThrowIfKeyNull(key);
-            if (_map.TryGetValue(key, out var node))
+            if (Find(key, out var node))
             {
-                value = node.Value.Value;
+                value = node!.Value.Value;
                 return true;
             }
             value = default!;
@@ -211,7 +221,7 @@ namespace ToolBelt.Collections
         public bool ContainsKey(TKey key)
         {
             ThrowIfKeyNull(key);
-            return _map.ContainsKey(key);
+            return Find(key, out _);
         }
 
         public bool Remove(TKey key)

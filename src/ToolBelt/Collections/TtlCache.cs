@@ -146,11 +146,13 @@ namespace ToolBelt.Collections
         // Set while a change runs a key's GetHashCode or Equals. A change made from there (re-entrantly) is refused:
         // the outer call went on from what it had looked up, so it overwrote or half undid the inner one (a hash that
         // set a key while an expired entry for it was being evicted lost the fresh value). Reads from there are fine.
+        // Lookups set it too, keeping what it held (round 232): an Equals that changed the collection during one left the
+        // lookup holding a removed entry (a NullReferenceException, or a hit with the removed value).
         private bool _changing;
 
         private void ThrowIfChanging()
         {
-            if (_changing) throw new InvalidOperationException("A key's GetHashCode or Equals tried to change the collection while it was being changed.");
+            if (_changing) throw new InvalidOperationException("A key's GetHashCode or Equals tried to change the collection while it was being changed or searched.");
         }
 
         private void BeginChange()
@@ -216,7 +218,12 @@ namespace ToolBelt.Collections
             // The clock first: one that set this key while the entry read before it was being checked lost that fresh
             // entry, removed here as the expired one.
             var now = _clock();
-            if (_entries.TryGetValue(key, out var entry))
+            bool was = _changing, found;
+            Entry entry;
+            _changing = true;
+            try { found = _entries.TryGetValue(key, out entry); }
+            finally { _changing = was; }
+            if (found)
             {
                 if (entry.LiveAt(now))
                 {
@@ -224,7 +231,7 @@ namespace ToolBelt.Collections
                     return true;
                 }
                 // Evicted lazily, but not from a key's hash during a change, where it would be refused: it can wait.
-                if (!_changing)
+                if (!was)
                 {
                     _changing = true;
                     try { _entries.Remove(key); }

@@ -161,7 +161,7 @@ namespace ToolBelt.Tests.Collections
             var map = new BiMap<string, HookKey>();
             map.Add("z", new HookKey("z"));
             var v = new HookKey("v");
-            v.Arm(2, () => map.Add("k2", v));
+            v.Arm(1, () => map.Add("k2", v));   // its first hash: since round 232 it is hashed once per call
             Check.Throws<InvalidOperationException>(() => map.Add("k1", v));
             Check.Equal(1, map.Count);
             Check.False(map.ContainsKey("k1"));

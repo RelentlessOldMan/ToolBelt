@@ -143,11 +143,22 @@ namespace ToolBelt.Collections
         // Set while Enqueue or a dequeue runs the key's hash to change the index. A change made from there (re-entrantly)
         // is refused: the call went on with the heap slot it had found before, so an Enqueue from the hash lost one key
         // and duplicated another. A comparer's change is refused once the comparisons are done (EnsureUnchanged).
+        // Lookups set it too, keeping what it held (round 232): an Equals that dequeued the key during one left the lookup
+        // holding a removed node (a NullReferenceException from TryGetPriority and UpdatePriority), and one that enqueued
+        // it during Enqueue's duplicate check had the insert fail with the dictionary's own duplicate-key error.
         private bool _hashing;
+
+        private bool Find(TKey key, out Node? node)
+        {
+            bool was = _hashing;
+            _hashing = true;
+            try { return _nodes.TryGetValue(key, out node); }
+            finally { _hashing = was; }
+        }
 
         private void ThrowIfHashing()
         {
-            if (_hashing) throw new InvalidOperationException("A key's GetHashCode or Equals tried to change the queue while it was being changed.");
+            if (_hashing) throw new InvalidOperationException("A key's GetHashCode or Equals tried to change the queue while it was being changed or searched.");
         }
 
         public IndexedPriorityQueue(IComparer<TPriority>? comparer = null)
@@ -158,15 +169,15 @@ namespace ToolBelt.Collections
         public bool Contains(TKey key)
         {
             if (key is null) throw new ArgumentNullException(nameof(key));
-            return _nodes.ContainsKey(key);
+            return Find(key, out _);
         }
 
         public bool TryGetPriority(TKey key, out TPriority priority)
         {
             if (key is null) throw new ArgumentNullException(nameof(key));
-            if (_nodes.TryGetValue(key, out Node? node))
+            if (Find(key, out Node? node))
             {
-                priority = node.Priority;
+                priority = node!.Priority;
                 return true;
             }
             priority = default!;
@@ -178,7 +189,7 @@ namespace ToolBelt.Collections
         {
             if (key is null) throw new ArgumentNullException(nameof(key));
             ThrowIfHashing();
-            if (_nodes.ContainsKey(key))
+            if (Find(key, out _))
                 throw new ArgumentException($"Key '{key}' is already in the queue.", nameof(key));
 
             // Comparisons first, then the key's hash: a comparer or hash that throws leaves the queue as it was (a throw
@@ -203,12 +214,12 @@ namespace ToolBelt.Collections
         {
             if (key is null) throw new ArgumentNullException(nameof(key));
             ThrowIfHashing();
-            if (!_nodes.TryGetValue(key, out Node? node))
+            if (!Find(key, out Node? node))
                 throw new KeyNotFoundException($"Key '{key}' is not in the queue.");
 
             // Comparisons first: a throw mid-sift (after the priority was stored) left the order broken.
             int version = _version;
-            int i = node.Index;
+            int i = node!.Index;
             int cmp = _comparer.Compare(priority, node.Priority);
             int at = cmp < 0 ? FindUp(priority, i) : cmp > 0 ? FindDown(priority, i, _heap.Count) : i;
             EnsureUnchanged(version);

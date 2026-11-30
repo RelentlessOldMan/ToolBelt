@@ -129,11 +129,13 @@ namespace ToolBelt.Collections
         // (re-entrantly) is refused: the outer call went on from what it had looked up, so it overwrote or half undid
         // the inner one (a hash that added under the same key lost that value from a Total that still counted it; a
         // value's Equals that removed the key had the value subtracted twice). Reads from there are fine.
+        // Lookups set it too, keeping what it held (round 232): an Equals that changed the collection during one left the
+        // lookup holding a removed entry (a NullReferenceException, or a hit with the removed value).
         private bool _changing;
 
         private void ThrowIfChanging()
         {
-            if (_changing) throw new InvalidOperationException("A key's GetHashCode or Equals tried to change the collection while it was being changed.");
+            if (_changing) throw new InvalidOperationException("A key's GetHashCode or Equals tried to change the collection while it was being changed or searched.");
         }
 
         private void BeginChange()
@@ -227,19 +229,28 @@ namespace ToolBelt.Collections
         public IReadOnlyList<TValue> GetValues(TKey key)
         {
             ThrowIfKeyNull(key);
-            return _map.TryGetValue(key, out var list) ? list.ToArray() : Array.Empty<TValue>();
+            bool was = _changing;
+            _changing = true;
+            try { return _map.TryGetValue(key, out var list) ? list.ToArray() : Array.Empty<TValue>(); }
+            finally { _changing = was; }
         }
 
         public bool ContainsKey(TKey key)
         {
             ThrowIfKeyNull(key);
-            return _map.ContainsKey(key);
+            bool was = _changing;
+            _changing = true;
+            try { return _map.ContainsKey(key); }
+            finally { _changing = was; }
         }
 
         public bool Contains(TKey key, TValue value)
         {
             ThrowIfKeyNull(key);
-            return _map.TryGetValue(key, out var list) && list.Contains(value);
+            bool was = _changing;
+            _changing = true;
+            try { return _map.TryGetValue(key, out var list) && list.Contains(value); }
+            finally { _changing = was; }
         }
 
         public void Clear()
