@@ -10,8 +10,9 @@ namespace ToolBelt.Numerics
     /// numerically stable (no catastrophic cancellation from the naive sum-of-squares approach) and
     /// needs only O(1) memory. Tracks count, mean, variance, standard deviation, min, max, and sum.
     /// Statistics that are undefined for the current count return <see cref="double.NaN"/>. Only finite samples
-    /// are accepted: one NaN or infinity used to turn the mean and variance into NaN for good. The mean stays finite for
-    /// any finite samples. The sum of squared deviations is kept as a mantissa and a power of two, so it neither
+    /// are accepted: one NaN or infinity used to turn the mean and variance into NaN for good. The mean is exact, rounded
+    /// once, so it stays finite for any finite samples and keeps what cancelling samples leave (1e308, 61, −1e308 has the
+    /// mean 61 / 3). The sum of squared deviations is kept as a mantissa and a power of two, so it neither
     /// underflows (1e-200 and 2e-200 had a deviation of 0) nor overflows: only a variance beyond the double range
     /// saturates (to +∞ for 1e400, whose standard deviation 1e200 is still returned).
     /// </summary>
@@ -90,7 +91,20 @@ namespace ToolBelt.Numerics
              : _nBig == 0 ? Total(_small, _nSmall)
              : ExactSum(_big, _nBig, 64, _small, _nSmall);
 
-        public double Mean => _count > 0 ? (_meanScaled ? ScaleB(_mean, -64) : _mean) : double.NaN;
+        // The running mean is only Welford's: it lost what cancelling samples left (1e308, 61, −1e308 had the mean 0), so it
+        // steps the deviations and the mean is the exact sum over the count, rounded once.
+        public double Mean => _count > 0 ? ExactMean() : double.NaN;
+
+        // With 128 guard bits and a sticky bit the quotient rounds as the exact ratio does (the count is below 2^63).
+        private double ExactMean()
+        {
+            BigInteger sum = ExactTotal(_big, _nBig, 64, _small, _nSmall, out int min);
+            if (sum.IsZero) return 0;
+            bool neg = sum.Sign < 0;
+            BigInteger q = BigInteger.DivRem(BigInteger.Abs(sum) << 128, _count, out BigInteger rem);
+            q = (q << 1) + (rem.IsZero ? 0 : 1);
+            return RoundToDouble(neg ? -q : q, (long)min - 129);
+        }
 
         public double Min => _count > 0 ? _min : double.NaN;
 
@@ -271,20 +285,27 @@ namespace ToolBelt.Numerics
         // The exact sum of aÂ·2^shiftA (each partial) and b, rounded once.
         private static double ExactSum(double[] a, int na, int shiftA, double[] b, int nb)
         {
+            BigInteger sum = ExactTotal(a, na, shiftA, b, nb, out int min);
+            return sum.IsZero ? 0 : RoundToDouble(sum, min);
+        }
+
+        // The exact sum of a·2^shiftA (each partial) and b, as sum·2^min.
+        private static BigInteger ExactTotal(double[] a, int na, int shiftA, double[] b, int nb, out int min)
+        {
             var mant = new long[na + nb];
             var exp = new int[na + nb];
-            int min = int.MaxValue;
+            min = int.MaxValue;
             for (int i = 0; i < na + nb; i++)
             {
                 Split(i < na ? a[i] : b[i - na], out mant[i], out exp[i]);
                 if (i < na) exp[i] += shiftA;
                 if (mant[i] != 0) min = Math.Min(min, exp[i]);
             }
-            if (min == int.MaxValue) return 0;
+            if (min == int.MaxValue) { min = 0; return BigInteger.Zero; }
             BigInteger sum = BigInteger.Zero;
             for (int i = 0; i < mant.Length; i++)
                 if (mant[i] != 0) sum += (BigInteger)mant[i] << (exp[i] - min);
-            return RoundToDouble(sum, min);
+            return sum;
         }
 
         public void Clear()

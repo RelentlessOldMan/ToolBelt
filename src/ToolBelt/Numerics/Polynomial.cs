@@ -273,7 +273,243 @@ namespace ToolBelt.Numerics
             return (hi, x - hi);
         }
 
+        // The number of distinct roots is decided exactly, by the sign of the discriminant of the coefficients as they are
+        // (exact integers times one power of two, which changes neither its sign nor the ratios below). In floating point
+        // it rounded either side of its tolerance: a double root came back as two (48(x − 10)²(x − 31/3) gave 9.9999987,
+        // 10.0000014, 10.333; (x − 641)²(x − 649) failed the same way), and close distinct roots as one
+        // ((x + 50249)(x + 50248)(x + 50244) gave −50247).
         private double[] CubicRoots()
+        {
+            BigInteger[] m = IntegerCoefficients();
+            BigInteger a = m[3], b = m[2], c = m[1], d = m[0];
+            BigInteger disc = 18 * a * b * c * d - 4 * b * b * b * d + b * b * c * c - 4 * a * c * c * c - 27 * a * a * d * d;
+            if (disc.IsZero)
+            {
+                // For a(x − r)²(x − s): b² − 3ac = a²(r − s)², 9ad − bc = 2a²r(r − s)² and 4abc − 9a²d − b³ = a³s(r − s)².
+                BigInteger p = b * b - 3 * a * c;
+                if (p.IsZero) return new[] { Quotient(-b, 3 * a) }; // a triple root
+                double r = Quotient(9 * a * d - b * c, 2 * p), s = Quotient(4 * a * b * c - 9 * a * a * d - b * b * b, a * p);
+                return r == s ? new[] { r } : r < s ? new[] { r, s } : new[] { s, r };
+            }
+            // Each estimate is refined to the double nearest a root near it: as many distinct finite ones as the discriminant
+            // says are the roots. Otherwise they are found from scratch: the estimates were 1e-4 off for roots 1 apart near
+            // 1e5, 1e-300x³ − 1e300x² + 1 gave 0 and ∞ for −1e-150, 1e-150 and 1e600, and 1e-306x³ − 6x² + 11x − 6, with one
+            // real root, gave two. A complex pair whose turning point the cubic passes within round-off is a double root
+            // that rounding the coefficients pushed over ((x − 0.1)²(x − 2) built in doubles has one), and stays reported as
+            // one when the estimates found it.
+            double[] roots = ApproximateCubicRoots();
+            if (roots.Length == (disc.Sign > 0 ? 3 : 1))
+            {
+                var refined = new double[roots.Length];
+                for (int i = 0; i < roots.Length; i++)
+                    refined[i] = double.IsInfinity(roots[i]) ? double.NaN : Refined(m, roots[i]);
+                Array.Sort(refined);
+                bool distinct = !double.IsNaN(refined[0]);
+                for (int i = 1; i < refined.Length; i++) distinct &= refined[i - 1] < refined[i];
+                if (distinct) return refined;
+            }
+            var exact = new List<double>();
+            foreach (BigInteger key in ExactRoots(m))
+            {
+                double x = FromExtendedKey(key);
+                exact.Add(x);
+            }
+            if (disc.Sign < 0 && roots.Length > 1)
+                foreach (BigInteger t in ExactRoots(new[] { m[1], 2 * m[2], 3 * m[3] }))
+                {
+                    double x = FromExtendedKey(t);
+                    if (!double.IsInfinity(x) && NearlyZero(m, t)) exact.Add(x);
+                }
+            exact.Sort();
+            for (int i = exact.Count - 1; i > 0; i--)
+                if (exact[i] == exact[i - 1]) exact.RemoveAt(i);
+            return exact.ToArray();
+        }
+
+        // The coefficients as integers times one power of two, exactly.
+        private BigInteger[] IntegerCoefficients()
+        {
+            var m = new BigInteger[_coefficients.Length];
+            var e = new int[m.Length];
+            int min = int.MaxValue;
+            for (int i = 0; i < m.Length; i++)
+            {
+                Decompose(_coefficients[i], out m[i], out e[i]);
+                if (!m[i].IsZero) min = Math.Min(min, e[i]);
+            }
+            for (int i = 0; i < m.Length; i++) m[i] <<= e[i] - min;
+            return m;
+        }
+
+        // x = mantissa·2^exponent exactly, for a finite x.
+        private static void Decompose(double x, out BigInteger mantissa, out int exponent)
+        {
+            long bits = BitConverter.DoubleToInt64Bits(x);
+            int be = (int)((bits >> 52) & 0x7FF);
+            long f = bits & 0xFFFFFFFFFFFFFL;
+            if (be == 0) be = 1; else f |= 1L << 52;
+            mantissa = bits < 0 ? -f : f;
+            exponent = be - 1075;
+        }
+
+        // The roots of the polynomial c (ascending integer coefficients, the leading one nonzero) as keys on an extended
+        // double grid: doubles' spacing, with exponents up to 2^3021, past every root (at most 2^2152 for coefficients
+        // from doubles), so nothing overflows. The turning points (the derivative's roots, recursively, each the grid point
+        // nearest one) and an ulp either side of each split the grid into runs. A longer run is monotone, so a sign change
+        // across it is one root, bisected on the exact sign of c. A one-ulp run beside a turning point may not be: a root
+        // in it rounds to the nearer end, so it is decided by the signs at the ends and the exact midpoint (a root at 1 and
+        // one just below 1 + 2^-52 lost the second when the turning point between them rounded to 1). Distinct roots that
+        // share a grid point come back as one; two that lie in the same half-ulp, between which c turns, are not seen.
+        private static List<BigInteger> ExactRoots(BigInteger[] c)
+        {
+            var points = new List<BigInteger> { -ExtendedLimit, ExtendedLimit };
+            if (c.Length > 2)
+            {
+                var derivative = new BigInteger[c.Length - 1];
+                for (int i = 1; i < c.Length; i++) derivative[i - 1] = i * c[i];
+                foreach (BigInteger t in ExactRoots(derivative))
+                    for (int d = -1; d <= 1; d++)
+                        if (BigInteger.Abs(t + d) < ExtendedLimit) points.Add(t + d);
+                points.Sort();
+            }
+            var roots = new List<BigInteger>();
+            int previous = 0;
+            for (int i = 0; i < points.Count; i++)
+            {
+                if (i > 0 && points[i] == points[i - 1]) continue;
+                BigInteger q = points[i];
+                int sign = ExtendedSign(c, q);
+                if (i > 0 && q - points[i - 1] == 1)
+                {
+                    BigInteger p = points[i - 1];
+                    int middle = MidSign(c, p, q);
+                    if (middle == 0) roots.Add(BigInteger.Abs(p).IsEven ? p : q);
+                    else
+                    {
+                        if (previous == -middle) roots.Add(p);
+                        if (sign == -middle) roots.Add(q);
+                    }
+                }
+                else if (sign != 0 && sign == -previous) roots.Add(Crossing(c, points[i - 1], q));
+                if (sign == 0) roots.Add(q);
+                previous = sign;
+            }
+            roots.Sort();
+            return roots;
+        }
+
+        // Whether the polynomial c is 0 at the key within 8ε of the sum of its terms' magnitudes, the round-off of
+        // evaluating it there in doubles.
+        private static bool NearlyZero(BigInteger[] c, BigInteger key)
+        {
+            FromExtended(key, out BigInteger mx, out int ex);
+            int n = c.Length - 1;
+            if (ex >= 0) { mx <<= ex; ex = 0; }
+            int s = -ex;
+            BigInteger ax = BigInteger.Abs(mx), v = c[n], w = BigInteger.Abs(c[n]);
+            for (int i = n - 1; i >= 0; i--)
+            {
+                v = v * mx + (c[i] << (s * (n - i)));
+                w = w * ax + (BigInteger.Abs(c[i]) << (s * (n - i)));
+            }
+            return BigInteger.Abs(v) << 49 <= w;
+        }
+
+        // The largest key on the extended grid: biased exponent 4095, all mantissa bits set.
+        private static readonly BigInteger ExtendedLimit = (BigInteger.One << 64) - 1;
+
+        // An extended key as mantissa·2^exponent: a double's key (ordered bit pattern) where it is one.
+        private static void FromExtended(BigInteger key, out BigInteger mantissa, out int exponent)
+        {
+            BigInteger magnitude = BigInteger.Abs(key);
+            int be = (int)(magnitude >> 52);
+            mantissa = magnitude & ((BigInteger.One << 52) - 1);
+            if (be == 0) be = 1; else mantissa |= BigInteger.One << 52;
+            if (key.Sign < 0) mantissa = -mantissa;
+            exponent = be - 1075;
+        }
+
+        // The double an extended key rounds to: past double.MaxValue the grid's next point is 2^1024 and the midpoint is
+        // the overflow threshold, so rounding on the grid already decided double.MaxValue or ∞.
+        private static double FromExtendedKey(BigInteger key)
+        {
+            if (BigInteger.Abs(key) > Key(double.MaxValue)) return key.Sign > 0 ? double.PositiveInfinity : double.NegativeInfinity;
+            return FromKey((long)key);
+        }
+
+        private static int ExtendedSign(BigInteger[] c, BigInteger key)
+        {
+            FromExtended(key, out BigInteger mx, out int ex);
+            return SignAt(c, mx, ex);
+        }
+
+        // The grid point nearest the root of the polynomial c between the keys x and y, where its signs are nonzero and
+        // differ: bisected, then the nearer of the last two by the sign at their exact midpoint (a tie goes to the even one).
+        private static BigInteger Crossing(BigInteger[] c, BigInteger x, BigInteger y)
+        {
+            int sx = ExtendedSign(c, x);
+            while (y - x > 1)
+            {
+                BigInteger mid = (x + y) >> 1;
+                int s = ExtendedSign(c, mid);
+                if (s == 0) return mid;
+                if (s == sx) x = mid; else y = mid;
+            }
+            int sm = MidSign(c, x, y);
+            if (sm == 0) return BigInteger.Abs(x).IsEven ? x : y;
+            return sm == sx ? y : x;
+        }
+
+        // The sign of the polynomial c at the exact midpoint of the adjacent keys x and y.
+        private static int MidSign(BigInteger[] c, BigInteger x, BigInteger y)
+        {
+            FromExtended(x, out BigInteger mx, out int ex);
+            FromExtended(y, out BigInteger my, out int ey);
+            int e = Math.Min(ex, ey);
+            return SignAt(c, (mx << (ex - e)) + (my << (ey - e)), e - 1);
+        }
+
+        // The double nearest a root of the polynomial c, from an estimate x: the bracket around x widens by factors of 4 ulps
+        // until the sign changes across it. NaN if it does not within the double range.
+        private static double Refined(BigInteger[] c, double x)
+        {
+            long k = Key(x), lo = k, hi = k, low = Key(-double.MaxValue), high = Key(double.MaxValue);
+            for (long step = 1; Sign(c, FromKey(lo)) * Sign(c, FromKey(hi)) > 0; step = step < 1L << 60 ? step * 4 : long.MaxValue)
+            {
+                if (lo == low && hi == high) return double.NaN;
+                lo = step == long.MaxValue || k <= low + step ? low : k - step;
+                hi = step == long.MaxValue || k >= high - step ? high : k + step;
+            }
+            return Sign(c, FromKey(lo)) == 0 ? FromKey(lo) : Sign(c, FromKey(hi)) == 0 ? FromKey(hi) : FromKey((long)Crossing(c, lo, hi));
+        }
+
+        // Doubles in order as integers (−0 and +0 both 0), and back.
+        private static long Key(double x)
+        {
+            long bits = BitConverter.DoubleToInt64Bits(x);
+            return bits >= 0 ? bits : long.MinValue - bits;
+        }
+
+        private static double FromKey(long k) => BitConverter.Int64BitsToDouble(k >= 0 ? k : long.MinValue - k);
+
+        private static int Sign(BigInteger[] c, double x)
+        {
+            Decompose(x, out BigInteger mx, out int ex);
+            return SignAt(c, mx, ex);
+        }
+
+        // The sign of the polynomial c at mx·2^ex, exactly: Horner on integers, times 2^(−n·ex) when ex is negative.
+        private static int SignAt(BigInteger[] c, BigInteger mx, int ex)
+        {
+            int n = c.Length - 1;
+            if (ex >= 0) { mx <<= ex; ex = 0; }
+            int s = -ex;
+            BigInteger v = c[n];
+            for (int i = n - 1; i >= 0; i--) v = v * mx + (c[i] << (s * (n - i)));
+            return v.Sign;
+        }
+
+        private double[] ApproximateCubicRoots()
         {
             // Monic x³ + bx² + cx + d, in x / 2^ks: dividing by a tiny leading coefficient overflowed (1e-10x³ + 1e300
             // gave [−0], not −2.15e103), so x is first scaled down just enough to keep b, c and d finite. ks is 0 for
@@ -378,6 +614,37 @@ namespace ToolBelt.Numerics
                 for (int i = 0; i < roots.Count; i++) roots[i] = ScaleB(roots[i], ks); // a root beyond the range is ±∞
             roots.Sort();
             return roots.ToArray();
+        }
+
+        // num / den rounded once to the nearest double (ties to even), subnormals included; beyond the range it is ±∞.
+        private static double Quotient(BigInteger num, BigInteger den)
+        {
+            if (num.IsZero) return 0;
+            bool negative = (num.Sign < 0) != (den.Sign < 0);
+            num = BigInteger.Abs(num);
+            den = BigInteger.Abs(den);
+            // A quotient of at least 2^60, with a sticky bit for the remainder, rounds as the exact ratio does.
+            long shift = BitLength(den) - BitLength(num) + 61;
+            BigInteger q = BigInteger.DivRem(shift >= 0 ? num << (int)shift : num, shift >= 0 ? den : den << (int)-shift, out BigInteger rem);
+            q = (q << 1) + (rem.IsZero ? 0 : 1);
+            long top = BitLength(q) - 1 - shift - 1;           // floor(log2 of the quotient)
+            if (top > 1023) return negative ? double.NegativeInfinity : double.PositiveInfinity;
+            long ulp = Math.Max(top - 52, -1074);
+            int drop = (int)(ulp + shift + 1);                 // bits of q below the result's ulp, at least 8
+            BigInteger kept = q >> drop, rest = q - (kept << drop), half = BigInteger.One << (drop - 1);
+            if (rest > half || (rest == half && !kept.IsEven)) kept += 1;
+            double result = ScaleB((long)kept, (int)ulp);     // kept is at most 2^53 and on the result's grid: exact
+            return negative ? -result : result;
+        }
+
+        private static long BitLength(BigInteger x)
+        {
+            byte[] bytes = x.ToByteArray();
+            int i = bytes.Length - 1;
+            while (i > 0 && bytes[i] == 0) i--;
+            long n = 8L * i;
+            for (int t = bytes[i]; t != 0; t >>= 1) n++;
+            return n;
         }
 
         // The turning point of y³ + By² + Cy + D (|B|, |C|, |D| ≤ 1) at which the cubic is 0 within its evaluation error,

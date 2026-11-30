@@ -459,12 +459,12 @@ src/
       Means.cs              arithmetic / geometric / harmonic / root-mean-square
       MovingAverage.cs      streaming simple moving average (fixed window)
       Percentile.cs         percentile / median / quartiles (type-7 interpolation)
-      Polynomial.cs         eval/derivative/integral, least-squares fit, real roots (deg <= 3)
+      Polynomial.cs         eval/derivative/integral, least-squares fit, real roots (deg <= 3; cubic structure decided exactly, each root rounded once)
       Primes.cs             primality test (Miller-Rabin) / next-prime / factorize (Pollard rho) / sieve
       RandomUtils.cs        shuffle / sample-without-replacement / weighted / gaussian / exponential / Poisson (PTRS) / gamma
       RootFinding.cs        bisection / Brent / Newton / secant (explicit convergence result; brackets must be finite)
       Rounding.cs           round to multiple / significant digits
-      RunningStatistics.cs  Welford online mean/variance/stddev/min/max
+      RunningStatistics.cs  Welford online variance/stddev/min/max; exact mean and sum
       SpecialFunctions.cs   gamma / log-gamma / erf / erfc / regularized incomplete gamma (P and Q direct) & beta
       ToleranceCheck.cs     evaluate a series against limits (violations, worst deviation)
       Trend.cs              Mann-Kendall trend test (tau-a) + Sen's slope (robust; exact, n² memory, ≤ Trend.MaxPoints)
@@ -954,6 +954,7 @@ tests/
       NumericsCoreReview177Tests.cs (round 177: tiny samples in moving averages and running sums, monotone cubics ulp by ulp, streaming quantiles past five values, angle differences rounded once, gamma draws with a huge scale, infinite lerp ends, non-finite x in derivatives, shortest round-trip ToString on .NET Framework; against exact BigInteger references)
       NumericsCoreReview197Tests.cs (round 197: Lerp and Remap past overflow, an infinite radius, RoundToMultiple on the decimals, degenerate random sources, NextGaussian's overflow, NextDouble's range error, the subnormal standard deviation, poles in Bisection and Brent, -0 and huge exponents in EngineeringNotation, FromBase's overflow, temperatures below absolute zero)
       NumericsCoreReview209Tests.cs (round 209: Polynomial.Evaluate at infinity, close quadratic roots, WeightedAverage's small means, Format just below a power of ten, AdaptiveSimpson's overflow retry)
+      NumericsCoreReview229Tests.cs (round 229: cubic double and close roots decided exactly, rational roots rounded once, extreme coefficients against mpmath, RunningStatistics' exact mean, MinMaxScaler's infinite bounds)
       NumericsExtremeReview56Tests.cs (round 56, cross-cutting: values near MaxValue, subnormals, infinities, sizes past Array.MaxLength)
       NumericsReviewRegressionTests.cs  (2026-10-05 review regressions: Numerics and Signal)
       StreamingQuantileTests.cs
