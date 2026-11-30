@@ -1,6 +1,7 @@
 // ToolBelt drop-in — fully self-contained (BCL only).
 using System;
 using System.Collections.Generic;
+using System.Numerics;
 
 namespace ToolBelt.Collections
 {
@@ -171,22 +172,29 @@ namespace ToolBelt.Collections
             return result;
         }
 
-        // Count, sum, min and max as plain running values, and Welford's mean and squared deviations on the values scaled
-        // by 2^-k, where 2^k is near the largest |v| so far (rescaled, exactly, by a power of two when a larger one
-        // comes). Scaled values stay near 1, so finite values whose sum or squared deviations overflow (1e308 + 1e308)
-        // or underflow (1e-200 and 2e-200 had a deviation of 0) keep their spread. Welford runs on the distance from the
-        // first value (the shift): its running mean, rounded at the size of the values, put that rounding into deviations
-        // far smaller ([1e10 + 4, 1e10 + 1, 1e10 − 1, ...] gave a deviation of 2.0000002622604196, not 2).
+        // Count, min and max as plain running values; the sum exactly; and Welford's squared deviations on the values scaled
+        // by 2^-k, where 2^k is near the largest |v| so far (rescaled, exactly, by a power of two when a larger one comes).
+        // Scaled values stay near 1, so finite values whose squared deviations overflow (1e308 and −1e308) or underflow
+        // (1e-200 and 2e-200 had a deviation of 0) keep their spread. Welford runs on the distance from the first value
+        // (the shift): its running mean, rounded at the size of the values, put that rounding into deviations far smaller
+        // ([1e10 + 4, 1e10 + 1, 1e10 − 1, ...] gave a deviation of 2.0000002622604196, not 2).
         private sealed class Running
         {
             private long _count;
-            // The sums start at −0, the sum of no values: from +0 a group of −0 values had a sum of +0 and a mean of −0.
+            // The plain sum, read only when a value was NaN or ±∞. It starts at −0, the sum of no values.
             private double _sum = -0.0, _min = double.PositiveInfinity, _max = double.NegativeInfinity;
             private bool _nonFinite;
             private int _k = int.MinValue;   // no nonzero finite value yet
-            private double _scaledSum = -0.0, _scaledMean, _scaledM2, _shift;   // _scaledMean is the mean of x − _shift
-            private double _scaledLo;   // the rounding error of _scaledSum, so _scaledSum + _scaledLo is the sum to about 2^-100
+            private double _scaledMean, _scaledM2, _shift;   // _scaledMean is the mean of x − _shift
             private long _scaledCount;
+            // The exact sum of the finite values, as non-overlapping partials (Shewchuk) in two tiers, as RunningStatistics
+            // keeps it: values of at least 2^-958 scaled by 2^-64 (exact, and no count overflows them) and smaller values
+            // unscaled. The sum was a plain running one ([1e16, 1, −1e16] summed to 0 while the mean was 1/3), and the mean
+            // came from a sum scaled to the largest value, where values 2^1074 times smaller underflowed to nothing
+            // ([1e-300, 2e-300, 1e300, −1e300] had a mean of 0).
+            private double[]? _big, _small;
+            private int _nBig, _nSmall;
+            private const double BigFrom = 4.1045368012983762e-289;   // 2^-958: scaled by 2^-64 it is still normal
 
             public void Add(double v)
             {
@@ -201,13 +209,13 @@ namespace ToolBelt.Collections
                 if (double.IsInfinity(v)) { _nonFinite = true; return; }
                 if (v != 0)
                 {
+                    if (Math.Abs(v) >= BigFrom) Accumulate(ref _big, ref _nBig, v * (1.0 / 18446744073709551616.0));
+                    else Accumulate(ref _small, ref _nSmall, v);
                     // Log2 of a value near double.MaxValue rounds to 1024, and 2^1024 is ∞; 2^1023 still scales exactly.
                     int e = Math.Min(1023, (int)Math.Floor(Math.Log(Math.Abs(v), 2)));
                     if (_k == int.MinValue) _k = e;
                     else if (e > _k)
                     {
-                        _scaledSum = Scale(_scaledSum, _k - e);
-                        _scaledLo = Scale(_scaledLo, _k - e);
                         _scaledMean = Scale(_scaledMean, _k - e);
                         _shift = Scale(_shift, _k - e);
                         _scaledM2 = Scale(Scale(_scaledM2, _k - e), _k - e);
@@ -216,10 +224,6 @@ namespace ToolBelt.Collections
                 }
                 double x = _k == int.MinValue ? v : Scale(v, -_k);   // v is a signed zero there
                 _scaledCount++;
-                // TwoSum: the sum's rounding error, exactly.
-                double s = _scaledSum + x, back = s - _scaledSum;
-                _scaledLo += (_scaledSum - (s - back)) + (x - back);
-                _scaledSum = s;
                 if (_shift == 0 && x != 0)
                 {
                     // The first nonzero value (zeros before it gave a shift of 0); moving the shift moves the mean only.
@@ -244,44 +248,109 @@ namespace ToolBelt.Collections
                 {
                     int k = _k == int.MinValue ? 0 : _k;
                     stdDev = n > 1 ? Scale(Math.Sqrt(_scaledM2 / (n - 1)), k) : 0;
-                    double peak = Math.Max(Math.Abs(_min), Math.Abs(_max));
-                    if (double.IsInfinity(sum) || (peak > 0 && peak < 3.8725919148493183e-121))   // 2^-400
+                    // The exact sum rounded once, and the exact sum over n rounded once: with 128 guard bits and n below
+                    // 2^31 the truncated quotient rounds as the exact ratio (a remainder below n can't turn an exact half
+                    // into more than half). A zero sum is −0 only when every value was −0 (then the max is −0).
+                    BigInteger total = ExactTotal(_big, _nBig, 64, _small, _nSmall, out int min);
+                    if (total.IsZero)
                     {
-                        // The sum too: it was left at the overflowed ∞ when the true sum ([1e308, 1e308, −1e308]) is finite.
-                        sum = Scale(_scaledSum, k);
+                        sum = mean = _max == 0 ? _max : 0.0;
                     }
-                    // The compensated sum over n, not the rounded sum / n, which put the mean outside [min, max] (three copies
-                    // of 0.1 gave 0.10000000000000002, 1e7 copies 0.09999999998389754), nor Welford's running mean, which was
-                    // off by up to an ulp of the largest value: [0.1, 0.2, -0.30000000000000004] had a mean of +1.4e-17, not
-                    // -9.3e-18.
-                    // Clamped by comparison, not Math.Min and Math.Max, which order signed zeros on .NET Core only: {−0, +0}
-                    // had a mean of −0 there and +0 on .NET Framework. A zero mean is −0 only when every value was −0.
-                    mean = Scale(MeanOf(_scaledSum, _scaledLo, n), k);
-                    mean = mean < _min ? _min : mean > _max ? _max : mean;
-                    if (mean == 0) mean = _max == 0 ? _max : 0.0;
+                    else
+                    {
+                        sum = RoundToDouble(total, min);
+                        BigInteger q = BigInteger.Abs(total) << 128;
+                        q /= n;
+                        mean = RoundToDouble(total.Sign < 0 ? -q : q, (long)min - 128);
+                    }
                 }
                 return new GroupSummary<TKey>(key, n, sum, mean, _min, _max, stdDev);
             }
 
             private static bool IsNegative(double v) => BitConverter.DoubleToInt64Bits(v) < 0;
 
-            // (hi + lo) / n: q = hi / n, plus what q·n missed of hi (exact, from Dekker's product) and lo, over n.
-            private static double MeanOf(double hi, double lo, int n)
+            // Adds v to the exact sum held as non-overlapping partials, smallest first (Shewchuk; Python's math.fsum).
+            private static void Accumulate(ref double[]? partials, ref int count, double v)
             {
-                double q = hi / n;
-                if (double.IsInfinity(q) || double.IsNaN(q) || q == 0) return (hi + lo) / n;
-                double p = q * n, pErr = ProductError(q, n, p);
-                return q + (((hi - p) - pErr) + lo) / n;
+                partials ??= new double[4];
+                int k = 0;
+                for (int i = 0; i < count; i++)
+                {
+                    double y = partials[i];
+                    if (Math.Abs(v) < Math.Abs(y)) { double t = v; v = y; y = t; }
+                    double hi = v + y;
+                    double lo = y - (hi - v);
+                    if (lo != 0) partials[k++] = lo;
+                    v = hi;
+                }
+                if (k == partials.Length) Array.Resize(ref partials, 2 * k);
+                partials[k++] = v;
+                count = k;
             }
 
-            // a·b − p exactly (Dekker), for p = a·b rounded; the halves stay in range for scaled values near 1.
-            private static double ProductError(double a, double b, double p)
+            // The exact sum of a·2^shiftA (each partial) and b, as sum·2^min.
+            private static BigInteger ExactTotal(double[]? a, int na, int shiftA, double[]? b, int nb, out int min)
             {
-                const double Split = 134217729.0;   // 2^27 + 1
-                double ca = Split * a, aHi = ca - (ca - a), aLo = a - aHi;
-                double cb = Split * b, bHi = cb - (cb - b), bLo = b - bHi;
-                return ((aHi * bHi - p) + aHi * bLo + aLo * bHi) + aLo * bLo;
+                var mant = new long[na + nb];
+                var exp = new int[na + nb];
+                min = int.MaxValue;
+                for (int i = 0; i < na + nb; i++)
+                {
+                    Split(i < na ? a![i] : b![i - na], out mant[i], out exp[i]);
+                    if (i < na) exp[i] += shiftA;
+                    if (mant[i] != 0) min = Math.Min(min, exp[i]);
+                }
+                if (min == int.MaxValue) { min = 0; return BigInteger.Zero; }
+                BigInteger sum = BigInteger.Zero;
+                for (int i = 0; i < mant.Length; i++)
+                    if (mant[i] != 0) sum += (BigInteger)mant[i] << (exp[i] - min);
+                return sum;
             }
+
+            // x = mantissa·2^exponent exactly.
+            private static void Split(double x, out long mantissa, out int exponent)
+            {
+                long bits = BitConverter.DoubleToInt64Bits(x);
+                int be = (int)((bits >> 52) & 0x7FF);
+                long m = bits & 0xFFFFFFFFFFFFFL;
+                if (be == 0) be = 1; else m |= 1L << 52;
+                exponent = be - 1075;
+                mantissa = bits < 0 ? -m : m;
+            }
+
+            // m·2^e rounded once to the nearest double (ties to even), subnormals and overflow included.
+            private static double RoundToDouble(BigInteger m, long e)
+            {
+                bool neg = m.Sign < 0;
+                if (neg) m = -m;
+                long top = BitLength(m) - 1 + e;               // floor(log2 |m·2^e|)
+                if (top > 1023) return neg ? double.NegativeInfinity : double.PositiveInfinity;
+                long q = Math.Max(top - 52, -1074);            // the result's ulp
+                long shift = q - e;
+                BigInteger kept;
+                if (shift <= 0) kept = m << (int)-shift;
+                else
+                {
+                    kept = m >> (int)shift;
+                    BigInteger rest = m - (kept << (int)shift), half = BigInteger.One << (int)(shift - 1);
+                    if (rest > half || (rest == half && !kept.IsEven)) kept += 1;
+                }
+                double r = (long)kept;                         // at most 2^53, so exact; 2^53·2^971 overflows to ∞
+                r = q >= -1022 ? r * Pow2((int)q) : r * Pow2(-1022) * Pow2((int)(q + 1022));
+                return neg ? -r : r;
+            }
+
+            private static long BitLength(BigInteger m)
+            {
+                byte[] bytes = m.ToByteArray();
+                int i = bytes.Length - 1;
+                while (i > 0 && bytes[i] == 0) i--;
+                long n = 8L * i;
+                for (int t = bytes[i]; t != 0; t >>= 1) n++;
+                return n;
+            }
+
+            private static double Pow2(int k) => BitConverter.Int64BitsToDouble((long)(k + 1023) << 52);
 
             // x·2^e, in steps that each stay in range (2^±k alone can pass it).
             private static double Scale(double x, int e)

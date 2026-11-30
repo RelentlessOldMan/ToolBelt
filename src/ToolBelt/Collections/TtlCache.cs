@@ -142,6 +142,22 @@ namespace ToolBelt.Collections
         }
 
         private readonly Dictionary<TKey, Entry> _entries = new Dictionary<TKey, Entry>(ValueKeys.For<TKey>());
+
+        // Set while a change runs a key's GetHashCode or Equals. A change made from there (re-entrantly) is refused:
+        // the outer call went on from what it had looked up, so it overwrote or half undid the inner one (a hash that
+        // set a key while an expired entry for it was being evicted lost the fresh value). Reads from there are fine.
+        private bool _changing;
+
+        private void ThrowIfChanging()
+        {
+            if (_changing) throw new InvalidOperationException("A key's GetHashCode or Equals tried to change the collection while it was being changed.");
+        }
+
+        private void BeginChange()
+        {
+            ThrowIfChanging();
+            _changing = true;
+        }
         private readonly TimeSpan _ttl;
         private readonly Func<DateTimeOffset> _clock;
         private int _pruneAt = MinPruneAt; // Set prunes when the count reaches this, then doubles it
@@ -161,6 +177,7 @@ namespace ToolBelt.Collections
         {
             get
             {
+                if (_changing) return LiveCount(_clock());   // from a key's hash during a change: counted, not pruned
                 Prune();
                 return _entries.Count;
             }
@@ -170,7 +187,15 @@ namespace ToolBelt.Collections
         public void Set(TKey key, TValue value)
         {
             if (key is null) throw new ArgumentNullException(nameof(key));
+            // The clock outside the guard: it is not a key's hash, and one that sets a key may.
             var now = _clock();
+            BeginChange();
+            try { SetCore(key, value, now); }
+            finally { _changing = false; }
+        }
+
+        private void SetCore(TKey key, TValue value, DateTimeOffset now)
+        {
             if (_entries.Count >= _pruneAt)
             {
                 PruneExpired(now);
@@ -198,7 +223,13 @@ namespace ToolBelt.Collections
                     value = entry.Value;
                     return true;
                 }
-                _entries.Remove(key); // lazily evict on expiry
+                // Evicted lazily, but not from a key's hash during a change, where it would be refused: it can wait.
+                if (!_changing)
+                {
+                    _changing = true;
+                    try { _entries.Remove(key); }
+                    finally { _changing = false; }
+                }
             }
             value = default!;
             return false;
@@ -211,8 +242,15 @@ namespace ToolBelt.Collections
         {
             if (key is null) throw new ArgumentNullException(nameof(key));
             // The clock before the lookup (as TryGet) and before removing: a clock that threw removed the entry and then
-            // failed.
+            // failed. Outside the guard: it is not a key's hash, and one that sets a key may.
             var now = _clock();
+            BeginChange();
+            try { return RemoveCore(key, now); }
+            finally { _changing = false; }
+        }
+
+        private bool RemoveCore(TKey key, DateTimeOffset now)
+        {
             // An expired entry is absent, as TryGet says; it returned true for one not yet pruned.
             if (!_entries.TryGetValue(key, out var entry)) return false;
             bool live = entry.LiveAt(now);
@@ -223,6 +261,7 @@ namespace ToolBelt.Collections
 
         public void Clear()
         {
+            ThrowIfChanging();
             _entries.Clear();
             ResetPruneAt();
         }
@@ -232,7 +271,21 @@ namespace ToolBelt.Collections
             => _pruneAt = Math.Max(MinPruneAt, _entries.Count <= int.MaxValue / 2 ? _entries.Count * 2 : int.MaxValue);
 
         /// <summary>Removes all currently-expired entries.</summary>
-        public void Prune() => PruneExpired(_clock());
+        public void Prune()
+        {
+            var now = _clock();
+            BeginChange();
+            try { PruneExpired(now); }
+            finally { _changing = false; }
+        }
+
+        private int LiveCount(DateTimeOffset now)
+        {
+            int live = 0;
+            foreach (var pair in _entries)
+                if (pair.Value.LiveAt(now)) live++;
+            return live;
+        }
 
         private void PruneExpired(DateTimeOffset now)
         {

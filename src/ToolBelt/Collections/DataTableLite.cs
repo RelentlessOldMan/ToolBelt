@@ -269,6 +269,9 @@ namespace ToolBelt.Collections
         public DataTableLite InnerJoin(DataTableLite other, string leftColumn, string rightColumn, string? rightPrefix = null)
         {
             if (other is null) throw new ArgumentNullException(nameof(other));
+            // Here, not in IndexOf, which named the parameter "column".
+            if (leftColumn is null) throw new ArgumentNullException(nameof(leftColumn));
+            if (rightColumn is null) throw new ArgumentNullException(nameof(rightColumn));
             int lc = IndexOf(leftColumn);
             if (lc < 0) throw new ArgumentException($"No column named '{leftColumn}'.", nameof(leftColumn));
             int rc = other.IndexOf(rightColumn);
@@ -516,8 +519,9 @@ namespace ToolBelt.Collections
                 if (y is null) return 1;
                 if (x is string sx && y is string sy) return string.CompareOrdinal(sx, sy);
                 // int 2 against double 1.5 threw "Object must be of type Double." from the default comparer. Compared
-                // exactly (long 2^53 + 1 is above double 2^53), NaN first as double orders it.
-                if (x.GetType() != y.GetType() && TryRead(x, out int rx, out BigInteger nx, out int ex, out int sx10)
+                // exactly (long 2^53 + 1 is above double 2^53), NaN first as double orders it. IntPtr also when alone: it
+                // is not IComparable on .NET Framework.
+                if ((x.GetType() != y.GetType() || x is IntPtr || x is UIntPtr) && TryRead(x, out int rx, out BigInteger nx, out int ex, out int sx10)
                     && TryRead(y, out int ry, out BigInteger ny, out int ey, out int sy10))
                 {
                     if (rx != ry || rx != 0) return rx.CompareTo(ry);
@@ -528,7 +532,8 @@ namespace ToolBelt.Collections
                 return Comparer<object>.Default.Compare(x, y);
             }
 
-            // A number as n·2^e2 / 10^s; rank −2 for NaN, ∓1 for ∓∞, 0 for a finite one.
+            // A number as n·2^e2 / 10^s; rank −2 for NaN, ∓1 for ∓∞, 0 for a finite one. Every number type the docs
+            // promise: BigInteger, nint, Half and Int128 against an int threw as the default comparer does.
             private static bool TryRead(object o, out int rank, out BigInteger n, out int e2, out int s)
             {
                 rank = 0; e2 = 0; s = 0;
@@ -542,6 +547,14 @@ namespace ToolBelt.Collections
                     case uint v: n = v; return true;
                     case long v: n = v; return true;
                     case ulong v: n = v; return true;
+                    case IntPtr v: n = (long)v; return true;
+                    case UIntPtr v: n = (ulong)v; return true;
+                    case BigInteger v: n = v; return true;
+#if !NETSTANDARD2_0
+                    case Int128 v: n = (BigInteger)v; return true;
+                    case UInt128 v: n = (BigInteger)v; return true;
+                    case Half v: return ReadBinary((double)v, out rank, out n, out e2);
+#endif
                     case decimal v:
                         int[] parts = decimal.GetBits(v);
                         n = (new BigInteger((uint)parts[2]) << 64) | (new BigInteger((uint)parts[1]) << 32) | new BigInteger((uint)parts[0]);
@@ -645,9 +658,45 @@ namespace ToolBelt.Collections
                         if (m == 0) return 0;   // 0m and -0m
                         int[] b = decimal.GetBits(m / 1.000000000000000000000000000000000m);
                         return unchecked(b[0] ^ (b[1] * 31) ^ (b[2] * 961) ^ b[3]);
-                    default: return cell.GetHashCode();
+                    default:
+#if NETSTANDARD2_0
+                        // A tuple's items, so a NaN or a decimal inside one hashes by value too: .NET Framework hashed
+                        // (NaN, 1) and (NaN with another payload, 1), which are Equals, apart, into two groups.
+                        Func<object, object?>[]? items = TupleItems.GetOrAdd(cell.GetType(), ItemsOf);
+                        if (items is not null)
+                        {
+                            int h = 17;
+                            foreach (Func<object, object?> item in items)
+                                h = unchecked(h * 31 + Hash(item(cell)));
+                            return h;
+                        }
+#endif
+                        return cell.GetHashCode();
                 }
             }
+#if NETSTANDARD2_0
+
+            private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, Func<object, object?>[]?> TupleItems =
+                new System.Collections.Concurrent.ConcurrentDictionary<Type, Func<object, object?>[]?>();
+
+            // The items of a tuple type (System.ValueTuple and System.Tuple), in a fixed order; null for any other type.
+            private static Func<object, object?>[]? ItemsOf(Type t)
+            {
+                if (!t.IsGenericType) return null;
+                string? name = t.GetGenericTypeDefinition().FullName;
+                if (name is null || !(name.StartsWith("System.ValueTuple`", StringComparison.Ordinal)
+                    || name.StartsWith("System.Tuple`", StringComparison.Ordinal))) return null;
+                var flags = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance;
+                System.Reflection.MemberInfo[] members = t.IsValueType ? t.GetFields(flags) : (System.Reflection.MemberInfo[])t.GetProperties(flags);
+                Array.Sort(members, (a, b) => string.CompareOrdinal(a.Name, b.Name));
+                var items = new Func<object, object?>[members.Length];
+                for (int i = 0; i < members.Length; i++)
+                    items[i] = members[i] is System.Reflection.FieldInfo field
+                        ? (Func<object, object?>)field.GetValue
+                        : ((System.Reflection.PropertyInfo)members[i]).GetValue;
+                return items;
+            }
+#endif
         }
     }
 }

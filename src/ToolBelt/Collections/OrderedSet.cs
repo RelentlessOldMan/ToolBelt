@@ -124,6 +124,22 @@ namespace ToolBelt.Collections
         }
 
         private readonly Dictionary<T, LinkedListNode<T>> _map = new Dictionary<T, LinkedListNode<T>>(ValueKeys.For<T>());
+
+        // Set while a change runs a key's GetHashCode or Equals. A change made from there (re-entrantly) is refused:
+        // the outer call went on from what it had looked up, so it overwrote or half undid the inner one (a hash that
+        // added the same item listed it twice). Reads from there are fine.
+        private bool _changing;
+
+        private void ThrowIfChanging()
+        {
+            if (_changing) throw new InvalidOperationException("A key's GetHashCode or Equals tried to change the collection while it was being changed.");
+        }
+
+        private void BeginChange()
+        {
+            ThrowIfChanging();
+            _changing = true;
+        }
         private readonly LinkedList<T> _order = new LinkedList<T>();
 
         public int Count => _map.Count;
@@ -132,6 +148,13 @@ namespace ToolBelt.Collections
         public bool Add(T item)
         {
             if (item is null) throw new ArgumentNullException(nameof(item));
+            BeginChange();
+            try { return AddCore(item); }
+            finally { _changing = false; }
+        }
+
+        private bool AddCore(T item)
+        {
             if (_map.ContainsKey(item))
                 return false;
             var node = new LinkedListNode<T>(item);
@@ -149,6 +172,13 @@ namespace ToolBelt.Collections
         public bool Remove(T item)
         {
             if (item is null) throw new ArgumentNullException(nameof(item));
+            BeginChange();
+            try { return RemoveCore(item); }
+            finally { _changing = false; }
+        }
+
+        private bool RemoveCore(T item)
+        {
             if (_map.TryGetValue(item, out var node))
             {
                 _map.Remove(item); // first: a hash that throws must leave the map and the order agreeing
@@ -160,6 +190,7 @@ namespace ToolBelt.Collections
 
         public void Clear()
         {
+            ThrowIfChanging();
             _map.Clear();
             _order.Clear();
         }

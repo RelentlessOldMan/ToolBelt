@@ -131,10 +131,33 @@ namespace ToolBelt.Collections
 
         public int Count => _map.Count;
 
+        // Set while a change runs a key's GetHashCode or Equals. A change made from there (re-entrantly) is refused:
+        // the outer call went on from what it had looked up, so it overwrote or half undid the inner one (a hash that
+        // set the same key left two nodes for one entry). Reads from there are fine.
+        private bool _changing;
+
+        private void ThrowIfChanging()
+        {
+            if (_changing) throw new InvalidOperationException("A key's GetHashCode or Equals tried to change the collection while it was being changed.");
+        }
+
+        private void BeginChange()
+        {
+            ThrowIfChanging();
+            _changing = true;
+        }
+
         /// <summary>Adds a new entry at the end. Throws if the key already exists.</summary>
         public void Add(TKey key, TValue value)
         {
             ThrowIfKeyNull(key);
+            BeginChange();
+            try { AddCore(key, value); }
+            finally { _changing = false; }
+        }
+
+        private void AddCore(TKey key, TValue value)
+        {
             if (_map.ContainsKey(key))
                 throw new ArgumentException($"An entry with key '{key}' already exists.", nameof(key));
             Append(key, value);
@@ -153,10 +176,15 @@ namespace ToolBelt.Collections
             set
             {
                 ThrowIfKeyNull(key);
-                if (_map.TryGetValue(key, out var node))
-                    node.Value = new KeyValuePair<TKey, TValue>(node.Value.Key, value); // keep order position and, as Dictionary does, the first key
-                else
-                    Append(key, value);
+                BeginChange();
+                try
+                {
+                    if (_map.TryGetValue(key, out var node))
+                        node.Value = new KeyValuePair<TKey, TValue>(node.Value.Key, value); // keep order position and, as Dictionary does, the first key
+                    else
+                        Append(key, value);
+                }
+                finally { _changing = false; }
             }
         }
 
@@ -189,6 +217,13 @@ namespace ToolBelt.Collections
         public bool Remove(TKey key)
         {
             ThrowIfKeyNull(key);
+            BeginChange();
+            try { return RemoveCore(key); }
+            finally { _changing = false; }
+        }
+
+        private bool RemoveCore(TKey key)
+        {
             if (_map.TryGetValue(key, out var node))
             {
                 _map.Remove(key); // first: a hash that throws must leave the map and the order agreeing
@@ -200,6 +235,7 @@ namespace ToolBelt.Collections
 
         public void Clear()
         {
+            ThrowIfChanging();
             _map.Clear();
             _order.Clear();
         }

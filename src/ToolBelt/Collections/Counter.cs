@@ -127,6 +127,22 @@ namespace ToolBelt.Collections
         private readonly Dictionary<T, (int Count, long Order)> _counts = new Dictionary<T, (int Count, long Order)>(ValueKeys.For<T>());
         private long _added;
 
+        // Set while a change runs a key's GetHashCode or Equals. A change made from there (re-entrantly) is refused:
+        // the outer call went on from what it had looked up, so it overwrote or half undid the inner one (a hash that
+        // added the same item lost its count from a Total that still had it). Reads from there are fine.
+        private bool _changing;
+
+        private void ThrowIfChanging()
+        {
+            if (_changing) throw new InvalidOperationException("A key's GetHashCode or Equals tried to change the collection while it was being changed.");
+        }
+
+        private void BeginChange()
+        {
+            ThrowIfChanging();
+            _changing = true;
+        }
+
         /// <summary>Number of distinct items with a positive count.</summary>
         public int Count => _counts.Count;
 
@@ -150,7 +166,13 @@ namespace ToolBelt.Collections
         {
             if (item is null) throw new ArgumentNullException(nameof(item));
             if (amount <= 0) throw new ArgumentOutOfRangeException(nameof(amount), amount, "Amount must be positive.");
+            BeginChange();
+            try { AddCore(item, amount); }
+            finally { _changing = false; }
+        }
 
+        private void AddCore(T item, int amount)
+        {
             long order = _counts.TryGetValue(item, out var entry) ? entry.Order : _added++;
             // checked so a per-item count exceeding int.MaxValue throws rather than wrapping negative
             // and silently desynchronizing from the long Total.
@@ -166,7 +188,13 @@ namespace ToolBelt.Collections
         {
             if (item is null) throw new ArgumentNullException(nameof(item));
             if (amount <= 0) throw new ArgumentOutOfRangeException(nameof(amount), amount, "Amount must be positive.");
+            BeginChange();
+            try { return RemoveCore(item, amount); }
+            finally { _changing = false; }
+        }
 
+        private int RemoveCore(T item, int amount)
+        {
             if (!_counts.TryGetValue(item, out var entry))
                 return 0;
 
@@ -203,6 +231,7 @@ namespace ToolBelt.Collections
 
         public void Clear()
         {
+            ThrowIfChanging();
             _counts.Clear();
             Total = 0;
         }

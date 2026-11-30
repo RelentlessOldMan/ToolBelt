@@ -124,6 +124,23 @@ namespace ToolBelt.Collections
         }
 
         private readonly Dictionary<TKey, List<TValue>> _map = new Dictionary<TKey, List<TValue>>(ValueKeys.For<TKey>());
+
+        // Set while a change runs a key's GetHashCode or Equals (or a value's Equals). A change made from there
+        // (re-entrantly) is refused: the outer call went on from what it had looked up, so it overwrote or half undid
+        // the inner one (a hash that added under the same key lost that value from a Total that still counted it; a
+        // value's Equals that removed the key had the value subtracted twice). Reads from there are fine.
+        private bool _changing;
+
+        private void ThrowIfChanging()
+        {
+            if (_changing) throw new InvalidOperationException("A key's GetHashCode or Equals tried to change the collection while it was being changed.");
+        }
+
+        private void BeginChange()
+        {
+            ThrowIfChanging();
+            _changing = true;
+        }
         private long _count;
 
         /// <summary>Number of distinct keys.</summary>
@@ -139,6 +156,13 @@ namespace ToolBelt.Collections
         public void Add(TKey key, TValue value)
         {
             ThrowIfKeyNull(key);
+            BeginChange();
+            try { AddCore(key, value); }
+            finally { _changing = false; }
+        }
+
+        private void AddCore(TKey key, TValue value)
+        {
             if (!_map.TryGetValue(key, out var list))
             {
                 list = new List<TValue>();
@@ -152,6 +176,13 @@ namespace ToolBelt.Collections
         public bool Remove(TKey key, TValue value)
         {
             ThrowIfKeyNull(key);
+            BeginChange();
+            try { return RemoveCore(key, value); }
+            finally { _changing = false; }
+        }
+
+        private bool RemoveCore(TKey key, TValue value)
+        {
             if (_map.TryGetValue(key, out var list))
             {
                 int index = list.IndexOf(value);
@@ -173,6 +204,13 @@ namespace ToolBelt.Collections
         public bool RemoveAll(TKey key)
         {
             ThrowIfKeyNull(key);
+            BeginChange();
+            try { return RemoveAllCore(key); }
+            finally { _changing = false; }
+        }
+
+        private bool RemoveAllCore(TKey key)
+        {
             if (_map.TryGetValue(key, out var list))
             {
                 _map.Remove(key);       // first, as Remove does
@@ -206,6 +244,7 @@ namespace ToolBelt.Collections
 
         public void Clear()
         {
+            ThrowIfChanging();
             _map.Clear();
             _count = 0;
         }

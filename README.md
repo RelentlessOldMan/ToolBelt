@@ -258,7 +258,7 @@ src/
       Pairwise.cs           lazy single-pass adjacent pairs (+ selector)
       CircularBuffer.cs     fixed-capacity ring buffer (overwrites oldest)
       BiMap.cs              bidirectional one-to-one map
-      Aggregation.cs        group-by summaries (count/mean/min/max/stddev) + pivot
+      Aggregation.cs        group-by summaries (count/mean/min/max/stddev; exact sum and mean) + pivot
       BloomFilter.cs        probabilistic set membership (no false negatives)
       CountingBloomFilter.cs  counting Bloom filter: probabilistic set with delete (saturating counters)
       CartesianProduct.cs   lazy Cartesian product of sequences
@@ -266,25 +266,29 @@ src/
       SlidingWindow.cs      lazy fixed-size sliding windows (step 1)
       Combinatorics.cs      lazy permutations & combinations
       Counter.cs            multiset / frequency counter (most-common)
-      DataTableLite.cs      untyped in-memory table: project/filter/sort/distinct/group/inner-join by column
+      DataTableLite.cs      untyped in-memory table: project/filter/sort/distinct/group/inner-join by column; numbers of
+                            any BCL type (BigInteger, nint, Int128, Half...) compare by value
       Deque.cs              double-ended queue (growable circular array, O(1) ends)
       DisjointSet.cs        union-find (path compression + union by rank)
       FenwickTree.cs        binary indexed tree (prefix/range sums, point update)
       IndexedPriorityQueue.cs  keyed min-priority queue with decrease-key (O(log n))
       BitSet.cs             growable bit set (union / intersect / except); Count is a long
-      LruCache.cs           fixed-capacity least-recently-used cache (O(1)); stays consistent when a key's hash re-enters it
+      LruCache.cs           fixed-capacity least-recently-used cache (O(1))
       MultiDictionary.cs    key -> many-values multimap; Total is a long
       ObjectPool.cs         bounded thread-safe pool of reusable objects (rent/return/reset)
       OrderedDictionary.cs  insertion-ordered generic dictionary
       OrderedSet.cs         insertion-ordered set
       Sampling.cs           Fisher-Yates shuffle + weighted pick (injected Random)
-      StreamSampling.cs     ReservoirSampler (Algorithm L) + SamplingPlans: weighted w/o replacement (A-ES), stratified;
+      StreamSampling.cs     ReservoirSampler (Algorithm L) + SamplingPlans: weighted w/o replacement (A-ES), stratified
+                            (fractions taken as written);
                             53-bit uniform draws, so skips stay exact past 2^31 items a slot
       SortedListExtensions.cs  LowerBound/UpperBound/EqualRange/NearestBy/InsertSorted/RemoveSorted/RangeSorted
       SequenceEqualityComparer.cs  structural sequence equality: ordered element-wise + unordered multiset (dict/set keys)
       TopN.cs               streaming N-largest via a bounded min-heap
       Trie.cs               prefix tree (contains / starts-with / with-prefix)
       TtlCache.cs           time-expiring cache (injectable clock)
+                            The caches, maps, sets, Counter and IndexedPriorityQueue refuse (InvalidOperationException) a
+                            change made from inside a key's GetHashCode or Equals while they are changing
     Configuration/
       ConfigLayers.cs       merge sources by priority into a flat key space (with provenance); keys fold case by one
                             fixed rule on every runtime, and a key held only as null is not found
@@ -710,6 +714,7 @@ tests/
       CollectionsReview189Tests.cs (round 189: comparers that change the heap, TopN or queue they order, DisjointSet and FenwickTree ParamNames, Pivot's read-only values, Summarize's mean after cancellation, DataTableLite float and -0 text on every runtime)
       CollectionsReview199Tests.cs (round 199: DataTableLite's shortest text worked out exactly on every runtime, mixed numbers in OrderBy, ObjectPool's last slot, BitSet no-op changes and enumerators)
       CollectionsReview220Tests.cs (round 220: LruCache's re-entrant hash, the sampler's 53-bit draw, TtlCache's re-entrant clock, enumerators that notice a list grown after the last item)
+      CollectionsReview230Tests.cs (round 230: changes from a key's hash or Equals refused, Summarize's exact sum and mean, StratifiedFraction as written, DataTableLite's number types and tuple hashes)
       CounterTests.cs
       CountMinSketchTests.cs
       DataTableLiteTests.cs

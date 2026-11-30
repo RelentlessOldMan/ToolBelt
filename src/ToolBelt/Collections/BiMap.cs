@@ -126,6 +126,22 @@ namespace ToolBelt.Collections
         private readonly Dictionary<TKey, TValue> _forward = new Dictionary<TKey, TValue>(ValueKeys.For<TKey>());
         private readonly Dictionary<TValue, TKey> _backward = new Dictionary<TValue, TKey>(ValueKeys.For<TValue>());
 
+        // Set while a change runs a key's or a value's GetHashCode or Equals. A change made from there (re-entrantly)
+        // is refused: the outer call went on from what it had looked up, so it overwrote or half undid the inner one (a
+        // value's hash that added it under another key left one value with two keys). Reads from there are fine.
+        private bool _changing;
+
+        private void ThrowIfChanging()
+        {
+            if (_changing) throw new InvalidOperationException("A key's GetHashCode or Equals tried to change the collection while it was being changed.");
+        }
+
+        private void BeginChange()
+        {
+            ThrowIfChanging();
+            _changing = true;
+        }
+
         public int Count => _forward.Count;
 
         public IReadOnlyCollection<TKey> Keys => _forward.Keys;
@@ -138,6 +154,13 @@ namespace ToolBelt.Collections
         {
             if (key is null) throw new ArgumentNullException(nameof(key));
             if (value is null) throw new ArgumentNullException(nameof(value));
+            BeginChange();
+            try { AddCore(key, value); }
+            finally { _changing = false; }
+        }
+
+        private void AddCore(TKey key, TValue value)
+        {
             if (_forward.ContainsKey(key))
                 throw new ArgumentException($"Key '{key}' is already present.", nameof(key));
             if (_backward.ContainsKey(value))
@@ -187,6 +210,13 @@ namespace ToolBelt.Collections
         public bool RemoveByKey(TKey key)
         {
             if (key is null) throw new ArgumentNullException(nameof(key));
+            BeginChange();
+            try { return RemoveByKeyCore(key); }
+            finally { _changing = false; }
+        }
+
+        private bool RemoveByKeyCore(TKey key)
+        {
             if (_forward.TryGetValue(key, out var value))
             {
                 // The other side first, undone if this side then throws: a value whose hash throws on a later call (a
@@ -202,6 +232,13 @@ namespace ToolBelt.Collections
         public bool RemoveByValue(TValue value)
         {
             if (value is null) throw new ArgumentNullException(nameof(value));
+            BeginChange();
+            try { return RemoveByValueCore(value); }
+            finally { _changing = false; }
+        }
+
+        private bool RemoveByValueCore(TValue value)
+        {
             if (_backward.TryGetValue(value, out var key))
             {
                 // As RemoveByKey: the other side first, undone if this side then throws.
@@ -215,6 +252,7 @@ namespace ToolBelt.Collections
 
         public void Clear()
         {
+            ThrowIfChanging();
             _forward.Clear();
             _backward.Clear();
         }

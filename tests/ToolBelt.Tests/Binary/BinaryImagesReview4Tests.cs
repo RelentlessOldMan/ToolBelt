@@ -191,13 +191,15 @@ namespace ToolBelt.Tests.Binary
 
         public void Base58_Encode_IsNotSlowerThanDecode()
         {
-            // One big division per digit made encoding about seven times slower than decoding.
+            // One big division per digit made encoding about seven times slower than decoding (8.8 times on one CPU).
+            // The fixed code's ratio depends on the CPU's 64-bit divide: 2.0 on one, 3.3 on a fast Intel one, so the
+            // limit is 5, which still catches the old code.
             var data = new byte[24000]; new Random(6805).NextBytes(data);
             string text = Base58.Encode(data);
             Check.True(Base58.Decode(text).SequenceEqual(data));
             double best(Action a) { double b = double.MaxValue; for (int i = 0; i < 3; i++) { var sw = Stopwatch.StartNew(); a(); b = Math.Min(b, sw.Elapsed.TotalSeconds); } return b; }
             double enc = best(() => Base58.Encode(data)), dec = best(() => Base58.Decode(text));
-            Check.True(enc < 3 * dec, $"encode {enc:F3} s, decode {dec:F3} s");
+            Check.True(enc < 5 * dec, $"encode {enc:F3} s, decode {dec:F3} s");
         }
 
         // ---------- PngReader ----------

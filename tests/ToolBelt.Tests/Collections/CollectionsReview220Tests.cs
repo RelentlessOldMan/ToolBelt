@@ -33,7 +33,8 @@ namespace ToolBelt.Tests.Collections
 
         // The eviction's hash of the least-recently-used key re-entered Set, which evicted that node itself; RemoveLast
         // then took a different node off the list, leaving its key in the map for good: Count 3 with Capacity 2, the
-        // list and the map disagreeing.
+        // list and the map disagreeing. Since round 230 a change from inside a key's hash is refused, before anything
+        // changed.
         public void LruCache_AKeyWhoseHashReentersTheCache_KeepsItConsistent()
         {
             var cache = new LruCache<ReKey, int>(2);
@@ -42,9 +43,14 @@ namespace ToolBelt.Tests.Collections
             ReKey.Cache = cache;
             try
             {
-                for (int i = 3; i < 12; i++) cache.Set(new ReKey(i), i);
+                for (int i = 3; i < 12; i++)
+                {
+                    int v = i;
+                    Check.Throws<InvalidOperationException>(() => cache.Set(new ReKey(v), v));
+                }
             }
             finally { ReKey.Cache = null; }
+            Check.Equal(2, cache.Count);
             Check.True(cache.Count <= cache.Capacity, "count " + cache.Count + " over capacity " + cache.Capacity);
             var keys = new List<ReKey>(cache.Keys);
             Check.Equal(cache.Count, keys.Count);

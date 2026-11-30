@@ -260,13 +260,20 @@ namespace ToolBelt.Collections
             => StratifiedCore(items, stratum, random, n => Math.Min(n, perStratum), perStratum < 0 ? nameof(perStratum) : null);
 
         /// <summary>
-        /// A proportional stratified sample: <paramref name="fraction"/> of each group, rounded, at least one item from every
-        /// non-empty group (so rare groups aren't lost — the point of stratifying).
+        /// A proportional stratified sample: <paramref name="fraction"/> of each group, rounded half away from zero, at least one
+        /// item from every non-empty group (so rare groups aren't lost — the point of stratifying). The fraction is taken as
+        /// written: 0.7 of 45 items is 31.5, so 32.
         /// </summary>
         public static IReadOnlyList<T> StratifiedFraction<T, TKey>(IEnumerable<T> items, Func<T, TKey> stratum, double fraction, Random random)
             where TKey : notnull
-            => StratifiedCore(items, stratum, random, n => Math.Min(n, Math.Max(1, (int)Math.Round(n * fraction, MidpointRounding.AwayFromZero))),
+            => StratifiedCore(items, stratum, random, n => Math.Min(n, Math.Max(1, Share(n, fraction))),
                 fraction > 0 && fraction <= 1 ? null : nameof(fraction));
+
+        // n·fraction rounded, in decimal: the double 0.7 is a little under 0.7, so 45 × 0.7 was 31.499999999999996 and gave
+        // 31, while 5 × 0.3 rounded up to 1.5 and gave 2. A double converts to decimal at 15 significant digits, which
+        // gives back the fraction as written.
+        private static int Share(int n, double fraction)
+            => (int)Math.Round(n * (decimal)fraction, MidpointRounding.AwayFromZero);
 
         private static IReadOnlyList<T> StratifiedCore<T, TKey>(IEnumerable<T> items, Func<T, TKey> stratum, Random random, Func<int, int> take, string? badArg)
             where TKey : notnull

@@ -140,6 +140,15 @@ namespace ToolBelt.Collections
         private readonly Dictionary<TKey, Node> _nodes = new Dictionary<TKey, Node>(ValueKeys.For<TKey>());
         private readonly IComparer<TPriority> _comparer;
         private int _version;
+        // Set while Enqueue or a dequeue runs the key's hash to change the index. A change made from there (re-entrantly)
+        // is refused: the call went on with the heap slot it had found before, so an Enqueue from the hash lost one key
+        // and duplicated another. A comparer's change is refused once the comparisons are done (EnsureUnchanged).
+        private bool _hashing;
+
+        private void ThrowIfHashing()
+        {
+            if (_hashing) throw new InvalidOperationException("A key's GetHashCode or Equals tried to change the queue while it was being changed.");
+        }
 
         public IndexedPriorityQueue(IComparer<TPriority>? comparer = null)
             => _comparer = comparer ?? Comparer<TPriority>.Default;
@@ -168,6 +177,7 @@ namespace ToolBelt.Collections
         public void Enqueue(TKey key, TPriority priority)
         {
             if (key is null) throw new ArgumentNullException(nameof(key));
+            ThrowIfHashing();
             if (_nodes.ContainsKey(key))
                 throw new ArgumentException($"Key '{key}' is already in the queue.", nameof(key));
 
@@ -177,7 +187,9 @@ namespace ToolBelt.Collections
             int at = FindUp(priority, _heap.Count);
             EnsureUnchanged(version);
             var node = new Node(key, priority);
-            _nodes.Add(key, node);
+            _hashing = true;
+            try { _nodes.Add(key, node); }
+            finally { _hashing = false; }
             _version++;
             _heap.Add(node);
             Settle(_heap.Count - 1, at, node);
@@ -190,6 +202,7 @@ namespace ToolBelt.Collections
         public void UpdatePriority(TKey key, TPriority priority)
         {
             if (key is null) throw new ArgumentNullException(nameof(key));
+            ThrowIfHashing();
             if (!_nodes.TryGetValue(key, out Node? node))
                 throw new KeyNotFoundException($"Key '{key}' is not in the queue.");
 
@@ -220,6 +233,7 @@ namespace ToolBelt.Collections
         /// <summary>Removes and returns the minimum-priority entry.</summary>
         public bool TryDequeueMin(out TKey key, out TPriority priority)
         {
+            ThrowIfHashing();
             if (_heap.Count == 0)
             {
                 key = default!;
@@ -236,7 +250,9 @@ namespace ToolBelt.Collections
             EnsureUnchanged(version);
             _version++;
             Node min = _heap[0];
-            _nodes.Remove(min.Key);
+            _hashing = true;
+            try { _nodes.Remove(min.Key); }
+            finally { _hashing = false; }
             _heap.RemoveAt(last);
             if (last > 0) Settle(0, at, moved);
             key = min.Key;
