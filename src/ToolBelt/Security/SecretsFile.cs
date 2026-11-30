@@ -161,10 +161,13 @@ namespace ToolBelt.Security
             }
         }
 
-        /// <summary>Encrypts and writes atomically. An existing file keeps its permissions and attributes.</summary>
+        /// <summary>Encrypts and writes atomically. An existing file keeps its permissions and attributes. A folder at the
+        /// path throws <see cref="ArgumentException"/>.</summary>
         public void Save(string path, string passphrase, int iterations = DefaultIterations)
         {
             if (path is null) throw new ArgumentNullException(nameof(path));
+            // As LoadOrCreate: a folder failed only after the key derivation, with UnauthorizedAccessException.
+            if (Directory.Exists(path)) throw new ArgumentException($"The path '{path}' is a folder, not a file.", nameof(path));
             byte[] bytes = ToBytes(passphrase, iterations);
             string full = Path.GetFullPath(path);
             string temp = full + "." + Guid.NewGuid().ToString("N").Substring(0, 8) + ".tmp";
@@ -189,7 +192,13 @@ namespace ToolBelt.Security
             }
         }
 
-        public static SecretsFile Load(string path, string passphrase) => FromBytes(File.ReadAllBytes(path ?? throw new ArgumentNullException(nameof(path))), passphrase);
+        /// <summary>Loads and decrypts. A folder at the path throws <see cref="ArgumentException"/>.</summary>
+        public static SecretsFile Load(string path, string passphrase)
+        {
+            if (path is null) throw new ArgumentNullException(nameof(path));
+            if (Directory.Exists(path)) throw new ArgumentException($"The path '{path}' is a folder, not a file.", nameof(path));
+            return FromBytes(File.ReadAllBytes(path), passphrase);
+        }
 
         /// <summary>Loads, or returns an empty store when the file doesn't exist yet. A folder at the path throws
         /// <see cref="ArgumentException"/>.</summary>

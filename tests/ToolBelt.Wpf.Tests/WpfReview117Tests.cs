@@ -34,9 +34,13 @@ namespace ToolBelt.Wpf.Tests
             int calls = 0;
             var c = new IncrementalCollection<int>(Pages(() => calls++, 10), pageSize: 10);
             Task<int>? next = null;
+            int asked = 0;
+            // Claimed before the call: the second load finishes on the thread pool and raises IsLoading false again, which
+            // could come before `next` was assigned, so a busy machine loaded a third page (round 231).
             ((INotifyPropertyChanged)c).PropertyChanged += (_, e) =>
             {
-                if (e.PropertyName == nameof(c.IsLoading) && !c.IsLoading && next == null) next = c.LoadMoreAsync();
+                if (e.PropertyName == nameof(c.IsLoading) && !c.IsLoading && System.Threading.Interlocked.Exchange(ref asked, 1) == 0)
+                    next = c.LoadMoreAsync();
             };
             Check.Equal(10, await c.LoadMoreAsync());
             Check.NotNull(next);

@@ -76,7 +76,7 @@ namespace ToolBelt.Time
         private readonly CancellationTokenSource _cts = new CancellationTokenSource();
         private Task? _loop;
         private int _skipped;
-        private int _loopThread;   // the managed thread id while the loop is inside RunDue, else 0
+        private int _loopThread;   // the managed thread id while the loop is inside RunDue or the delay's call, else 0
 
         /// <param name="onError">Receives exceptions from jobs, and the failure when a job's schedule has no later occurrence.
         /// The job is null for a failure of the scheduler's own: the clock or delay throwing (the loop tries again a second
@@ -311,8 +311,23 @@ namespace ToolBelt.Time
                 finally { Volatile.Write(ref _loopThread, 0); }
                 try
                 {
-                    Task delay = _delay(wait, ct);
-                    if (delay != null && await Task.WhenAny(delay, woken).ConfigureAwait(false) != delay) continue;
+                    Task delay;
+                    // Marked too: a Dispose from the injected delay waited for the loop, which was waiting for it.
+                    Volatile.Write(ref _loopThread, Environment.CurrentManagedThreadId);
+                    try { delay = _delay(wait, ct); }
+                    finally { Volatile.Write(ref _loopThread, 0); }
+                    if (delay != null && await Task.WhenAny(delay, woken).ConfigureAwait(false) != delay)
+                    {
+                        // A wait an Add cut short was dropped unobserved: its later fault reached neither onError nor
+                        // anything else but TaskScheduler.UnobservedTaskException.
+                        _ = delay.ContinueWith(t =>
+                        {
+                            Exception e = t.Exception!.GetBaseException();
+                            if (!ct.IsCancellationRequested) Report(null, e);
+                        }, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                            TaskScheduler.Default);
+                        continue;
+                    }
                     await delay!.ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }

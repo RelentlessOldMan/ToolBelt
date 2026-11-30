@@ -1092,6 +1092,7 @@ tests/
       SecurityNetTimeReview192Tests.cs (round 192: an HttpDownload resume that looped forever, cron at the end of the calendar, mapped CIDR blocks and plain prefixes, duration grammars, canonical password hashes, port 0)
       SecurityNetTimeReview193Tests.cs (round 193: a 416 resume held to MaxBytes and reporting progress, no space before a CIDR slash, bad-byte counting, cron's impossible dates in a zone, no rerun after a clock step back)
       SecurityNetTimeReview218Tests.cs (round 218: HttpDownload resumes without a total, short ranges from byte 0, 204 and 205 answers)
+      SecurityNetTimeReview231Tests.cs (round 231: CronScheduler's Dispose from the delay and its abandoned waits' faults, SecretsFile's Save and Load on a folder)
       TimeOfDayRangeTests.cs
       UnixTimeTests.cs
     Visualization/
