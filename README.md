@@ -961,6 +961,7 @@ tests/
       NumericsCoreReview197Tests.cs (round 197: Lerp and Remap past overflow, an infinite radius, RoundToMultiple on the decimals, degenerate random sources, NextGaussian's overflow, NextDouble's range error, the subnormal standard deviation, poles in Bisection and Brent, -0 and huge exponents in EngineeringNotation, FromBase's overflow, temperatures below absolute zero)
       NumericsCoreReview209Tests.cs (round 209: Polynomial.Evaluate at infinity, close quadratic roots, WeightedAverage's small means, Format just below a power of ten, AdaptiveSimpson's overflow retry)
       NumericsCoreReview229Tests.cs (round 229: cubic double and close roots decided exactly, rational roots rounded once, extreme coefficients against mpmath, RunningStatistics' exact mean, MinMaxScaler's infinite bounds)
+      NumericsCoreReview233Tests.cs (round 233: RunningStatistics' Welford on offsets from the first sample, a one-root cubic's nearer turning point, RunningStatistics' -0)
       NumericsExtremeReview56Tests.cs (round 56, cross-cutting: values near MaxValue, subnormals, infinities, sizes past Array.MaxLength)
       NumericsReviewRegressionTests.cs  (2026-10-05 review regressions: Numerics and Signal)
       StreamingQuantileTests.cs

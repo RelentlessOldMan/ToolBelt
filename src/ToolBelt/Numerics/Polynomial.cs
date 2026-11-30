@@ -309,17 +309,25 @@ namespace ToolBelt.Numerics
                 if (distinct) return refined;
             }
             var exact = new List<double>();
-            foreach (BigInteger key in ExactRoots(m))
+            List<BigInteger> keys = ExactRoots(m);
+            foreach (BigInteger key in keys)
             {
                 double x = FromExtendedKey(key);
                 exact.Add(x);
             }
-            if (disc.Sign < 0 && roots.Length > 1)
-                foreach (BigInteger t in ExactRoots(new[] { m[1], 2 * m[2], 3 * m[3] }))
+            if (disc.Sign < 0 && roots.Length > 1 && keys.Count == 1)
+            {
+                // Only the turning point farther from the real root can be that double root: both lie on one side of it,
+                // where the cubic keeps one sign, and the nearer one is the larger in magnitude, so it was never a root
+                // (one real root near 745060 also gave both turning points, where the cubic is about 213 and 203).
+                List<BigInteger> turns = ExactRoots(new[] { m[1], 2 * m[2], 3 * m[3] });
+                if (turns.Count == 2)
                 {
+                    BigInteger t = keys[0] < turns[0] ? turns[1] : turns[0];
                     double x = FromExtendedKey(t);
                     if (!double.IsInfinity(x) && NearlyZero(m, t)) exact.Add(x);
                 }
+            }
             exact.Sort();
             for (int i = exact.Count - 1; i > 0; i--)
                 if (exact[i] == exact[i - 1]) exact.RemoveAt(i);

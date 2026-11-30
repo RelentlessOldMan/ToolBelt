@@ -6,9 +6,10 @@ using System.Numerics;
 namespace ToolBelt.Numerics
 {
     /// <summary>
-    /// Computes running summary statistics in a single pass using Welford's algorithm, which is
-    /// numerically stable (no catastrophic cancellation from the naive sum-of-squares approach) and
-    /// needs only O(1) memory. Tracks count, mean, variance, standard deviation, min, max, and sum.
+    /// Computes running summary statistics in a single pass using Welford's algorithm on the offsets from the first
+    /// sample, which is numerically stable (no catastrophic cancellation from the naive sum-of-squares approach, and a
+    /// spread far below the mean is kept: 1e16, 1e16 + 2, 1e16 + 4 has the population variance 8/3) and needs only O(1)
+    /// memory. Tracks count, mean, variance, standard deviation, min, max, and sum.
     /// Statistics that are undefined for the current count return <see cref="double.NaN"/>. Only finite samples
     /// are accepted: one NaN or infinity used to turn the mean and variance into NaN for good. The mean is exact, rounded
     /// once, so it stays finite for any finite samples and keeps what cancelling samples leave (1e308, 61, −1e308 has the
@@ -19,8 +20,13 @@ namespace ToolBelt.Numerics
     public sealed class RunningStatistics
     {
         private long _count;
-        private double _mean;  // scaled by 2^64 while _meanScaled
+        // Welford runs on the offsets from the first sample: stepped on the samples themselves, a spread below the running
+        // mean's rounding error was lost or doubled (1 + 2^-52 then 1 had the variance 0, the other order 2^-105 for the
+        // exact 2^-106, and 1e16, 1e16 + 2, 1e16 + 4 had 4 for 8/3). An offset rounds only as much as the spread itself.
+        private double _first;
+        private double _mean;  // the offsets' running mean: scaled by 2^64 while _meanScaled, halved while _halved
         private bool _meanScaled = true;
+        private bool _halved;  // set for good once an offset or a step overflowed (the samples span more than the range)
         private double _m2;   // sum of squared deviations from the running mean, as _m2 · 2^_m2Exp
         private int _m2Exp;
         private double _min = double.PositiveInfinity;
@@ -39,33 +45,47 @@ namespace ToolBelt.Numerics
             if (double.IsNaN(value) || double.IsInfinity(value))
                 throw new ArgumentException("Only finite values can be added to running statistics.", nameof(value));
             _count++;
+            if (_count == 1) _first = value;
             // Small samples are stepped scaled by 2^64: a mean rounded to the subnormal grid (0 and 15·2^-1074 have the mean
             // 7.5·2^-1074, which rounded to 8) put a whole quantum's error into the deviations, and the standard deviation
             // 5e-323 came out for 5.4e-323. The scale is dropped, rounding the mean once, at the first larger sample.
             if (_meanScaled && Math.Abs(value) >= BigFrom) { _mean = ScaleB(_mean, -64); _meanScaled = false; }
-            double delta = _meanScaled ? value * 18446744073709551616.0 - _mean : value - _mean;
             if (_meanScaled)
             {
-                double scaled = value * 18446744073709551616.0;   // exact, and far from overflow
+                // Both scalings are exact and far from overflow, so the offset rounds once, in the normal range.
+                double scaled = value * 18446744073709551616.0 - _first * 18446744073709551616.0;
+                double delta = scaled - _mean;
                 _mean += delta / _count;
                 AddSquare(delta, scaled - _mean, -128);
             }
-            else if (double.IsInfinity(delta))
-            {
-                // The samples span more than the double range (e.g. 1e308 then -1e308): step with halved operands,
-                // which cannot overflow, and count the halving in the exponent.
-                double half = 0.5 * value - 0.5 * _mean;
-                _mean += half / _count * 2;
-                AddSquare(half, 0.5 * value - 0.5 * _mean, 2);
-            }
             else
             {
-                _mean += delta / _count;
-                AddSquare(delta, value - _mean, 0);
+                double offset = value - _first, delta = offset - _mean;
+                if (!_halved && (double.IsInfinity(offset) || double.IsInfinity(delta)))
+                {
+                    // The samples span more than the double range (e.g. 1e308 then -1e308): from here on the offsets
+                    // are halved, which cannot overflow (their range is at most the double range), and the halving is
+                    // counted in the exponent.
+                    _halved = true;
+                    _mean *= 0.5;
+                }
+                if (_halved)
+                {
+                    offset = 0.5 * value - 0.5 * _first;
+                    delta = offset - _mean;
+                    _mean += delta / _count;
+                    AddSquare(delta, offset - _mean, 2);
+                }
+                else
+                {
+                    _mean += delta / _count;
+                    AddSquare(delta, offset - _mean, 0);
+                }
             }
 
-            if (value < _min) _min = value;
-            if (value > _max) _max = value;
+            // −0 below +0, as Math.Min and Math.Max order them: 0 then −0 had the minimum +0, −0 then 0 the maximum −0.
+            if (value < _min || (value == 0 && _min == 0 && BitConverter.DoubleToInt64Bits(value) < 0)) _min = value;
+            if (value > _max || (value == 0 && _max == 0 && BitConverter.DoubleToInt64Bits(value) >= 0)) _max = value;
             if (Math.Abs(value) >= BigFrom) Accumulate(ref _big, ref _nBig, value * (1.0 / 18446744073709551616.0));
             else Accumulate(ref _small, ref _nSmall, value);
         }
@@ -99,7 +119,7 @@ namespace ToolBelt.Numerics
         private double ExactMean()
         {
             BigInteger sum = ExactTotal(_big, _nBig, 64, _small, _nSmall, out int min);
-            if (sum.IsZero) return 0;
+            if (sum.IsZero) return Sum;   // ±0 as the sum is: −0 alone had the mean +0 and the sum −0
             bool neg = sum.Sign < 0;
             BigInteger q = BigInteger.DivRem(BigInteger.Abs(sum) << 128, _count, out BigInteger rem);
             q = (q << 1) + (rem.IsZero ? 0 : 1);
@@ -311,8 +331,10 @@ namespace ToolBelt.Numerics
         public void Clear()
         {
             _count = 0;
+            _first = 0;
             _mean = 0;
             _meanScaled = true;
+            _halved = false;
             _m2 = 0;
             _m2Exp = 0;
             _min = double.PositiveInfinity;
