@@ -139,7 +139,7 @@ namespace ToolBelt.Collections
         private readonly List<Node> _heap = new List<Node>();
         private readonly Dictionary<TKey, Node> _nodes = new Dictionary<TKey, Node>(ValueKeys.For<TKey>());
         private readonly IComparer<TPriority> _comparer;
-        private int _version;
+        private int _version; // bumped by every change so an enumerator can detect one (wraps: a checked build threw at 2^31)
         // Set while Enqueue or a dequeue runs the key's hash to change the index. A change made from there (re-entrantly)
         // is refused: the call went on with the heap slot it had found before, so an Enqueue from the hash lost one key
         // and duplicated another. A comparer's change is refused once the comparisons are done (EnsureUnchanged).
@@ -201,7 +201,7 @@ namespace ToolBelt.Collections
             _hashing = true;
             try { _nodes.Add(key, node); }
             finally { _hashing = false; }
-            _version++;
+            unchecked { _version++; }
             _heap.Add(node);
             Settle(_heap.Count - 1, at, node);
         }
@@ -223,7 +223,7 @@ namespace ToolBelt.Collections
             int cmp = _comparer.Compare(priority, node.Priority);
             int at = cmp < 0 ? FindUp(priority, i) : cmp > 0 ? FindDown(priority, i, _heap.Count) : i;
             EnsureUnchanged(version);
-            _version++;
+            unchecked { _version++; }
             node.Priority = priority;
             Settle(i, at, node);
         }
@@ -259,7 +259,7 @@ namespace ToolBelt.Collections
             Node moved = _heap[last];
             int at = last > 0 ? FindDown(moved.Priority, 0, last) : 0;
             EnsureUnchanged(version);
-            _version++;
+            unchecked { _version++; }
             Node min = _heap[0];
             _hashing = true;
             try { _nodes.Remove(min.Key); }

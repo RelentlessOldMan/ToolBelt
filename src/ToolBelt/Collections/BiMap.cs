@@ -138,7 +138,10 @@ namespace ToolBelt.Collections
         }
 
         // Remembers the hash of the one item pinned (by reference; a value type is hashed each time, as before) and
-        // treats it as equal to itself without asking, so an undo runs none of its code.
+        // treats it as equal to itself without asking. Once sealed, after a change's lookups, the pinned item is compared
+        // by reference alone, so the change itself (inserts, removes and their undo) runs no key's or value's code: an
+        // Equals among colliding entries that threw during the second side's remove, and again in the undo, left a
+        // one-sided pair (round 235).
         private sealed class HashOnce<T> : IEqualityComparer<T>
         {
             private static readonly bool ByReference = !typeof(T).IsValueType;
@@ -146,6 +149,7 @@ namespace ToolBelt.Collections
             private object? _item;
             private int _hash;
             private bool _hashed;
+            private bool _sealed;
 
             public HashOnce(IEqualityComparer<T> inner) => _inner = inner;
 
@@ -153,13 +157,31 @@ namespace ToolBelt.Collections
             {
                 _item = ByReference ? item : null;
                 _hashed = false;
+                _sealed = false;
             }
 
-            public void Unpin() => _item = null;
+            // Pins the stored instance a lookup found in place of the one it was looked up by, keeping the hash: the
+            // dictionary matched the entry on that hash, so it is the entry's own.
+            public void Repin(T stored)
+            {
+                if (_item != null) _item = stored;
+            }
+
+            public void Seal() => _sealed = _item != null && _hashed;
+
+            public void Unpin()
+            {
+                _item = null;
+                _sealed = false;
+            }
 
             private bool IsPinned(T x) => _item != null && ReferenceEquals(x, _item);
 
-            public bool Equals(T? x, T? y) => (IsPinned(x!) && IsPinned(y!)) || _inner.Equals(x!, y!);
+            public bool Equals(T? x, T? y)
+            {
+                if (_sealed && (IsPinned(x!) || IsPinned(y!))) return ReferenceEquals(x, y);
+                return (IsPinned(x!) && IsPinned(y!)) || _inner.Equals(x!, y!);
+            }
 
             public int GetHashCode(T obj)
             {
@@ -239,6 +261,8 @@ namespace ToolBelt.Collections
             if (_backward.ContainsKey(value))
                 throw new ArgumentException($"Value '{value}' is already present.", nameof(value));
 
+            _keys.Seal();
+            _values.Seal();
             _forward[key] = value;
             try { _backward[value] = key; }
             catch { _forward.Remove(key); throw; } // a value whose hash throws must not leave a one-sided pair
@@ -291,17 +315,13 @@ namespace ToolBelt.Collections
 
         private bool RemoveByKeyCore(TKey key)
         {
-            if (_forward.TryGetValue(key, out var value))
-            {
-                _values.Pin(value);
-                // The other side first, undone if this side then throws: a value whose hash throws on a later call (a
-                // disposed object) left a one-sided pair, and that value could never be added again. As Add does.
-                _backward.Remove(value);
-                try { _forward.Remove(key); }
-                catch { _backward[value] = key; throw; }
-                return true;
-            }
-            return false;
+            if (!_forward.TryGetValue(key, out var value)) return false;
+            _values.Pin(value);
+            // The stored key, not the one passed: an undo that put the caller's equal instance back left the two sides
+            // holding different instances (round 235).
+            if (!_backward.TryGetValue(value, out var stored)) { _forward.Remove(key); return true; }   // sides already apart
+            _keys.Repin(stored);
+            return RemovePair(stored, value);
         }
 
         public bool RemoveByValue(TValue value)
@@ -315,16 +335,24 @@ namespace ToolBelt.Collections
 
         private bool RemoveByValueCore(TValue value)
         {
-            if (_backward.TryGetValue(value, out var key))
-            {
-                _keys.Pin(key);
-                // As RemoveByKey: the other side first, undone if this side then throws.
-                _forward.Remove(key);
-                try { _backward.Remove(value); }
-                catch { _forward[key] = value; throw; }
-                return true;
-            }
-            return false;
+            if (!_backward.TryGetValue(value, out var key)) return false;
+            _keys.Pin(key);
+            if (!_forward.TryGetValue(key, out var stored)) { _backward.Remove(value); return true; }   // sides already apart
+            _values.Repin(stored);
+            return RemovePair(key, stored);
+        }
+
+        // Every lookup is done and both stored instances are pinned with their hashes, so neither remove runs a key's or
+        // a value's code. The undo stays for a value type (hashed and compared each time) whose code throws: a value whose
+        // hash throws on a later call (a disposed object) left a one-sided pair, and that value could never be added again.
+        private bool RemovePair(TKey key, TValue value)
+        {
+            _keys.Seal();
+            _values.Seal();
+            _backward.Remove(value);
+            try { _forward.Remove(key); }
+            catch { _backward[value] = key; throw; }
+            return true;
         }
 
         public void Clear()

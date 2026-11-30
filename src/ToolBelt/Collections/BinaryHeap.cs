@@ -13,7 +13,7 @@ namespace ToolBelt.Collections
     {
         private readonly List<T> _items;
         private readonly IComparer<T> _comparer;
-        private int _version;
+        private int _version; // bumped by every change so an enumerator can detect one (wraps: a checked build threw at 2^31)
 
         public BinaryHeap(IComparer<T>? comparer = null)
         {
@@ -44,7 +44,7 @@ namespace ToolBelt.Collections
             int version = _version;
             int at = FindUp(item, _items.Count);
             EnsureUnchanged(version);
-            _version++;
+            unchecked { _version++; }
             _items.Add(item);
             int i = _items.Count - 1;
             while (i > at)
@@ -92,7 +92,7 @@ namespace ToolBelt.Collections
             T moved = _items[last];
             int at = last > 0 ? FindDown(moved, 0, last) : 0;
             EnsureUnchanged(version);
-            _version++;
+            unchecked { _version++; }
             item = _items[0];
             _items.RemoveAt(last);
             if (last > 0) Settle(0, at, moved);
@@ -101,7 +101,7 @@ namespace ToolBelt.Collections
 
         public void Clear()
         {
-            _version++;
+            unchecked { _version++; }
             _items.Clear();
         }
 

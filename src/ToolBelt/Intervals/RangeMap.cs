@@ -160,14 +160,14 @@ namespace ToolBelt.Intervals
             private const int Block = 256;
             private readonly List<List<Entry>> _blocks = new List<List<Entry>>();
             private readonly List<int> _starts = new List<int>();
-            private int _version;
+            private int _version; // bumped by every change so an enumerator can detect one (wraps: a checked build threw at 2^31)
 
             public int Count { get; private set; }
 
             public Entry this[int index]
             {
                 get { int b = Locate(index); return _blocks[b][index - _starts[b]]; }
-                set { int b = Locate(index); _blocks[b][index - _starts[b]] = value; _version++; }
+                set { int b = Locate(index); _blocks[b][index - _starts[b]] = value; unchecked { _version++; } }
             }
 
             // The block holding index (index == Count: the last block).
@@ -240,7 +240,7 @@ namespace ToolBelt.Intervals
 
             private void Renumber()
             {
-                _version++;
+                unchecked { _version++; }
                 _starts.Clear();
                 int at = 0;
                 foreach (List<Entry> block in _blocks)

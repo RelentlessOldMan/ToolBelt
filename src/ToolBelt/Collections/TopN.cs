@@ -16,7 +16,7 @@ namespace ToolBelt.Collections
         private readonly int _capacity;
         private readonly IComparer<T> _comparer;
         private int _count;
-        private int _version;
+        private int _version; // bumped by every change so an enumerator can detect one (wraps: a checked build threw at 2^31)
 
         public TopN(int capacity, IComparer<T>? comparer = null)
         {
@@ -62,7 +62,7 @@ namespace ToolBelt.Collections
                 int version = _version;
                 int at = FindUp(_heap, item, _count, _comparer);
                 EnsureUnchanged(version);
-                _version++;
+                unchecked { _version++; }
                 for (int i = _count; i > at; i = (i - 1) / 2) _heap[i] = _heap[(i - 1) / 2];
                 _heap[at] = item;
                 _count++;
@@ -75,7 +75,7 @@ namespace ToolBelt.Collections
                 // item here (into a full heap) moved the slots too, and the write landed out of range or on a live item.
                 int at = FindDown(_heap, item, 0, _count, _comparer);
                 EnsureUnchanged(version);
-                _version++;
+                unchecked { _version++; }
                 Settle(_heap, 0, at, item);
             }
         }
