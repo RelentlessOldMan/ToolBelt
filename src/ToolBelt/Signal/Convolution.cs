@@ -58,17 +58,23 @@ namespace ToolBelt.Signal
                 }
                 if (skip || pa == 0 || pb == 0) continue;
                 int ea = Exponent(pa), eb = Exponent(pb);
-                double sum = 0;
-                bool lost = false;
+                double sum = 0, peak = 0;
+                bool lost = false, inexact = false;
                 for (int i = from; i <= to; i++)
                 {
-                    double p = ScaleB(a[i], -ea) * ScaleB(b[k - i], -eb);
+                    double x = ScaleB(a[i], -ea), y = ScaleB(b[k - i], -eb), p = x * y;
                     if (Math.Abs(p) < 2.2250738585072014E-308 && a[i] != 0 && b[k - i] != 0) lost = true;
-                    sum += p;
+                    if (!inexact) inexact = p != 0 && (Math.Abs(p) < TinyProduct || ProductError(x, y, p) != 0);
+                    double s = sum + p;
+                    if (!inexact) inexact = SumError(sum, p, s) != 0;
+                    sum = s;
+                    peak = Math.Max(peak, Math.Abs(p));
                 }
                 // A product far below the overlap's peaks flushed to 0 against them, and when the big ones cancelled it was the
-                // answer: [2^1000, 2^1000, 3·2^-1000] ∗ [2^1000, −2^1000, 2^1000] gave 0 for 3. Then the element is summed exactly.
-                result[k] = lost ? ExactSum(a, b, k, from, to) : ScaleB(sum, ea + eb);
+                // answer: [2^1000, 2^1000, 3·2^-1000] ∗ [2^1000, −2^1000, 2^1000] gave 0 for 3. A product or partial sum that
+                // rounded is lost the same way when the rest cancel: [2^500, 1, −2^500] ∗ [2^500, 1, 2^500] gave 0 for 1. Either
+                // way the element is summed exactly; a sum that rounded but did not cancel keeps its few ulps.
+                result[k] = lost || inexact && Math.Abs(sum) < 0.5 * peak ? ExactSum(a, b, k, from, to) : ScaleB(sum, ea + eb);
             }
             return result;
         }
@@ -123,6 +129,26 @@ namespace ToolBelt.Signal
             double r = (double)q * Math.Pow(2, ulp);                        // q ≤ 2^53: exact, or ∞ past the range
             return negative ? -r : r;
         }
+
+        // x·y − p exactly, for a product p = x·y whose halves neither overflow nor underflow (Dekker).
+        private static double ProductError(double x, double y, double p)
+        {
+            const double Split = 134217729.0;                               // 2^27 + 1
+            double t = Split * x, xh = t - (t - x), xl = x - xh;
+            t = Split * y;
+            double yh = t - (t - y), yl = y - yh;
+            return ((xh * yh - p) + xh * yl + xl * yh) + xl * yl;
+        }
+
+        // a + b − s exactly, for s = a + b (Knuth).
+        private static double SumError(double a, double b, double s)
+        {
+            double bb = s - a;
+            return (a - (s - bb)) + (b - bb);
+        }
+
+        // Below 2^-960 a product's error term can itself round, so the product is taken as inexact.
+        private const double TinyProduct = 1.0261342003245941E-289;         // 2^-960
 
         // Below 2^-969 a sum of subnormal products may have lost bits to rounding each one.
         private const double TinyResult = 1.0020841800044864E-292;          // 2^-969

@@ -31,12 +31,15 @@ namespace ToolBelt.Signal
         public static double DbToPower(double db) => FromDb(db, 10);
 
         // 10^(db/per) as 10^q·10^(r/per), db = per·q + r: the rounding of db/per (300.05 for 6001 dB) was amplified by
-        // ln 10·|db/per|, about 120 ulps there. r is exact (Sterbenz, |db| ≥ 2·per). 10^q is taken in two halves so a
-        // subnormal result rounds once, at the end.
+        // ln 10·|db/per|, about 120 ulps there. r is exact (Sterbenz, |db| ≥ 2·per). 10^q is one Math.Pow where it is
+        // normal: as two halves times 10^(r/per) it rounded three times, so −20 dB of power gave 0.010000000000000002 and
+        // 247 decades were an ulp or two off (a whole decade, r = 0, is now 10^q times 10^0 = 1, exact). A subnormal 10^q is
+        // taken in two halves so it rounds once, at the end.
         private static double FromDb(double db, double per)
         {
             if (!(Math.Abs(db) >= 2 * per && Math.Abs(db) <= 400 * per)) return Math.Pow(10.0, db / per); // small, huge or NaN
             double q = Math.Floor(db / per), r = db - per * q;
+            if (q >= -307) return Math.Pow(10.0, r / per) * Math.Pow(10.0, q);
             double half = Math.Floor(q / 2);
             return Math.Pow(10.0, r / per) * Math.Pow(10.0, half) * Math.Pow(10.0, q - half);
         }

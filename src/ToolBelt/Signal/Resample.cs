@@ -82,6 +82,15 @@ namespace ToolBelt.Signal
                 // (and NaN from a NaN input 5), though both are at 6 s. Where i·source overflows, the step is used.
                 double scaled = i * sourceRate;
                 double pos = double.IsInfinity(scaled) ? i * step : scaled / targetRate; // step = ∞ made 0·∞ = NaN, then an index out of range
+                // That is two roundings, the product's and the quotient's: output 1122 of s to 2s Hz came out 560.9999999999999,
+                // so input 561 (or a NaN there) was missed though the output sits on it. Near an input point the exact
+                // products decide whether it is on it.
+                double near = Math.Round(pos);
+                if (near <= last && Math.Abs(pos - near) <= near * 1e-15 && CompareProducts(targetRate, (long)near, sourceRate, i) == 0)
+                {
+                    result[i] = samples[(int)near];                         // k·t = i·s
+                    continue;
+                }
                 if (!(pos < last)) { result[i] = i == 0 ? samples[0] : samples[last]; continue; }
                 int lo = (int)pos;
                 double frac = pos - lo;
@@ -109,17 +118,42 @@ namespace ToolBelt.Signal
             for (int i = 0; i < outLen; i++)
             {
                 double sum = 0;
-                for (int j = 0; j < factor; j++) sum += samples[i * factor + j];
-                // The sum overflowed for representable samples; ∞ then plus a −∞ sample is NaN, so NaN is retried too. The
-                // retry is the same sum scaled by 2^-32 (exact, and a block of 2^31 maxima fits): summing x/factor rounded
-                // every term, so three double.MaxValue samples gave ∞ and constant blocks drifted by ulps.
+                bool finite = true;
+                for (int j = 0; j < factor; j++)
+                {
+                    double x = samples[i * factor + j];
+                    sum += x;
+                    finite &= !double.IsInfinity(x) && !double.IsNaN(x);
+                }
+                // The sum overflowed for representable samples; ∞ then plus a −∞ sample is NaN, so NaN is retried too. Finite
+                // samples are averaged exactly, rounded once: the retry scaled by 2^-32 lost the low bits of a small member
+                // ([M, M, −M, −M, 1e-310] by 5 was 5e-4 off). Summing x/factor had rounded every term, so three
+                // double.MaxValue samples gave ∞. With an infinite sample, the scaled sum gives its ∞ or NaN.
                 if (double.IsInfinity(sum) || double.IsNaN(sum))
                 {
+                    if (finite) { result[i] = ExactMean(samples, i * factor, factor); continue; }
                     sum = 0;
                     for (int j = 0; j < factor; j++) sum += samples[i * factor + j] * Down32;
                     result[i] = sum / factor * Up32;
                 }
-                else result[i] = sum / factor;
+                else
+                {
+                    // The sum and the division each rounded, so constant blocks drifted by an ulp ([0.1 ×3] by 3 gave
+                    // 0.10000000000000002, half of random constant blocks did). The second pass adds back what the mean
+                    // missed: for a constant block every difference is the same few ulps, summed exactly, so it is exact.
+                    // Near the range's ends a difference can overflow; it is then taken scaled by 2^-32, which rounds as the
+                    // unscaled one does, so the block's mean does not change with its scale.
+                    double mean = sum / factor, rest = 0;
+                    for (int j = 0; j < factor; j++) rest += samples[i * factor + j] - mean;
+                    double corrected = mean + rest / factor;
+                    if (double.IsInfinity(corrected) || double.IsNaN(corrected))
+                    {
+                        rest = 0;
+                        for (int j = 0; j < factor; j++) rest += samples[i * factor + j] * Down32 - mean * Down32;
+                        corrected = mean + rest / factor * Up32;
+                    }
+                    result[i] = double.IsInfinity(corrected) || double.IsNaN(corrected) ? mean : corrected;
+                }
             }
             return result;
         }
@@ -144,6 +178,48 @@ namespace ToolBelt.Signal
             var (my, ey) = Decompose(y);
             int e = Math.Min(ex, ey);
             return (new BigInteger(mx) * a << (ex - e)).CompareTo(new BigInteger(my) * b << (ey - e));
+        }
+
+        // The mean of samples[start .. start + count), exactly, rounded once.
+        private static double ExactMean(double[] samples, int start, int count)
+        {
+            int e0 = int.MaxValue;
+            for (int j = 0; j < count; j++) if (samples[start + j] != 0) e0 = Math.Min(e0, Decompose(samples[start + j]).Exponent);
+            if (e0 == int.MaxValue) return 0;
+            BigInteger sum = BigInteger.Zero;
+            for (int j = 0; j < count; j++)
+            {
+                var (m, e) = Decompose(samples[start + j]);
+                if (m != 0) sum += new BigInteger(m) << (e - e0);
+            }
+            if (sum.IsZero) return 0;
+            bool negative = sum.Sign < 0;
+            // 96 bits past the sum's, so the one rounding in ToDouble is right: a quotient by count < 2^31 that is not a
+            // tie is at least 2^-31·2^-k from one at bit k, so the bits dropped here cannot make a tie of it.
+            BigInteger q = (BigInteger.Abs(sum) << 96) / count;
+            double r = ToDouble(q, e0 - 96);
+            return negative ? -r : r;
+        }
+
+        // m·2^e (m ≥ 0) rounded once to the nearest double (ties to even), subnormals included.
+        private static double ToDouble(BigInteger m, int e)
+        {
+            if (m.IsZero) return 0;
+            byte[] bytes = m.ToByteArray();
+            int bits = (bytes.Length - 1) * 8;
+            for (int t = bytes[bytes.Length - 1]; t != 0; t >>= 1) bits++;
+            int top = bits + e - 1;                                         // the exponent of the leading bit
+            if (top > 1023) return double.PositiveInfinity;
+            int ulp = Math.Max(top - 52, -1074), shift = ulp - e;
+            BigInteger q;
+            if (shift <= 0) q = m << -shift;
+            else
+            {
+                q = m >> shift;
+                BigInteger rem = m - (q << shift), half = BigInteger.One << (shift - 1);
+                if (rem > half || (rem == half && !q.IsEven)) q++;
+            }
+            return (double)q * Math.Pow(2, ulp);                            // q ≤ 2^53: exact, or ∞ past the range
         }
 
         // x as an integer mantissa times a power of two (zero has mantissa 0).

@@ -362,7 +362,7 @@ src/
       MeasurementAgreement.cs  Bland-Altman bias + limits of agreement between two methods
       GaugeRR.cs            crossed gauge R&R by ANOVA: variance components, %study var/%tolerance, ndc
     Signal/
-      Convolution.cs        direct convolution + full cross-correlation
+      Convolution.cs        direct convolution + full cross-correlation (cancelling huge products rescued exactly)
       Fft.cs                radix-2 + Bluestein FFT — O(n log n) for ANY length; forward/inverse
       IirFilter.cs          Biquad (RBJ cookbook EQ shapes) + SOS cascade: Butterworth / Chebyshev I & II / elliptic / Bessel design, order estimation, group delay, streaming, filtfilt; sections ordered and L∞-scaled, edges within rounding of 0 or Nyquist rejected
       FirFilter.cs          windowed-sinc FIR design (firwin-compatible, exactly symmetric taps), Kaiser sizing, streaming + delay-aligned filtering
@@ -372,10 +372,10 @@ src/
       Hilbert.cs            analytic signal, amplitude envelope, instantaneous phase/frequency
       LevelConversions.cs   dB/amplitude/power conversions, RMS, dBFS
       MedianFilter.cs       sliding-window median (removes spikes, preserves edges)
-      PhaseUnwrap.cs        removes 2π jumps from wrapped phase (NumPy/MATLAB tolerance semantics); group delay −dφ/dω
+      PhaseUnwrap.cs        removes 2π jumps from wrapped phase (NumPy/MATLAB tolerance semantics); group delay −dφ/dω; exact Wrap
       PulseMeasurements.cs  rise/fall time, pulse width, duty cycle (histogram state levels, sub-sample crossings)
       Quantizer.cs          uniform ADC model + ideal 6.02N+1.76 dB SNR
-      Resample.cs           linear resample / rate conversion / anti-aliased decimation
+      Resample.cs           linear resample / rate conversion (exact on input points) / anti-aliased decimation
       SavitzkyGolay.cs      polynomial smoothing (preserves peaks; polynomials pass through)
       Spectrum.cs           one-sided amplitude / power / dB spectra
       TimeDelayEstimate.cs  cross-correlation & GCC-PHAT lag estimation
@@ -845,6 +845,7 @@ tests/
       SignalReview187Tests.cs (round 187: near-flat parabolic peaks against the exact vertex, Gaussian offsets at any scale and exact flat heights, bit-symmetric windows, dBFS of a subnormal ratio, exact cross-correlation ties, half lengths and half bins rounded up)
       SignalReview198Tests.cs (round 198: ScaleB rounding once, exact convolution rescue, exact cycle periods, a level near an extreme, coincident Resample points, ToRate's length, Decimate near overflow, -0 in SavitzkyGolay, large dB values, Hampel's infinite median, CrossCorrelationPeak's value, NearestBin's midpoints, Parabolic's denominator, a changing MedianFilter input)
       SignalReview208Tests.cs (round 208: spectrum amplitudes divided once, Welch segments scaled by their own peaks, midpoints of a subnormal rounded once, the exact tie-break's budget)
+      SignalReview228Tests.cs (round 228: median and Hampel midpoints near 2^970, ToRate on input points, Decimate's constant and overflowing blocks, Convolution's cancelling rescue, exact Wrap, whole decades in FromDb)
       FiltersReview170Tests.cs (round 170: group delay at and near a notch's zeros against the poles' delay, NaN exactly on a zero for every order, elliptic and Chebyshev I designs holding −rp at the edge or refused)
       WindowTests.cs
       ZeroCrossingTests.cs

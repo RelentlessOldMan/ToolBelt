@@ -197,11 +197,28 @@ namespace ToolBelt.Tests.Signal
                 int factor = rng.Next(2, 12);
                 var x = new double[factor * 3];
                 for (int i = 0; i < x.Length; i++) x[i] = (1 + rng.NextDouble()) * Math.Pow(2, 1022) * (rng.Next(4) == 0 ? -1 : 1);
+                // Round 228: an overflowing block is the exact mean rounded once, which the in-range sum of the samples scaled
+                // down (two roundings and a correction) may miss by an ulp; either is right.
                 var small = new double[x.Length];
                 for (int i = 0; i < x.Length; i++) small[i] = x[i] * Math.Pow(2, -100);
                 var got = Resample.Decimate(x, factor);
                 var reference = Resample.Decimate(small, factor);
-                for (int i = 0; i < got.Length; i++) Check.Equal(reference[i] * Math.Pow(2, 100), got[i]);
+                for (int i = 0; i < got.Length; i++)
+                {
+                    BigInteger sum = 0;
+                    for (int j = 0; j < factor; j++)
+                    {
+                        var (m, e) = Exact(x[i * factor + j]);
+                        sum += m * BigInteger.Pow(2, e - 900);
+                    }
+                    // |got·factor − sum| no more than either neighbour's, all scaled by 2^-900.
+                    BigInteger Miss(double r) { var (m, e) = Exact(r); return BigInteger.Abs(m * factor * BigInteger.Pow(2, e - 900) - sum); }
+                    BigInteger miss = Miss(got[i]);
+                    double up = BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(got[i]) + 1);
+                    double down = BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(got[i]) - 1);
+                    if (got[i] == reference[i] * Math.Pow(2, 100)) continue;
+                    Check.True(!double.IsInfinity(got[i]) && (double.IsInfinity(up) || Miss(up) >= miss) && (double.IsInfinity(down) || Miss(down) >= miss), $"block {i} of factor {factor}: {got[i]:R}");
+                }
             }
         }
 

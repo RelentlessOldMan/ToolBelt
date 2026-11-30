@@ -1,5 +1,6 @@
 // ToolBelt drop-in — fully self-contained (BCL only).
 using System;
+using System.Numerics;
 
 namespace ToolBelt.Signal
 {
@@ -153,10 +154,70 @@ namespace ToolBelt.Signal
         /// NaN, as <see cref="Math.Sin"/> does (<see cref="Unwrap"/> and <see cref="GroupDelay"/> refuse them).</summary>
         public static double Wrap(double angle)
         {
-            double wrapped = angle % (2 * Math.PI);
-            if (wrapped <= -Math.PI) wrapped += 2 * Math.PI;
-            else if (wrapped > Math.PI) wrapped -= 2 * Math.PI;
-            return wrapped;
+            if (double.IsNaN(angle) || double.IsInfinity(angle)) return double.NaN;
+            if (Math.Abs(angle) <= Math.PI) return angle == -Math.PI ? Math.PI : angle;
+            // angle % (2·Math.PI) reduced modulo the rounded 2π, 2.4e-16 short, and the shortfall grew with every turn: 0.39
+            // rad off at 1e16, unrelated at 1e17 (Math.Sin reduces exactly). The angle is reduced exactly against 2π to
+            // 1,200 bits, enough for any double, and rounded once.
+            long bits = BitConverter.DoubleToInt64Bits(angle);
+            int exp = (int)((bits >> 52) & 0x7FF);                         // |angle| > π, so normal
+            BigInteger mantissa = (bits & 0xFFFFFFFFFFFFFL) | (1L << 52);
+            BigInteger r = BigInteger.Remainder(mantissa << (exp - 1075 + TwoPiBits), TwoPiScaled);
+            if (r > TwoPiScaled >> 1) r -= TwoPiScaled;
+            double w = ToDouble(r, -TwoPiBits);
+            if (bits < 0) w = -w;
+            // Math.PI is π rounded down, so a remainder within half an ulp of ±π rounds to ±Math.PI or just past +Math.PI:
+            // the range is (−Math.PI, Math.PI], as for small angles.
+            return w <= -Math.PI || w > Math.PI ? Math.PI : w;
+        }
+
+        private const int TwoPiBits = 1200;
+
+        // round(2π·2^1200), from Machin's formula π = 16·atan(1/5) − 4·atan(1/239) in fixed point with 70 guard bits.
+        private static readonly BigInteger TwoPiScaled = ComputeTwoPi();
+
+        private static BigInteger ComputeTwoPi()
+        {
+            const int Guard = 70;
+            BigInteger one = BigInteger.One << (TwoPiBits + Guard);
+            BigInteger pi = 16 * ArctanInverse(5, one) - 4 * ArctanInverse(239, one);
+            return (2 * pi + (BigInteger.One << (Guard - 1))) >> Guard;
+        }
+
+        // atan(1/x) in units of 1/one: the alternating series Σ (−1)^n / ((2n + 1)·x^(2n+1)).
+        private static BigInteger ArctanInverse(int x, BigInteger one)
+        {
+            BigInteger power = one / x, sum = power, x2 = (BigInteger)x * x;
+            for (int n = 1; !power.IsZero; n++)
+            {
+                power /= x2;
+                BigInteger term = power / (2 * n + 1);
+                sum = n % 2 == 0 ? sum + term : sum - term;
+            }
+            return sum;
+        }
+
+        // m·2^e rounded once to the nearest double (ties to even), subnormals included.
+        private static double ToDouble(BigInteger m, int e)
+        {
+            if (m.IsZero) return 0;
+            bool negative = m.Sign < 0;
+            if (negative) m = -m;
+            byte[] bytes = m.ToByteArray();
+            int bits = (bytes.Length - 1) * 8;
+            for (int t = bytes[bytes.Length - 1]; t != 0; t >>= 1) bits++;
+            int top = bits + e - 1;                                         // the exponent of the leading bit
+            int ulp = Math.Max(top - 52, -1074), shift = ulp - e;
+            BigInteger q;
+            if (shift <= 0) q = m << -shift;
+            else
+            {
+                q = m >> shift;
+                BigInteger rem = m - (q << shift), half = BigInteger.One << (shift - 1);
+                if (rem > half || (rem == half && !q.IsEven)) q++;
+            }
+            double r = (double)q * Math.Pow(2, ulp);                        // q ≤ 2^53: exact
+            return negative ? -r : r;
         }
     }
 }
