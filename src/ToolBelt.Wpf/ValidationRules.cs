@@ -183,7 +183,8 @@ namespace ToolBelt.Wpf
             Type t = value.GetType();
             foreach (Type i in t.GetInterfaces())
                 if (i.IsGenericType && i.GetGenericTypeDefinition() == typeof(System.Numerics.INumberBase<>) && i.GetGenericArguments()[0] == t)
-                    return (bool)NaNMethod.MakeGenericMethod(t).Invoke(null, new object[] { value })!;
+                    // Not wrapped: a throwing IsNaN came out as TargetInvocationException rather than its own exception.
+                    return (bool)NaNMethod.MakeGenericMethod(t).Invoke(null, System.Reflection.BindingFlags.DoNotWrapExceptions, null, new object[] { value }, null)!;
             return false;
         }
 

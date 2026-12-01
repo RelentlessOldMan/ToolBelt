@@ -117,7 +117,9 @@ namespace ToolBelt.Wpf
     /// <see cref="UseHidden"/>). <see cref="DBNull"/> counts as null. A bool counts as itself; any other object (not a
     /// number or a sequence: a char, a TimeSpan, an enum value) counts as present, so is Visible. A sequence without a
     /// count is checked through its WPF default view on a dispatcher thread, so a one-shot source (a data reader) keeps
-    /// its items for an ItemsControl bound to it; off a dispatcher it is enumerated. A number that is not real (a Complex with an imaginary part) has no sign: it is Visible
+    /// its items for an ItemsControl bound to it; off a dispatcher it is enumerated. The default view reads the whole
+    /// sequence into memory (once per source object), as an ItemsControl bound to it would, so an endless sequence never
+    /// returns there: bind a count, or a collection, for a long lazy query. A number that is not real (a Complex with an imaginary part) has no sign: it is Visible
     /// unless it is zero or has a NaN part. A string is a sequence of characters, so "0" is Visible: bind the number itself. <see cref="Invert"/> swaps the sense — handy for "show this when the list is
     /// empty" placeholders. One-way: <see cref="ConvertBack"/> returns <see cref="Binding.DoNothing"/>.
     /// </summary>
@@ -167,7 +169,8 @@ namespace ToolBelt.Wpf
             Type t = value.GetType();
             foreach (Type i in t.GetInterfaces())
                 if (i.IsGenericType && i.GetGenericTypeDefinition() == typeof(INumberBase<>) && i.GetGenericArguments()[0] == t)
-                    return (bool)PositiveMethod.MakeGenericMethod(t).Invoke(null, new[] { value })!;
+                    // Not wrapped: a throwing IsZero came out as TargetInvocationException rather than its own exception.
+                    return (bool)PositiveMethod.MakeGenericMethod(t).Invoke(null, BindingFlags.DoNotWrapExceptions, null, new[] { value }, null)!;
             return null;
         }
 

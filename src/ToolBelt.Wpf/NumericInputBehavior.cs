@@ -207,7 +207,8 @@ namespace ToolBelt.Wpf
                 double start = Round(parsed, rules);
                 // Stepping past double.MaxValue read "∞"; clamped only after rounding, at DecimalPlaces above 0 the rounding
                 // parsed "Infinity.00" and threw FormatException out of the arrow-key and mouse-wheel handlers.
-                double sum = DecimalSum(parsed, sign * step);
+                // direction × step, as documented: the magnitude was dropped, so StepValue("5", 2, 1) gave 6.
+                double sum = DecimalSum(parsed, step, direction);
                 v = Round(double.IsInfinity(sum) ? sign * double.MaxValue : sum, rules);
                 // A step under half a display unit would round straight back (5 − 0.5 → 4.5 → 5): move to the next shown
                 // value instead, rounding the neighbouring double toward the step. Adding a unit in binary and rounding to
@@ -445,16 +446,17 @@ namespace ToolBelt.Wpf
         }
 
         // Math.Round takes at most 15 digits; more decimal places are still displayed (as zeros).
-        // a + b as the decimals they read as (their shortest round-trip forms), then the nearest double. The binary sum
+        // a + times × b as the decimals a and b read as (their shortest round-trip forms), then the nearest double. The binary sum
         // missed decimal ties: 40072.1 + 0.45 gave 40072.549999…, shown as 40072.5, where typing 40072.55 shows 40072.6.
-        private static double DecimalSum(double a, double b)
+        private static double DecimalSum(double a, double b, int times)
         {
-            if (double.IsInfinity(a + b)) return a + b;
+            double binary = a + (double)times * b;
+            if (double.IsInfinity(binary)) return binary;
             (BigInteger ma, int ea) = ShortestDecimal(a);
             (BigInteger mb, int eb) = ShortestDecimal(b);
             int e = Math.Min(ea, eb);
-            BigInteger m = ma * BigInteger.Pow(10, ea - e) + mb * BigInteger.Pow(10, eb - e);
-            if (m.IsZero) return a + b;   // keeps the binary sign of zero
+            BigInteger m = ma * BigInteger.Pow(10, ea - e) + times * mb * BigInteger.Pow(10, eb - e);
+            if (m.IsZero) return binary;   // keeps the binary sign of zero
             return double.Parse(m.ToString(CultureInfo.InvariantCulture) + "E" + e.ToString(CultureInfo.InvariantCulture),
                 NumberStyles.AllowLeadingSign | NumberStyles.AllowExponent, CultureInfo.InvariantCulture);
         }

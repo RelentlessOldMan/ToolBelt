@@ -1265,6 +1265,7 @@ tests/
     WpfReview214Tests.cs    (round 214: both themes merged by the app, FollowSystem after its thread ended, ZoomAbout on y-up and non-uniform views, a one-shot sequence and char / DBNull in CountToVisibilityConverter, a loader's null Task)
     WpfReview227Tests.cs    (round 227: binding-failure paths parsed in one pass, the listener's Filter, a throwing ToString in the listener and DebugConverter, transitive DependsOn, Range over mixed types, FitToView of a figure past the invertible scale)
     WpfReview243Tests.cs    (round 243: StepValue ties summed in decimal, prefixes of a long negative sign, a one-shot source in CountToVisibility, an unwrapped Count exception, ThemeManager after Dispose, on re-registering and Register's ParamName)
+    WpfReview250Tests.cs    (round 250: StepValue's direction as a multiple, unwrapped INumberBase exceptions in CountToVisibility and Range)
     CallbackReview54Tests.cs  (round 54: throwing handlers in validation, commands and incremental loading)
     CancelDisposeReview55Tests.cs (round 55: incremental loading's cancelled tokens)
     UiReviewRegressionTests.cs  (2026-10-05 review regressions: WPF satellite)
