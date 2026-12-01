@@ -168,10 +168,17 @@ namespace ToolBelt.IO
         // the end of the name too ("*.?" lists README). Read with '?' as exactly one character, those files were listed
         // but neither kept nor deleted, so they never counted toward the limits.
         private const char DosStar = '<', DosQm = '>', DosDot = '"';
+        private static readonly char[] BclWildcards = { '*', '?', DosStar, DosQm, DosDot };
 
         private static bool Matches(string name, string pattern)
         {
-            if (pattern == "*" || pattern == "*.*") return true;
+            // "." and "" list every file too (the BCL reads them as "*"): matched literally, nothing listed was kept or deleted.
+            if (pattern == "*" || pattern == "*.*" || pattern == "." || pattern.Length == 0) return true;
+            // The BCL matches '*' then plain text as an ordinal ignore-case EndsWith, which folds a surrogate pair as one
+            // character (Deseret U+10428 matches U+10400); compared a UTF-16 unit at a time here, such a file was listed
+            // but neither kept nor deleted. Its general match folds one unit at a time, as below.
+            if (pattern.Length >= 2 && pattern[0] == '*' && pattern != "*." && pattern.IndexOfAny(BclWildcards, 1) < 0)
+                return name.EndsWith(pattern.Substring(1), StringComparison.OrdinalIgnoreCase);
             var expr = new System.Text.StringBuilder(pattern.Length);
             for (int i = 0; i < pattern.Length; i++)
             {

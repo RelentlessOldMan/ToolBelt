@@ -161,7 +161,9 @@ namespace ToolBelt.Tests.IO
             Check.Equal(9007199254740993L, odd);
             Check.True(ByteSize.TryParse("7 EiB", out long eib), "7 EiB");
             Check.Equal(7L << 60, eib);
-            Check.False(ByteSize.TryParse("8 EiB", out _), "8 EiB overflows");
+            // "8 EiB" is long.MaxValue formatted with no decimals, so it parses back to it (round 248); "9 EiB" overflows.
+            Check.True(ByteSize.TryParse("8 EiB", out long top) && top == long.MaxValue, "8 EiB");
+            Check.False(ByteSize.TryParse("9 EiB", out _), "9 EiB overflows");
             Check.True(ByteSize.TryParse("1.5 KiB", out long k), "1.5 KiB");
             Check.Equal(1536L, k);
         }

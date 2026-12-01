@@ -114,7 +114,8 @@ namespace ToolBelt.Tests.IO
                 string name = new string(Enumerable.Range(0, rng.Next(1, 7)).Select(_ => nameChars[rng.Next(nameChars.Length)]).ToArray());
                 string pattern = new string(Enumerable.Range(0, rng.Next(1, 6)).Select(_ => patChars[rng.Next(patChars.Length)]).ToArray());
                 // What a directory listing does: translate the DOS wildcards, then match.
-                bool expected = FileSystemName.MatchesWin32Expression(FileSystemName.TranslateWin32Expression(pattern), name, ignoreCase: true);
+                // A listing reads "." as "*" before translating it (round 248).
+                bool expected = FileSystemName.MatchesWin32Expression(FileSystemName.TranslateWin32Expression(pattern == "." ? "*" : pattern), name, ignoreCase: true);
                 bool actual = (bool)m.Invoke(null, new object[] { name, pattern })!;
                 Check.Equal(expected, actual, $"'{pattern}' against '{name}'");
             }
@@ -398,6 +399,7 @@ namespace ToolBelt.Tests.IO
 
         private static bool DosMatchOf(string pattern, string name)
         {
+            if (pattern == "." || pattern.Length == 0) return true;   // listed whole before DosMatch is reached (round 248)
             Type t = typeof(DirectoryUtils);
             var expr = (string)t.GetMethod("DosExpression", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, new object[] { pattern })!;
             return (bool)t.GetMethod("DosMatch", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, new object[] { expr, name })!;

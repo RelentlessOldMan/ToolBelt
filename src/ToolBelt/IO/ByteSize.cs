@@ -77,7 +77,8 @@ namespace ToolBelt.IO
         /// <summary>
         /// Non-throwing parse. A bare number is treated as bytes. The decimal point is '.'; a ',' is accepted only as a
         /// thousands separator in whole groups of three ("1,000 KB"), so a decimal comma ("1,5 KB") is rejected rather
-        /// than read as 15.
+        /// than read as 15. Text that rounds past either end of the long range by less than half its last digit (as
+        /// Format writes the ends: "8 EiB" for long.MaxValue) means that end.
         /// </summary>
         public static bool TryParse(string text, out long bytes)
         {
@@ -119,7 +120,13 @@ namespace ToolBelt.IO
             BigInteger scaled = BigInteger.DivRem(numerator, denominator, out BigInteger remainder);
             if (2 * remainder >= denominator)
                 scaled += 1;                                    // half away from zero
-            if (scaled > (negative ? BigInteger.One << 63 : long.MaxValue))
+            // ByteSize.Format rounds the ends of the range outward ("8 EiB" for long.MaxValue, "-9.2234 EB" near
+            // long.MinValue), and such text did not parse back: text whose last digit's half step reaches back to the end
+            // means that end.
+            BigInteger limit = negative ? BigInteger.One << 63 : long.MaxValue;
+            if (scaled > limit && 2 * numerator - new BigInteger(multiplier) <= 2 * limit * denominator)
+                scaled = limit;
+            if (scaled > limit)
                 return false;
             bytes = negative ? (long)-scaled : (long)scaled;
             return true;

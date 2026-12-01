@@ -99,6 +99,8 @@ namespace ToolBelt.IO
         public static void Save<T>(string path, T value, bool indented = true, JsonSerializerOptions? options = null)
         {
             if (path is null) throw new ArgumentNullException(nameof(path));
+            // Load refuses 'null' (but for a Nullable<T>), so a saved null could not be loaded back.
+            if (value is null && Nullable.GetUnderlyingType(typeof(T)) is null) throw new ArgumentNullException(nameof(value));
             string full = Path.GetFullPath(path);
             string dir = Path.GetDirectoryName(full)!;
             Directory.CreateDirectory(dir);
@@ -235,6 +237,8 @@ namespace ToolBelt.IO
         public static void Write<T>(TextWriter writer, T record, JsonSerializerOptions? options = null)
         {
             if (writer is null) throw new ArgumentNullException(nameof(writer));
+            // Read refuses a 'null' record (but for a Nullable<T>), so a written null made the file unreadable.
+            if (record is null && Nullable.GetUnderlyingType(typeof(T)) is null) throw new ArgumentNullException(nameof(record));
             var o = options ?? Options;
             if (o.WriteIndented) o = new JsonSerializerOptions(o) { WriteIndented = false };
             writer.Write(JsonSerializer.Serialize(record, o));
@@ -254,6 +258,7 @@ namespace ToolBelt.IO
         public static void Append<T>(string path, T record, JsonSerializerOptions? options = null)
         {
             if (path is null) throw new ArgumentNullException(nameof(path));
+            if (record is null && Nullable.GetUnderlyingType(typeof(T)) is null) throw new ArgumentNullException(nameof(record));   // before the file is made
             using var writer = new StreamWriter(path, append: true, new UTF8Encoding(false));
             Write(writer, record, options);
         }

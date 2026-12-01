@@ -748,15 +748,27 @@ namespace ToolBelt.IO
             return List(dir, directories: false, pattern);
 #else
             if (Path.DirectorySeparatorChar != '\\' || pattern == "*") return List(dir, directories: false, pattern);
+            // .NET Core reads "." and "" as "*" (matched literally, they listed nothing), and matches '*' then plain text as
+            // an ordinal ignore-case EndsWith, which folds a surrogate pair as one character (Deseret U+10428 matches U+10400);
+            // its general match folds one UTF-16 unit at a time, as DosMatch does. FileRetention has the same. This runtime's
+            // OrdinalIgnoreCase leaves pairs alone, but ToUpperInvariant folds them, keeping the length.
+            if (pattern == "." || pattern.Length == 0) return List(dir, directories: false);
+            bool endsWith = pattern.Length >= 2 && pattern[0] == '*' && pattern != "*." && pattern.IndexOfAny(Wildcards, 1) < 0;
+            string suffix = pattern.Substring(1).ToUpperInvariant();
             string expression = DosExpression(pattern);
             var kept = new List<string>();
             foreach (string f in List(dir, directories: false))
-                if (DosMatch(expression, Path.GetFileName(f))) kept.Add(f);
+            {
+                string name = Path.GetFileName(f);
+                if (endsWith ? name.ToUpperInvariant().EndsWith(suffix, StringComparison.Ordinal) : DosMatch(expression, name)) kept.Add(f);
+            }
             return kept.ToArray();
 #endif
         }
 
 #if !NET6_0_OR_GREATER
+        private static readonly char[] Wildcards = { '*', '?', '<', '>', '"' };
+
         // .NET Core's Win32 pattern translation: '?' is DOS_QM ('>'), a '.' before '?' or '*' is DOS_DOT ('"'), and a
         // final "*." is DOS_STAR ('<'); "*.*" is "*".
         private static string DosExpression(string pattern)

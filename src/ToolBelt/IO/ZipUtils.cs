@@ -17,6 +17,10 @@ namespace ToolBelt.IO
     /// </summary>
     public static class ZipUtils
     {
+        // The range of a zip entry's DOS time (two-second steps), as local time.
+        private static readonly DateTime ZipEarliest = new DateTime(1980, 1, 1, 0, 0, 0);
+        private static readonly DateTime ZipLatest = new DateTime(2107, 12, 31, 23, 59, 58);
+
         private static readonly StringComparison PathComparison =
             RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
@@ -57,9 +61,10 @@ namespace ToolBelt.IO
                         if (filter != null && !filter(entryName)) continue;
 
                         ZipArchiveEntry entry = archive.CreateEntry(entryName, level);
-                        // CreateEntry stamps the current time.
-                        try { entry.LastWriteTime = isEmptyDirectory ? Directory.GetLastWriteTime(Exact(file)) : File.GetLastWriteTime(Exact(file)); }
-                        catch (ArgumentOutOfRangeException) { }   // outside 1980-2107, which zip cannot store
+                        // CreateEntry stamps the current time. A time outside 1980-2107, which zip cannot store, is stored as the
+                        // nearest one it can: the setter threw, and the file was dated the moment the zip was made.
+                        DateTime time = isEmptyDirectory ? Directory.GetLastWriteTime(Exact(file)) : File.GetLastWriteTime(Exact(file));
+                        entry.LastWriteTime = time < ZipEarliest ? ZipEarliest : time > ZipLatest ? ZipLatest : time;
                         if (!isEmptyDirectory)
                         {
                             using (Stream entryStream = entry.Open())

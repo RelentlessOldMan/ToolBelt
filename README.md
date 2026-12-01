@@ -414,7 +414,7 @@ src/
       CsvLine.cs            RFC 4180 CSV line parse + format (an unterminated quote throws)
       CsvDialect.cs         delimiter/decimal/header presets (Excel European, tab, pipe) + Detect sniffing
       FileRetention.cs      prune by count/age/total size (+ dry run), numbered rotation, timestamped names
-      JsonFile.cs           JSON load/save with shared options and atomic writes + JsonLines (NDJSON; records end at \n only) (net8)
+      JsonFile.cs           JSON load/save with shared options and atomic writes + JsonLines (NDJSON; records end at \n only; a null record, which reading refuses, is refused on write) (net8)
       DotEnv.cs             .env key=value parser (comments, quotes + inline comments, export, BOM)
       FixedWidth.cs         fixed column-width record parse + format
       HexDump.cs            classic offset/hex/ascii hex dump
@@ -921,6 +921,7 @@ tests/
       IOReview212Tests.cs    (thirteenth pass: PAX sparse tar entries, repeated directory entries in tar and zip, duplicate zip names, repeated ./ and unpaired surrogates in manifests, ShiftNumbered on a trimmed name and a read-only copy, coalescer batches against a replaying model)
       IOReview223Tests.cs    (fourteenth pass: JsonLines lone CR and line count past 2^31, TempDirectory root swapped for a junction)
       IOReview240Tests.cs    (fifteenth pass: tar times before 1970, duplicate entry names in zip and tar extraction, zip link entries refused or skipped, TempDirectory's read-only root)
+      IOReview248Tests.cs    (sixteenth pass: FileRetention's "." and "" patterns and supplementary-plane case, ByteSize parsing its own output at the ends of the range, zip times outside 1980-2107, null JSON records refused on write, DirectoryUtils' .NET Framework pattern matching)
       CoverageGapTests.cs   (behaviour behind coverage holes found by a coverlet run)
     Numerics/
       AngleTests.cs
