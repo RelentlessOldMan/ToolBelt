@@ -98,9 +98,8 @@ namespace ToolBelt.Tests.Numerics
                     var window = seen.Skip(Math.Max(0, seen.Count - w)).ToList();
                     BigInteger sum = 0;
                     foreach (double s in window) sum += Units(s);
-                    double total = Nearest(sum, One);
-                    if (double.IsInfinity(total)) continue; // a sum beyond the range is averaged scaled
-                    double expected = total / window.Count;
+                    // The exact mean rounded once (round 246: the sum was rounded, then the quotient).
+                    double expected = Nearest(sum, One * window.Count);
                     checkedCount++;
                     if (!Same(got, expected))
                     {

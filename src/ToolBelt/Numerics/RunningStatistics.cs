@@ -258,13 +258,13 @@ namespace ToolBelt.Numerics
             return hi;
         }
 
-        // mÂ·2^e rounded once to the nearest double (ties to even), subnormals and overflow included.
+        // m·2^e rounded once to the nearest double (ties to even), subnormals and overflow included.
         private static double RoundToDouble(BigInteger m, long e)
         {
             if (m.IsZero) return 0;
             bool neg = m.Sign < 0;
             if (neg) m = -m;
-            long top = BitLength(m) - 1 + e;               // floor(log2 |mÂ·2^e|)
+            long top = BitLength(m) - 1 + e;               // floor(log2 |m·2^e|)
             if (top > 1023) return neg ? double.NegativeInfinity : double.PositiveInfinity;
             long q = Math.Max(top - 52, -1074);            // the result's ulp
             long shift = q - e;
@@ -276,7 +276,7 @@ namespace ToolBelt.Numerics
                 BigInteger rest = m - (kept << (int)shift), half = BigInteger.One << (int)(shift - 1);
                 if (rest > half || (rest == half && !kept.IsEven)) kept += 1;
             }
-            double r = (long)kept;                         // at most 2^53, so exact; 2^53Â·2^971 overflows to âˆž
+            double r = (long)kept;                         // at most 2^53, so exact; 2^53·2^971 overflows to ∞
             r = q >= -1022 ? r * Pow2((int)q) : r * Pow2(-1022) * Pow2((int)(q + 1022));
             return neg ? -r : r;
         }
@@ -291,7 +291,7 @@ namespace ToolBelt.Numerics
             return n;
         }
 
-        // x = mantissaÂ·2^exponent exactly.
+        // x = mantissa·2^exponent exactly.
         private static void Split(double x, out long mantissa, out int exponent)
         {
             long bits = BitConverter.DoubleToInt64Bits(x);
@@ -302,7 +302,7 @@ namespace ToolBelt.Numerics
             mantissa = bits < 0 ? -m : m;
         }
 
-        // The exact sum of aÂ·2^shiftA (each partial) and b, rounded once.
+        // The exact sum of a·2^shiftA (each partial) and b, rounded once.
         private static double ExactSum(double[] a, int na, int shiftA, double[] b, int nb)
         {
             BigInteger sum = ExactTotal(a, na, shiftA, b, nb, out int min);

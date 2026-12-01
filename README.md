@@ -969,6 +969,7 @@ tests/
       NumericsCoreReview233Tests.cs (round 233: RunningStatistics' Welford on offsets from the first sample, a one-root cubic's nearer turning point, RunningStatistics' -0)
       NumericsCoreReview236Tests.cs (round 236: WeightedAverage's compensation near the top of the range, LookupTable's subnormal spans and halved y values, Vector2's ∞ − ∞)
       NumericsCoreReview238Tests.cs (round 238: LookupTable's halved x and overflowing extrapolation, MinMaxScaler's overflow outside the data, Vector2 with one overflowing product, WeightedAverage near the bottom of the range)
+      NumericsCoreReview246Tests.cs (round 246: MovingAverage's exact mean rounded once, WeightedAverage's exact fallback, Solve with b across the whole range and a non-finite b, LookupTable and MinMaxScaler stepping from the nearer end)
       NumericsExtremeReview56Tests.cs (round 56, cross-cutting: values near MaxValue, subnormals, infinities, sizes past Array.MaxLength)
       NumericsReviewRegressionTests.cs  (2026-10-05 review regressions: Numerics and Signal)
       StreamingQuantileTests.cs

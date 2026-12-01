@@ -32,7 +32,7 @@ namespace ToolBelt.Numerics
         private int _nSmall;
         private const double SmallBelow = 9.556619453472961e-299; // 2⁻⁹⁹⁰: from here up, v·2⁻³² is normal, so exact
         private bool _overflowed; // set by Accumulate; the next consistent point rebuilds in scaled mode
-        private const double Down = 1.0 / 4294967296.0, Up = 4294967296.0; // 2⁻³², 2³²: exact, and room for 2³¹ samples
+        private const double Down = 1.0 / 4294967296.0; // 2⁻³²: exact, and room for 2³¹ samples
 
         public MovingAverage(int windowSize)
         {
@@ -57,16 +57,11 @@ namespace ToolBelt.Numerics
                 if (_nan > 0 || (_posInf > 0 && _negInf > 0)) return double.NaN;
                 if (_posInf > 0) return double.PositiveInfinity;
                 if (_negInf > 0) return double.NegativeInfinity;
-                if (_scaled && _nSmall > 0)
-                {
-                    double exact = ExactSum(_partials, _np, 32, _small, _nSmall);
-                    if (!double.IsInfinity(exact)) return exact / _count;
-                    // Truly beyond the range: the small samples cannot move a sum of 2¹⁰²⁴ or more.
-                }
-                if (!_scaled) return Total() / _count;
-                // Unscaled first where the sum fits: a cancelled sum divided while scaled went subnormal and lost bits.
-                double total = Total(), up = total * Up;
-                return double.IsInfinity(up) ? total / _count * Up : up / _count;
+                // One exact partial divides correctly rounded. Otherwise the exact sum is divided exactly and rounded once:
+                // rounding the sum first and then the quotient put {0.1, 0.1, 0.1} at 0.10000000000000002, outside the
+                // window's own range.
+                if (!_scaled && _np <= 1) return Total() / _count;
+                return ExactMean(_partials, _np, _scaled ? 32 : 0, _small, _scaled ? _nSmall : 0, _count);
             }
         }
 
@@ -189,13 +184,13 @@ namespace ToolBelt.Numerics
 
         private static double Pow2(int k) => BitConverter.Int64BitsToDouble((long)(k + 1023) << 52);
 
-        // mÂ·2^e rounded once to the nearest double (ties to even), subnormals and overflow included.
+        // m·2^e rounded once to the nearest double (ties to even), subnormals and overflow included.
         private static double RoundToDouble(BigInteger m, long e)
         {
             if (m.IsZero) return 0;
             bool neg = m.Sign < 0;
             if (neg) m = -m;
-            long top = BitLength(m) - 1 + e;               // floor(log2 |mÂ·2^e|)
+            long top = BitLength(m) - 1 + e;               // floor(log2 |m·2^e|)
             if (top > 1023) return neg ? double.NegativeInfinity : double.PositiveInfinity;
             long q = Math.Max(top - 52, -1074);            // the result's ulp
             long shift = q - e;
@@ -207,7 +202,7 @@ namespace ToolBelt.Numerics
                 BigInteger rest = m - (kept << (int)shift), half = BigInteger.One << (int)(shift - 1);
                 if (rest > half || (rest == half && !kept.IsEven)) kept += 1;
             }
-            double r = (long)kept;                         // at most 2^53, so exact; 2^53Â·2^971 overflows to âˆž
+            double r = (long)kept;                         // at most 2^53, so exact; 2^53·2^971 overflows to ∞
             r = q >= -1022 ? r * Pow2((int)q) : r * Pow2(-1022) * Pow2((int)(q + 1022));
             return neg ? -r : r;
         }
@@ -222,7 +217,7 @@ namespace ToolBelt.Numerics
             return n;
         }
 
-        // x = mantissaÂ·2^exponent exactly.
+        // x = mantissa·2^exponent exactly.
         private static void Split(double x, out long mantissa, out int exponent)
         {
             long bits = BitConverter.DoubleToInt64Bits(x);
@@ -233,8 +228,9 @@ namespace ToolBelt.Numerics
             mantissa = bits < 0 ? -m : m;
         }
 
-        // The exact sum of aÂ·2^shiftA (each partial) and b, rounded once.
-        private static double ExactSum(double[] a, int na, int shiftA, double[] b, int nb)
+        // The exact sum of a·2^shiftA (each partial) and b, divided by count, rounded once. The quotient is kept to 64 bits or
+        // more with a sticky bit for any remainder, so rounding it to 53 bits rounds the exact mean.
+        private static double ExactMean(double[] a, int na, int shiftA, double[] b, int nb, int count)
         {
             var mant = new long[na + nb];
             var exp = new int[na + nb];
@@ -249,7 +245,11 @@ namespace ToolBelt.Numerics
             BigInteger sum = BigInteger.Zero;
             for (int i = 0; i < mant.Length; i++)
                 if (mant[i] != 0) sum += (BigInteger)mant[i] << (exp[i] - min);
-            return RoundToDouble(sum, min);
+            if (sum.IsZero) return 0;
+            int k = (int)Math.Max(0, 66 - BitLength(BigInteger.Abs(sum)) + BitLength(count));
+            BigInteger q = BigInteger.DivRem(sum << k, count, out BigInteger rem);
+            q = (q << 1) + (rem.IsZero ? 0 : rem.Sign);
+            return RoundToDouble(q, (long)min - k - 1);
         }
     }
 }

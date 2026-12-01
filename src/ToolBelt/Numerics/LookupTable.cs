@@ -123,7 +123,9 @@ namespace ToolBelt.Numerics
         {
             if (x == x0) return y0;
             if (x == x1) return y1;
-            double v = LerpCore(x0, y0, x1, y1, x);
+            // Stepped from the nearer knot: from x0, the step cancelled against y0 near x1 and left an error of about
+            // eps·|y0| (+2.7e95 for -4.4e-93 a hair from x1).
+            double v = Math.Abs(x - x1) < Math.Abs(x - x0) ? LerpCore(x1, y1, x0, y0, x) : LerpCore(x0, y0, x1, y1, x);
             if ((x > x0) == (x < x1)) // between the knots (either order)
                 v = Math.Max(Math.Min(y0, y1), Math.Min(Math.Max(y0, y1), v));
             return v;

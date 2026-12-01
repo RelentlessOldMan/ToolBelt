@@ -50,6 +50,11 @@ namespace ToolBelt.Numerics
                 throw new ArgumentOutOfRangeException(nameof(dataMax), dataMax, "Data bound is not finite.");
             if (dataMax == dataMin)
                 return newMin; // constant input: no spread to preserve
+            // Stepped from the nearer data bound: from dataMin, t rounded to 1 near dataMax and the deviation was lost
+            // (a value just past dataMax mapped to newMax itself, 5.9e-259, for -2.2e259). The mirrored call is nearer its
+            // own first bound, so it does not mirror again.
+            if (Math.Abs(value - dataMax) < Math.Abs(value - dataMin))
+                return Scale(value, dataMax, dataMin, newMax, newMin);
             double num = value - dataMin, den = dataMax - dataMin;
             // −1e308..1e308 overflows to ∞/∞ = NaN: halve then. Only then, since halving a subnormal range ([0, ε]) loses it.
             double t = double.IsInfinity(num) || double.IsInfinity(den)

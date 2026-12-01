@@ -1,6 +1,7 @@
 // ToolBelt drop-in — fully self-contained (BCL only).
 using System;
 using System.Collections.Generic;
+using System.Numerics;
 
 namespace ToolBelt.Numerics
 {
@@ -84,13 +85,93 @@ namespace ToolBelt.Numerics
                 }
                 var (m, mErr) = TwoSum(rs, qHi);
                 double mean = ScaleB(m + (mErr + qLo), -valueShift);
-                if (!double.IsNaN(mean) && !double.IsInfinity(mean)) return Math.Max(lo, Math.Min(hi, mean));
+                // A product or weight that went subnormal lost at most 2^-1074 each (scaled), which only shows in a mean
+                // near the subnormal range: such a mean (2 ulps off) is worked exactly, as are deviations that overflow (the
+                // plain sum carried no rounding errors: [-1.14e308, 1.59e308] with tiny weights was 5 ulps off).
+                if (!double.IsNaN(mean) && !double.IsInfinity(mean) && Math.Abs(mean) >= 1e-290)
+                    return Math.Max(lo, Math.Min(hi, mean));
+                return ExactMean(values, weights);
             }
             double average = Sum(values, weights, weightShift, 0);
             // Values near double.MaxValue can still overflow the sum (1e308 + 1e308): retry with values scaled by 2⁻³².
             if (double.IsInfinity(average) && allFinite)
                 average = Sum(values, weights, weightShift, -32) * 4294967296.0;
             return average;
+        }
+
+        // Σ v·w / Σ w over the nonzero weights, exactly, rounded once. The quotient is kept to 66 bits or more with a sticky
+        // bit for any remainder, so rounding it to 53 bits rounds the exact mean.
+        private static double ExactMean(IReadOnlyList<double> values, IReadOnlyList<double> weights)
+        {
+            int minV = int.MaxValue, minW = int.MaxValue;
+            for (int i = 0; i < values.Count; i++)
+            {
+                if (weights[i] == 0) continue;
+                SplitBits(weights[i], out _, out int ew);
+                minW = Math.Min(minW, ew);
+                SplitBits(values[i], out long mv, out int ev);
+                if (mv != 0) minV = Math.Min(minV, ev);
+            }
+            if (minV == int.MaxValue) return 0;
+            BigInteger num = BigInteger.Zero, den = BigInteger.Zero;
+            for (int i = 0; i < values.Count; i++)
+            {
+                if (weights[i] == 0) continue;
+                SplitBits(weights[i], out long mw, out int ew);
+                SplitBits(values[i], out long mv, out int ev);
+                BigInteger w = (BigInteger)mw << (ew - minW);
+                den += w;
+                if (mv != 0) num += mv * w << (ev - minV);
+            }
+            if (num.IsZero) return 0;
+            int k = (int)Math.Max(0, 66 - BitLength(BigInteger.Abs(num)) + BitLength(den));
+            BigInteger q = BigInteger.DivRem(num << k, den, out BigInteger rem);
+            q = (q << 1) + (rem.IsZero ? 0 : rem.Sign);
+            return RoundToDouble(q, (long)minV - k - 1);
+        }
+
+        // x = mantissa·2^exponent exactly, for a finite x.
+        private static void SplitBits(double x, out long mantissa, out int exponent)
+        {
+            long bits = BitConverter.DoubleToInt64Bits(x);
+            int be = (int)((bits >> 52) & 0x7FF);
+            long m = bits & 0xFFFFFFFFFFFFFL;
+            if (be == 0) be = 1; else m |= 1L << 52;
+            exponent = be - 1075;
+            mantissa = bits < 0 ? -m : m;
+        }
+
+        // m·2^e rounded once to the nearest double (ties to even), subnormals and overflow included.
+        private static double RoundToDouble(BigInteger m, long e)
+        {
+            if (m.IsZero) return 0;
+            bool neg = m.Sign < 0;
+            if (neg) m = -m;
+            long top = BitLength(m) - 1 + e;               // floor(log2 |m·2^e|)
+            if (top > 1023) return neg ? double.NegativeInfinity : double.PositiveInfinity;
+            long q = Math.Max(top - 52, -1074);            // the result's ulp
+            long shift = q - e;
+            BigInteger kept;
+            if (shift <= 0) kept = m << (int)-shift;
+            else
+            {
+                kept = m >> (int)shift;
+                BigInteger rest = m - (kept << (int)shift), half = BigInteger.One << (int)(shift - 1);
+                if (rest > half || (rest == half && !kept.IsEven)) kept += 1;
+            }
+            double r = (long)kept;                         // at most 2^53, so exact; 2^53·2^971 overflows to ∞
+            r = q >= -1022 ? r * Pow2((int)q) : r * Pow2(-1022) * Pow2((int)(q + 1022));
+            return neg ? -r : r;
+        }
+
+        private static long BitLength(BigInteger m)
+        {
+            byte[] b = m.ToByteArray();
+            int i = b.Length - 1;
+            while (i > 0 && b[i] == 0) i--;
+            long n = 8L * i;
+            for (int t = b[i]; t != 0; t >>= 1) n++;
+            return n;
         }
 
         private static double Sum(IReadOnlyList<double> values, IReadOnlyList<double> weights, int weightShift, int valueShift)

@@ -71,25 +71,43 @@ namespace ToolBelt.Numerics
             return result;
         }
 
-        /// <summary>Solves A·x = b for a square, non-singular A. Throws if A is singular.</summary>
+        /// <summary>Solves A·x = b for a square, non-singular A. Throws if A is singular or an entry of A or b is not finite.</summary>
         public static double[] Solve(double[,] a, double[] b)
         {
             if (a is null) throw new ArgumentNullException(nameof(a));
             if (b is null) throw new ArgumentNullException(nameof(b));
             int n = RequireSquare(a);
             if (b.Length != n) throw new ArgumentException("Right-hand side length must match the matrix size.", nameof(b));
+            for (int i = 0; i < n; i++)
+                if (double.IsNaN(b[i]) || double.IsInfinity(b[i])) // one gave NaN for every component
+                    throw new ArgumentException($"Right-hand side entry [{i}] is not finite.", nameof(b));
             if (!Decompose(a, out double[,] lu, out int[] pivot, out _, out int[] shift, out int[] colShift))
                 throw new InvalidOperationException("Matrix is singular; the system has no unique solution.");
             // The rows were scaled by 2^−shift, so b is too. A common 2^k (taken out of x after) keeps the scaled b near 1:
-            // scaling b alone underflowed a small b on a huge row and overflowed a large b on a tiny one.
-            int k = int.MinValue;
-            for (int i = 0; i < n; i++)
-                if (b[i] != 0) k = Math.Max(k, Exponent(Math.Abs(b[i])) - shift[i]);
-            if (k == int.MinValue) k = 0;
+            // scaling b alone underflowed a small b on a huge row and overflowed a large b on a tiny one. One k for all of b
+            // still underflowed components far below the largest (I·x = [1e308, 1e-308] gave [1e308, 0]), so b is split by
+            // linearity into bands of exponents at most 900 apart, each solved with its own k, and the solutions added.
+            var e = new int[n];
+            for (int i = 0; i < n; i++) e[i] = b[i] == 0 ? int.MinValue : Exponent(Math.Abs(b[i])) - shift[i];
+            var x = new double[n];
             var scaled = new double[n];
-            for (int i = 0; i < n; i++) scaled[i] = ScaleB(b[i], -shift[i] - k);
-            double[] x = SolveDecomposed(lu, pivot, scaled);
-            for (int i = 0; i < n; i++) x[i] = ScaleB(x[i], k - colShift[i]); // the columns were scaled by 2^−colShift
+            bool first = true;
+            for (int above = int.MaxValue; ; first = false)
+            {
+                int k = int.MinValue; // the band's top exponent: the largest not yet solved
+                for (int i = 0; i < n; i++)
+                    if (e[i] != int.MinValue && e[i] < above) k = Math.Max(k, e[i]);
+                if (k == int.MinValue && !first) break;
+                if (k == int.MinValue) k = 0; // b = 0
+                above = k - 900;
+                for (int i = 0; i < n; i++) scaled[i] = e[i] != int.MinValue && e[i] <= k && e[i] >= above ? ScaleB(b[i], -shift[i] - k) : 0;
+                double[] part = SolveDecomposed(lu, pivot, scaled);
+                for (int i = 0; i < n; i++)
+                {
+                    double xi = ScaleB(part[i], k - colShift[i]); // the columns were scaled by 2^−colShift
+                    x[i] = first ? xi : x[i] + xi;
+                }
+            }
             return x;
         }
 
