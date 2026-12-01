@@ -127,7 +127,8 @@ namespace ToolBelt.Visualization
         /// before rounding, so a far off-canvas endpoint (anywhere in the double range) keeps its slope and costs
         /// nothing. Nothing is drawn if a coordinate is NaN or infinite, the segment misses the rectangle, or the rectangle is
         /// empty (left &gt; right or top &gt; bottom). Along the major axis it covers the columns (or rows) from the rounded
-        /// first to the rounded last point of the segment inside the rectangle, and each takes the line's own value there,
+        /// first to the rounded last point of the segment inside the rectangle (halves away from zero, as markers round),
+        /// and each takes the line's own value there,
         /// rounded (a tie toward the far end, as <see cref="DrawLine"/> breaks it) and kept inside the rectangle; so with
         /// integer endpoints the pixels in the rectangle's interior are DrawLine's.
         /// </summary>
@@ -199,9 +200,10 @@ namespace ToolBelt.Visualization
             if (lo.U > hi.U || (sideLo != 0 && sideLo == sideHi)) return false;
             if (sideLo != 0) lo = (lo.U, sideLo < 0 ? vLo : vHi, true);
             if (sideHi != 0) hi = (hi.U, sideHi < 0 ? vLo : vHi, true);
-            // An end cut by a v edge lies on that edge; its u is the exact crossing, rounded once.
+            // An end cut by a v edge lies on that edge; its u is the exact crossing, rounded once (a half away from zero,
+            // as ToEdge rounds the other ends).
             (double U, double V) End((double U, double V, bool VEdge) e)
-                => e.VEdge ? (RoundedAlong(e.V, v0, u0, v1, u1), e.V) : (e.U, e.V);
+                => e.VEdge ? (RoundedAlong(e.V, v0, u0, v1, u1, AwayFromZero), e.V) : (e.U, e.V);
             (a, b) = u0 <= u1 ? (End(lo), End(hi)) : (End(hi), End(lo));
             return true;
         }
@@ -240,8 +242,10 @@ namespace ToolBelt.Visualization
             return (double)whole + (double)(rem >> shift) / (double)(den >> shift);
         }
 
+        private const int AwayFromZero = 2;
+
         // Along, rounded to an integer from the exact value rather than from its nearest double: a half to even (tie 0), up
-        // (tie 1) or down (tie −1). Up to 2^40 the double is within about 2^-10, which settles the rounding unless it lies
+        // (tie 1), down (tie −1) or away from zero (AwayFromZero). Up to 2^40 the double is within about 2^-10, which settles the rounding unless it lies
         // near a half (a slope of -1/2 through (-6998.66, 3499.33) crosses x = -39 a hair off 19.5); past 2^40, or near a
         // half, it is computed exactly.
         private static double RoundedAlong(double u, double u0, double v0, double u1, double v1, int tie = 0)
@@ -256,7 +260,7 @@ namespace ToolBelt.Visualization
             BigInteger q = BigInteger.DivRem(num, den, out BigInteger r);
             if (r.Sign < 0) { q -= 1; r += den; }                               // floor
             int c = (r << 1).CompareTo(den);
-            if (c > 0 || (c == 0 && (tie > 0 || (tie == 0 && !q.IsEven)))) q += 1;
+            if (c > 0 || (c == 0 && (tie == AwayFromZero ? q.Sign >= 0 : tie > 0 || (tie == 0 && !q.IsEven)))) q += 1;
             return (double)q;
         }
 
@@ -291,7 +295,9 @@ namespace ToolBelt.Visualization
 
         private static bool IsFinite(double v) => !double.IsNaN(v) && !double.IsInfinity(v);
 
-        private static int ToEdge(double v, int lo, int hi) => (int)Math.Max(lo, Math.Min(hi, Math.Round(v)));
+        // Halves away from zero, as LinePlot's markers and Annotations round: to even, a line ending at x = 24.5 stopped
+        // at column 24 and its marker sat in column 25.
+        private static int ToEdge(double v, int lo, int hi) => (int)Math.Max(lo, Math.Min(hi, Math.Round(v, MidpointRounding.AwayFromZero)));
 
         /// <summary>Draws a rectangle (outline, or filled), clipping to the canvas.</summary>
         public void DrawRectangle(int x, int y, int width, int height, Rgba color, bool filled = false)

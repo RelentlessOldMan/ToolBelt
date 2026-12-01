@@ -51,7 +51,10 @@ namespace ToolBelt.Tests.Visualization
         public void FormatSeconds_EveryLabelHoldsFourDigitsAndStaysInItsForm()
         {
             Check.Equal("5e-16 s", TimingDiagram.FormatSeconds(5e-16));
-            Check.Equal("1e+15 s", TimingDiagram.FormatSeconds(999999999999999.9));
+            // 999999999999999.9 is the double 999999999999999.875, which three decimals hold exactly (round 245: rounded
+            // once, exactly; the format's 15 digits made it 1e+15).
+            Check.Equal("999999999999999.875 s", TimingDiagram.FormatSeconds(999999999999999.9));
+            Check.Equal("1e+15 s", TimingDiagram.FormatSeconds(1e15));
             Check.Equal("1 ps", TimingDiagram.FormatSeconds(9.9999999e-13));
             Check.Equal("1 ps", TimingDiagram.FormatSeconds(1e-12));
 

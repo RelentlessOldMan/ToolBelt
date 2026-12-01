@@ -1141,6 +1141,7 @@ tests/
       ChartsReview196Tests.cs (round 196: axis ticks settled on their exact decimals, no extra loose step, the smallest tight step, tight ticks inside the range, flat and subnormal ranges at two ticks, distinct sub-minute time labels, bars past the range clipped, legends on narrow charts, segments missing the range, distinct timing offsets, ScatterMatrix title fitted)
       ChartsReview210Tests.cs (round 210: box-plot outliers against exact fences, an all-infinite box plot drawn, equal multi-panel plot areas, thick dotted lines stamped once, tiled bands without a seam, a histogram from double.MaxValue, Waterfall's flat label read back on .NET Framework, in-frame lines as one subpath)
       ChartsReview224Tests.cs (round 224: MapFraction on coincident stops, FormatSeconds below 1 ps and just under 1e15 s, exact timing-axis offsets on a tiny window)
+      ChartsReview245Tests.cs (fifteenth pass: exact range clipping of far segments, a limit at ±MaxValue, log-axis tick limits and the smallest double, band labels at the right edge, half-pixel line ends, single exact rounding of time labels)
       DocsVizReviewRegressionTests.cs  (2026-10-05 review regressions: Documents and Visualization)
     Resilience/
       RetryTests.cs

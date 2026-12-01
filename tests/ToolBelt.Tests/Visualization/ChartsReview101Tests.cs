@@ -142,7 +142,9 @@ namespace ToolBelt.Tests.Visualization
         // The unit was chosen with ties-to-even rounding but printed with the format's own: "1000 ps" for 9.999995e-10.
         public void Timing_FormatSecondsNeverPrintsAThousandOfAUnit()
         {
-            Check.Equal("1 ns", TimingDiagram.FormatSeconds(9.999995e-10));
+            // 9.999995e-10 is the double 9.99999499999…e-10, below the half (round 245: the label is rounded once, exactly).
+            Check.Equal("999.999 ps", TimingDiagram.FormatSeconds(9.999995e-10));
+            Check.Equal("1 ns", TimingDiagram.FormatSeconds(9.999996e-10));
             var rng = new Random(10102);
             double[] bounds = { 1e-9, 1e-6, 1e-3, 1 };
             for (int trial = 0; trial < 4000; trial++)

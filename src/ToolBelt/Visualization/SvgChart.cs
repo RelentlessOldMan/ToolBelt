@@ -261,6 +261,16 @@ namespace ToolBelt.Visualization
                 // Held at ±MaxValue: XMin = 1.7e308 opened to ∞ and failed in AxisTicks, naming "min".
                 if (explicitMin.HasValue) hi = Math.Min(double.MaxValue, kind == AxisKind.Log ? lo * 10 : lo + Math.Max(1, Math.Abs(lo) * 0.1));
                 else lo = Math.Max(-double.MaxValue, kind == AxisKind.Log ? hi / 10 : hi - Math.Max(1, Math.Abs(hi) * 0.1));
+                // A limit at ±MaxValue cannot open past itself: XMin = MaxValue stayed MaxValue..MaxValue, and data wholly
+                // below it was drawn on the centre line. It opens one step inside instead, which puts that data off the plot.
+                // On a log axis the same at the bottom: YMax = 5e-324 opened to 5e-324 / 10 = 0 and threw for a non-positive limit.
+                if (kind == AxisKind.Log && hi > 0 && !(lo > 0)) lo = double.Epsilon;
+                if (!(lo < hi) && (kind != AxisKind.Log || lo > 0))
+                {
+                    // On a log axis one step is no width at all (both ends have the same log10): a millionth of the limit.
+                    if (explicitMin.HasValue) lo = kind == AxisKind.Log ? double.MaxValue * 0.999999 : 1.7976931348623155E+308;
+                    else hi = kind == AxisKind.Log ? 2 * double.Epsilon : -1.7976931348623155E+308;
+                }
             }
             if (lo > hi) (lo, hi) = (hi, lo);
             if (kind == AxisKind.Log && (!(lo > 0) || !(hi > 0)))
@@ -273,14 +283,33 @@ namespace ToolBelt.Visualization
                 AxisKind.Time => AxisTicks.Time(lo, hi, maxTicks, loose: !tight),
                 _ => AxisTicks.Linear(lo, hi, maxTicks, loose: !tight),
             };
+            // Log10 takes no tick count (and its tight fallback asks Linear for 6), so MaxXTicks was ignored on a log axis:
+            // 1e-300..1e300 with MaxXTicks = 3 drew 601 decade labels. Every k-th tick is kept, the first always.
+            if (kind == AxisKind.Log && ticks.Count > maxTicks) ticks = Thin(ticks, maxTicks);
             double min = explicitMin ?? ticks.Min, max = explicitMax ?? ticks.Max;
             if (min > max) (min, max) = (max, min);
+            // The limit itself came back past the opened range's ticks (nothing lies past ±MaxValue, or below the smallest
+            // double on a log axis), flat again: the opened range is the axis.
+            if (!(min < max) && lo < hi) { min = lo; max = hi; }
             return (ticks, min, max);
         }
 
         internal static bool KnownAxis(AxisKind k) => k >= AxisKind.Linear && k <= AxisKind.Time;
 
         private static bool Finite(double? v) => v is not double d || !double.IsNaN(d) && !double.IsInfinity(d);
+
+        private static TickSet Thin(TickSet ticks, int maxTicks)
+        {
+            int stride = (ticks.Count - 1 + maxTicks - 2) / (maxTicks - 1);   // ⌈(n − 1) / (maxTicks − 1)⌉: at most maxTicks kept
+            var values = new List<double>();
+            var labels = new List<string>();
+            for (int i = 0; i < ticks.Count; i += stride) { values.Add(ticks.Values[i]); labels.Add(ticks.Labels[i]); }
+            // Decades (consecutive ticks a factor 10 apart; Linear's ticks, multiples of their step, never are) step by
+            // 10^stride, Linear's fallback ticks by stride steps.
+            bool decades = ticks.Values[1] / ticks.Values[0] > 9.5;
+            double step = decades ? Math.Min(double.MaxValue, Math.Pow(10, stride)) : ticks.Step * stride;
+            return new TickSet(values, labels, step, ticks.Min, ticks.Max);
+        }
 
         private static int CapTicks(int maxTicks, double pixels)
             => maxTicks < 2 ? maxTicks : (int)Math.Min(maxTicks, Math.Max(2, Math.Min(pixels, 10000)));
@@ -377,7 +406,10 @@ namespace ToolBelt.Visualization
                             havePrev = false; penDown = false; // a gap breaks the line
                             continue;
                         }
-                        bool far = double.IsInfinity(px) || double.IsInfinity(py);
+                        // Far also when finite but a million frame-sizes out: clipped in pixels, a segment from (−1e72, −1e70) px
+                        // through the plot cancelled in x0 + t·dx and came back as (0, 0), outside the plot. Nearer, the
+                        // pixel clip's rounding stays below a millionth of a pixel per frame-size.
+                        bool far = double.IsInfinity(px) || double.IsInfinity(py) || Remote(px, py, f);
                         if (havePrev)
                         {
                             double ax = prevX, ay = prevY, bx = px, by = py;
@@ -556,6 +588,12 @@ namespace ToolBelt.Visualization
         /// <summary>Liang–Barsky: clips the segment to the plot rectangle; false when nothing remains.</summary>
         // Clipped from the end nearer the area: from the far end x0 + t·dx cancels (t ≈ 1), so an end 1e17 px out moved the
         // clipped end by pixels, or past the near end.
+        private static bool Remote(double px, double py, PlotFrame f)
+        {
+            double reach = 1e6 * (f.Width + f.Height + 1);
+            return Math.Abs(px - (f.Left + f.Width / 2)) > reach || Math.Abs(py - (f.Top + f.Height / 2)) > reach;
+        }
+
         private static bool ClipSegment(ref double x0, ref double y0, ref double x1, ref double y1, PlotFrame f)
         {
             double Out(double x, double y) => Math.Max(Math.Max(f.Left - x, x - f.Right), Math.Max(f.Top - y, y - f.Bottom));

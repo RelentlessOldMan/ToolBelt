@@ -276,7 +276,13 @@ namespace ToolBelt.Visualization
             if (explicitMin == explicitMax || lo < hi) return;
             if (explicitMin) { hi = lo + Math.Max(1, Math.Abs(lo) * 0.1); if (double.IsInfinity(hi)) hi = double.MaxValue; }
             else { lo = hi - Math.Max(1, Math.Abs(hi) * 0.1); if (double.IsInfinity(lo)) lo = -double.MaxValue; }
+            // A limit at ±MaxValue cannot open past itself: Min = MaxValue stayed MaxValue..MaxValue, a flat range, so data
+            // wholly below it was drawn on the centre line. It opens one step inside instead, which puts that data off the
+            // plot (and a value one step inside the limit on its edge).
+            if (!(lo < hi)) { if (explicitMin) lo = BelowMax; else hi = -BelowMax; }
         }
+
+        private const double BelowMax = 1.7976931348623155E+308;   // the double just below MaxValue
 
         // R-7 / Excel linear-interpolation percentile on already-sorted data.
         private static double Percentile(double[] sorted, double p)

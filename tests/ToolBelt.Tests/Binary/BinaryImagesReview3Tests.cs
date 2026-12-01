@@ -149,7 +149,8 @@ namespace ToolBelt.Tests.Binary
             Check.Equal(0, failures);
         }
 
-        // What the method documents, over exact rationals: the clipped part's major-axis ends rounded half-to-even, and
+        // What the method documents, over exact rationals: the clipped part's major-axis ends rounded half away from zero
+        // (half-to-even until round 245, when a line ended a column short of its marker), and
         // each column (or row) between them at the line's exact value, rounded with a tie toward the far end, kept inside
         // the rectangle. (Round 159: it drew Bresenham between the rounded ends, and the runs shifted.) False if it misses.
         private static bool ExpectClipped(ImageBuffer image, double x0, double y0, double x1, double y1, int left, int top, int right, int bottom)
@@ -186,7 +187,7 @@ namespace ToolBelt.Tests.Binary
             return c > 0 || (c == 0 && tie > 0) ? q + 1 : q;
         }
 
-        // Liang–Barsky over exact rationals (t = n / d), then each end rounded half-to-even.
+        // Liang–Barsky over exact rationals (t = n / d), then each end rounded half away from zero.
         private static (int, int, int, int)? ExactClip(double x0, double y0, double x1, double y1, int left, int top, int right, int bottom)
             => ExactClip(x0, y0, x1, y1, left, top, right, bottom, out _, out _);
 
@@ -215,7 +216,7 @@ namespace ToolBelt.Tests.Binary
                 (System.Numerics.BigInteger N, System.Numerics.BigInteger D) t, int lo, int hi)
             {
                 var v = Add(v0, (d.N * t.N, d.D * t.D));
-                var r = RoundHalfEven(v);
+                var r = RoundHalfAway(v);
                 return (int)System.Numerics.BigInteger.Max(lo, System.Numerics.BigInteger.Min(hi, r));
             }
             return (At(X0, dx, t0, left, right), At(Y0, dy, t0, top, bottom), At(X0, dx, t1, left, right), At(Y0, dy, t1, top, bottom));
@@ -239,6 +240,14 @@ namespace ToolBelt.Tests.Binary
             => Add(a, Neg(b));
         private static int Cmp((System.Numerics.BigInteger N, System.Numerics.BigInteger D) a, (System.Numerics.BigInteger N, System.Numerics.BigInteger D) b)
             => (a.N * b.D).CompareTo(b.N * a.D);                                   // both denominators positive
+
+        private static System.Numerics.BigInteger RoundHalfAway((System.Numerics.BigInteger N, System.Numerics.BigInteger D) v)
+        {
+            var (n, d) = v.D.Sign < 0 ? (-v.N, -v.D) : (v.N, v.D);
+            var q = System.Numerics.BigInteger.DivRem(System.Numerics.BigInteger.Abs(n), d, out var r);
+            if (2 * r >= d) q += 1;
+            return n.Sign < 0 ? -q : q;
+        }
 
         private static System.Numerics.BigInteger RoundHalfEven((System.Numerics.BigInteger N, System.Numerics.BigInteger D) v)
         {

@@ -395,17 +395,53 @@ namespace ToolBelt.Visualization
             // 1e300 s printed all 301 digits. Below 1 ps the picoseconds kept three decimals but few digits (5e-16 read
             // "0.001 ps", twice its value), and a value just under 1e15 printed as "1000000000000000 s": both ends are
             // judged as rounded.
-            if (a >= 1e15 || Rounded(a) >= 1e15 || Rounded(a * 1e12) < 1)
-                return seconds.ToString("0.###e+0", CultureInfo.InvariantCulture) + " s";
-            (double scale, string unit) = a >= 1 ? (1, "s") : a >= 1e-3 ? (1e3, "ms") : a >= 1e-6 ? (1e6, "µs") : a >= 1e-9 ? (1e9, "ns") : (1e12, "ps");
+            if (a >= 1e15 || Thousandths(a, 0) >= 1000000000000000000 || Thousandths(a, 12) < 1000)
+                return ExponentForm(seconds) + " s";
+            (int k, string unit) = a >= 1 ? (0, "s") : a >= 1e-3 ? (3, "ms") : a >= 1e-6 ? (6, "µs") : a >= 1e-9 ? (9, "ns") : (12, "ps");
             // Choose the unit after rounding: 0.9999999 s came out as "1000 ms". By the label's own rounding: Math.Round's
             // ties-to-even disagreed with the format string at 999.9995, printing "1000 ps" for 9.999995e-10.
-            if (scale > 1 && Rounded(a * scale) >= 1000)
+            if (k > 0 && Thousandths(a, k) >= 1000000)
             {
-                scale /= 1000;
+                k -= 3;
                 unit = unit == "ms" ? "s" : unit == "µs" ? "ms" : unit == "ns" ? "µs" : "ns";
             }
-            return (seconds * scale).ToString("0.###", CultureInfo.InvariantCulture) + " " + unit;
+            // Rounded once, exactly: "0.###" rounds to 15 significant digits first, so 2.0004999999999997 read "2.001 s"
+            // and 999.9994999999999 "1000 s"; and seconds × 1000 rounded again before it.
+            return (seconds < 0 ? "-" : "") + Thousandths(Thousandths(a, k)) + " " + unit;
+        }
+
+        // |x| × 10^k to three decimals, halves away from zero, exactly: in thousandths.
+        private static BigInteger Thousandths(double x, int k)
+        {
+            long bits = BitConverter.DoubleToInt64Bits(Math.Abs(x));
+            int e = (int)((bits >> 52) & 0x7FF);
+            long m = bits & 0xFFFFFFFFFFFFFL;
+            if (e == 0) e = 1; else m |= 1L << 52;
+            e -= 1075;                                                           // |x| = m × 2^e
+            BigInteger num = m, den = BigInteger.One;
+            if (e > 0) num <<= e; else den <<= -e;
+            if (k + 3 > 0) num *= BigInteger.Pow(10, k + 3); else den *= BigInteger.Pow(10, -(k + 3));
+            BigInteger q = BigInteger.DivRem(num, den, out BigInteger r);
+            return (r << 1) >= den ? q + 1 : q;
+        }
+
+        // Thousandths written as "0.###" writes a number: 1500 → "1.5", 2000 → "2".
+        private static string Thousandths(BigInteger t)
+        {
+            string whole = (t / 1000).ToString(CultureInfo.InvariantCulture);
+            int frac = (int)(t % 1000);
+            return frac == 0 ? whole : whole + "." + frac.ToString("000", CultureInfo.InvariantCulture).TrimEnd('0');
+        }
+
+        // As "0.###e+0" writes x, rounded once, exactly ("1.235e+15", "5e-16", "1e+300").
+        private static string ExponentForm(double x)
+        {
+            double a = Math.Abs(x);
+            int p = (int)Math.Floor(Math.Log10(a));                              // a first guess: off for subnormals
+            BigInteger t = Thousandths(a, -p);
+            while (t >= 10000) { p++; t = Thousandths(a, -p); }
+            while (t < 1000) { p--; t = Thousandths(a, -p); }
+            return (x < 0 ? "-" : "") + Thousandths(t) + "e" + (p < 0 ? "-" : "+") + Math.Abs(p).ToString(CultureInfo.InvariantCulture);
         }
 
         // A tick label ("-1.5E+7", "0.25", "6.40873316821915E-17") as exactly m × 10^e.
@@ -444,9 +480,5 @@ namespace ToolBelt.Visualization
             BigInteger d = a * BigInteger.Pow(10, ea - e) - b * BigInteger.Pow(10, eb - e);
             return double.Parse(d.ToString(CultureInfo.InvariantCulture) + "E" + e.ToString(CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture);
         }
-
-        // A magnitude as the "0.###" label shows it.
-        private static double Rounded(double x) =>
-            double.Parse(x.ToString("0.###", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
     }
 }

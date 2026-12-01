@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Numerics;
 
 namespace ToolBelt.Visualization
 {
@@ -241,7 +242,7 @@ namespace ToolBelt.Visualization
             if (double.IsNaN(seconds) || double.IsInfinity(seconds)) throw new ArgumentOutOfRangeException(nameof(seconds), seconds, "Seconds must be finite.");
             // h:mm:ss ran to 300 digits for 1e300 s. From 2^53 s (285 million years) whole seconds are not exact, so the
             // digits after the hours were rounding noise: exponent-form seconds from there.
-            if (Math.Abs(seconds) >= 9007199254740992.0) return seconds.ToString("0.###e+0", CultureInfo.InvariantCulture) + "s";
+            if (Math.Abs(seconds) >= 9007199254740992.0) return ExponentForm(seconds) + "s";
             // Rounded before splitting: the fraction rounded on its own carried into the seconds (65.9996 printed
             // "1:051.000"), and a fraction just below zero printed "1:06-.000".
             double a = RoundAt(Math.Abs(seconds), decimals, MidpointRounding.AwayFromZero);
@@ -388,6 +389,36 @@ namespace ToolBelt.Visualization
 
         // Math.Round(v, d) scales by 10^d, which is inexact once |v|·10^d passes 2^52: ticks at 1e15 + 0.5 came out
         // 1e15 + 0.375 and 1e12 + 0.0005 rounded to 1e12. Past that only the fraction (exact: v − trunc(v)) is rounded.
+        // As "0.###e+0" writes x, rounded once, exactly ("1.235e+20"): the format rounds to 15 significant digits first, so
+        // 1.2344999999999999e20 read "1.235e+20". A copy of TimingDiagram's, as each file stands alone.
+        private static string ExponentForm(double x)
+        {
+            double a = Math.Abs(x);
+            int p = (int)Math.Floor(Math.Log10(a));                              // a first guess: off for subnormals
+            BigInteger t = Thousandths(a, -p);
+            while (t >= 10000) { p++; t = Thousandths(a, -p); }
+            while (t < 1000) { p--; t = Thousandths(a, -p); }
+            int frac = (int)(t % 1000);
+            string mantissa = (t / 1000).ToString(CultureInfo.InvariantCulture)
+                + (frac == 0 ? "" : "." + frac.ToString("000", CultureInfo.InvariantCulture).TrimEnd('0'));
+            return (x < 0 ? "-" : "") + mantissa + "e" + (p < 0 ? "-" : "+") + Math.Abs(p).ToString(CultureInfo.InvariantCulture);
+        }
+
+        // |x| × 10^k to three decimals, halves away from zero, exactly: in thousandths.
+        private static BigInteger Thousandths(double x, int k)
+        {
+            long bits = BitConverter.DoubleToInt64Bits(Math.Abs(x));
+            int e = (int)((bits >> 52) & 0x7FF);
+            long m = bits & 0xFFFFFFFFFFFFFL;
+            if (e == 0) e = 1; else m |= 1L << 52;
+            e -= 1075;                                                           // |x| = m × 2^e
+            BigInteger num = m, den = BigInteger.One;
+            if (e > 0) num <<= e; else den <<= -e;
+            if (k + 3 > 0) num *= BigInteger.Pow(10, k + 3); else den *= BigInteger.Pow(10, -(k + 3));
+            BigInteger q = BigInteger.DivRem(num, den, out BigInteger r);
+            return (r << 1) >= den ? q + 1 : q;
+        }
+
         private static double RoundAt(double v, int decimals, MidpointRounding mode)
         {
             double a = Math.Abs(v);

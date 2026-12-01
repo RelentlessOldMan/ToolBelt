@@ -172,8 +172,14 @@ namespace ToolBelt.Visualization
             if (!string.IsNullOrEmpty(it.Label))
             {
                 // Squeezed to the plot's right edge: a long label ran off the chart.
+                // A band starting in the right half, too near that edge for its label, ends the label at the edge instead:
+                // the room left, ≤ 0 within 6 px of it, set no limit at all, and the label started past the plot.
                 double tx = Math.Min(x0, x1) + 4, ty = Baseline(Math.Min(y0, y1) + fontSize + 2, f, fontSize);
-                Text(sb, tx, ty, it.Label!, Opaque(it.Color), "start", fontSize, f.Right - 2 - tx);
+                double room = f.Right - 2 - tx;
+                if (SvgUtils.EstimateTextWidth(it.Label!, fontSize) <= room || room >= (f.Right - f.Left) / 2)
+                    Text(sb, tx, ty, it.Label!, Opaque(it.Color), "start", fontSize, room);
+                else
+                    Text(sb, f.Right - 2, ty, it.Label!, Opaque(it.Color), "end", fontSize, f.Right - 2 - (f.Left + 2));
             }
         }
 

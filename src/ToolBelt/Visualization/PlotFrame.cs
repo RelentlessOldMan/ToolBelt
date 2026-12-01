@@ -1,5 +1,6 @@
 // ToolBelt drop-in — fully self-contained (BCL only).
 using System;
+using System.Numerics;
 
 namespace ToolBelt.Visualization
 {
@@ -110,46 +111,42 @@ namespace ToolBelt.Visualization
         }
 
         // A segment to a point whose pixel position overflows (1e300 on a 1e-10 range maps to ±∞) was dropped as a gap by
-        // the renderers. Clipped to the ranges in axis space (log10 on a log axis, the value on a linear one, halved when a
-        // span would overflow), where the pixel map is affine, its ends map to finite pixels. It is clipped from the end
-        // nearer the ranges: from the far end x0 + t·dx cancels (t ≈ 1). False if the segment misses the ranges.
+        // the renderers. Clipped to the ranges in axis space (log10 on a log axis, the value on a linear one), where the
+        // pixel map is affine, its ends map to finite pixels. The clip is exact: every double is an integer multiple of
+        // 2^-1074, so the edge parameters and the cut points are rationals of BigIntegers. In doubles it went wrong when the
+        // range was tiny against the segment: both ends' distances past the ranges overflowed to ∞ and tied, the clip ran
+        // from the far end, and x0 + t·dx cancelled, so an end 1e271 past a 1e-70 range came back as "clipped" (SvgChart
+        // then threw on its infinite pixel). Each cut point is rounded to a double and held in the ranges. False if the
+        // segment misses the ranges.
         internal bool ClipToRanges(ref double x0, ref double y0, ref double x1, ref double y1)
         {
-            double kx = Halving(x0, x1, XMin, XMax, LogX), ky = Halving(y0, y1, YMin, YMax, LogY);
-            double ax = Axis(x0, LogX, kx), ay = Axis(y0, LogY, ky), bx = Axis(x1, LogX, kx), by = Axis(y1, LogY, ky);
+            double ax = Axis(x0, LogX), ay = Axis(y0, LogY), bx = Axis(x1, LogX), by = Axis(y1, LogY);
             if (double.IsNaN(ax) || double.IsNaN(ay) || double.IsNaN(bx) || double.IsNaN(by)
                 || double.IsInfinity(ax) || double.IsInfinity(ay) || double.IsInfinity(bx) || double.IsInfinity(by)) return false;
-            double xlo = Axis(Math.Min(XMin, XMax), LogX, kx), xhi = Axis(Math.Max(XMin, XMax), LogX, kx);
-            double ylo = Axis(Math.Min(YMin, YMax), LogY, ky), yhi = Axis(Math.Max(YMin, YMax), LogY, ky);
-            // Both ends past the same edge miss the ranges, decided exactly: the edge quotients rounded to t0 = t1 = 1 for
-            // y 1.6e308 to 1 over [0, 2e-323], and the raw outer end was kept (its pixel is −∞ there).
+            double xlo = Axis(Math.Min(XMin, XMax), LogX), xhi = Axis(Math.Max(XMin, XMax), LogX);
+            double ylo = Axis(Math.Min(YMin, YMax), LogY), yhi = Axis(Math.Max(YMin, YMax), LogY);
             if ((ax < xlo && bx < xlo) || (ax > xhi && bx > xhi) || (ay < ylo && by < ylo) || (ay > yhi && by > yhi)) return false;
-            double Out(double x, double y) => Math.Max(Math.Max(xlo - x, x - xhi) / (xhi - xlo), Math.Max(ylo - y, y - yhi) / (yhi - ylo));
-            bool flip = Out(ax, ay) > Out(bx, by);
-            if (flip) { (ax, bx) = (bx, ax); (ay, by) = (by, ay); }
-            double t0 = 0, t1 = 1, dx = bx - ax, dy = by - ay;
+            BigInteger iax = Exact(ax), iay = Exact(ay), idx = Exact(bx) - iax, idy = Exact(by) - iay;
+            BigInteger ixlo = Exact(xlo), ixhi = Exact(xhi), iylo = Exact(ylo), iyhi = Exact(yhi);
+            // t0 = n0/d0 and t1 = n1/d1, denominators positive.
+            BigInteger n0 = BigInteger.Zero, d0 = BigInteger.One, n1 = BigInteger.One, d1 = BigInteger.One;
             int e0 = -1, e1 = -1;
-            if (!Edge(-dx, ax - xlo, 0, ref t0, ref t1, ref e0, ref e1) || !Edge(dx, xhi - ax, 1, ref t0, ref t1, ref e0, ref e1)
-                || !Edge(-dy, ay - ylo, 2, ref t0, ref t1, ref e0, ref e1) || !Edge(dy, yhi - ay, 3, ref t0, ref t1, ref e0, ref e1)) return false;
-            double ux0 = ax + t0 * dx, uy0 = ay + t0 * dy;
-            double ux1 = t1 == 1 ? bx : ax + t1 * dx, uy1 = t1 == 1 ? by : ay + t1 * dy;
-            // An end cut at an edge lies on it: t underflowed to 0 when the range was tiny against the jump (5e-301 over
-            // 1e300), which left that end at the start and drew a point.
+            if (!Edge(-idx, iax - ixlo, 0, ref n0, ref d0, ref n1, ref d1, ref e0, ref e1)
+                || !Edge(idx, ixhi - iax, 1, ref n0, ref d0, ref n1, ref d1, ref e0, ref e1)
+                || !Edge(-idy, iay - iylo, 2, ref n0, ref d0, ref n1, ref d1, ref e0, ref e1)
+                || !Edge(idy, iyhi - iay, 3, ref n0, ref d0, ref n1, ref d1, ref e0, ref e1)) return false;
+            double ux0 = e0 < 0 ? ax : Along(iax, idx, n0, d0, xlo, xhi), uy0 = e0 < 0 ? ay : Along(iay, idy, n0, d0, ylo, yhi);
+            double ux1 = e1 < 0 ? bx : Along(iax, idx, n1, d1, xlo, xhi), uy1 = e1 < 0 ? by : Along(iay, idy, n1, d1, ylo, yhi);
+            // An end cut at an edge lies on it.
             Snap(e0, ref ux0, ref uy0, xlo, xhi, ylo, yhi);
             Snap(e1, ref ux1, ref uy1, xlo, xhi, ylo, yhi);
-            double cx0 = Data(ux0, LogX, kx), cy0 = Data(uy0, LogY, ky);
-            double cx1 = Data(ux1, LogX, kx), cy1 = Data(uy1, LogY, ky);
-            if (flip) { x0 = cx1; y0 = cy1; x1 = cx0; y1 = cy0; }
-            else { x0 = cx0; y0 = cy0; x1 = cx1; y1 = cy1; }
+            x0 = Data(ux0, LogX); y0 = Data(uy0, LogY); x1 = Data(ux1, LogX); y1 = Data(uy1, LogY);
             return true;
         }
 
-        private static double Halving(double a, double b, double min, double max, bool log)
-            => !log && (double.IsInfinity(b - a) || double.IsInfinity(max - min) || double.IsInfinity(b - min) || double.IsInfinity(a - max)) ? 0.5 : 1;
+        private static double Axis(double v, bool log) => log ? (v > 0 ? Math.Log10(v) : double.NaN) : v;
 
-        private static double Axis(double v, bool log, double k) => log ? (v > 0 ? Math.Log10(v) : double.NaN) : v * k;
-
-        private static double Data(double u, bool log, double k) => log ? Math.Pow(10, u) : u / k;
+        private static double Data(double u, bool log) => log ? Math.Pow(10, u) : u;
 
         private static void Snap(int edge, ref double x, ref double y, double xlo, double xhi, double ylo, double yhi)
         {
@@ -159,13 +156,57 @@ namespace ToolBelt.Visualization
             else if (edge == 3) y = yhi;
         }
 
-        private static bool Edge(double p, double q, int edge, ref double t0, ref double t1, ref int e0, ref int e1)
+        // Liang–Barsky's step for one edge, exactly: t = q/p narrows [t0, t1], or the segment misses.
+        private static bool Edge(BigInteger p, BigInteger q, int edge,
+            ref BigInteger n0, ref BigInteger d0, ref BigInteger n1, ref BigInteger d1, ref int e0, ref int e1)
         {
-            if (p == 0) return q >= 0;
-            double r = q / p;
-            if (p < 0) { if (r > t1) return false; if (r > t0) { t0 = r; e0 = edge; } }
-            else { if (r < t0) return false; if (r < t1) { t1 = r; e1 = edge; } }
+            if (p.IsZero) return q.Sign >= 0;
+            BigInteger rn = p.Sign < 0 ? -q : q, rd = BigInteger.Abs(p);
+            if (p.Sign < 0)
+            {
+                if (rn * d1 > n1 * rd) return false;
+                if (rn * d0 > n0 * rd) { n0 = rn; d0 = rd; e0 = edge; }
+            }
+            else
+            {
+                if (rn * d0 < n0 * rd) return false;
+                if (rn * d1 < n1 * rd) { n1 = rn; d1 = rd; e1 = edge; }
+            }
             return true;
+        }
+
+        // a + (n/d)·delta in units of 2^-1074, rounded to a double (within an ulp or so) and held in [lo, hi].
+        private static double Along(BigInteger a, BigInteger delta, BigInteger n, BigInteger d, double lo, double hi)
+        {
+            double v = Ratio(a * d + n * delta, d << 1074);
+            return v < lo ? lo : v > hi ? hi : v;
+        }
+
+        // The double of v (finite), times 2^1074: an integer.
+        private static BigInteger Exact(double v)
+        {
+            long bits = BitConverter.DoubleToInt64Bits(v);
+            int e = (int)((bits >> 52) & 0x7FF);
+            long m = bits & 0xFFFFFFFFFFFFFL;
+            if (e == 0) e = 1; else m |= 1L << 52;
+            BigInteger r = new BigInteger(m) << (e - 1);
+            return bits < 0 ? -r : r;
+        }
+
+        // num/den (den positive) as a double: a quotient of 56 to 72 bits, converted once and scaled by a power of two.
+        private static double Ratio(BigInteger num, BigInteger den)
+        {
+            if (num.IsZero) return 0;
+            bool negative = num.Sign < 0;
+            if (negative) num = -num;
+            int shift = 64 - 8 * (num.ToByteArray().Length - den.ToByteArray().Length);
+            BigInteger q = shift >= 0 ? (num << shift) / den : num / (den << -shift);
+            double v = (double)q;
+            int e = -shift;
+            while (e > 1000) { v *= 1.0715086071862673e301; e -= 1000; }    // 2^1000
+            while (e < -1000) { v *= 9.3326361850321888e-302; e += 1000; }  // 2^-1000
+            v *= Math.Pow(2, e);
+            return negative ? -v : v;
         }
 
         private static void CheckRange(double min, double max, bool log, string name)
