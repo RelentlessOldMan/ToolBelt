@@ -28,6 +28,7 @@ namespace ToolBelt.Tests.Logging
         private sealed class CountingWriter : TextWriter
         {
             public int Writes;
+            public int WriteCount => Volatile.Read(ref Writes);   // read here: a ref to a TextWriter's field (a MarshalByRefObject) warns CS0197
             public Action? OnWrite;
             public override Encoding Encoding => Encoding.UTF8;
             public override void Write(char value) { Interlocked.Increment(ref Writes); OnWrite?.Invoke(); }
@@ -65,9 +66,9 @@ namespace ToolBelt.Tests.Logging
             };
             Check.True(stopped.Wait(TimeSpan.FromSeconds(10)), "Stop from inside the draw never returned");
             spinner.Dispose();
-            int after = Volatile.Read(ref w.Writes);
+            int after = w.WriteCount;
             Thread.Sleep(50);
-            Check.Equal(after, Volatile.Read(ref w.Writes));   // the loop ended
+            Check.Equal(after, w.WriteCount);   // the loop ended
         }
 
         // The colon form of a colour sequence (ESC[38:5:196m), which AnsiStyle and ConsoleTable read as one, was shown as

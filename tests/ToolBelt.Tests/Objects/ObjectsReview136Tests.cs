@@ -196,7 +196,7 @@ namespace ToolBelt.Tests.Objects
 
         // ---- ExpressionAccessor ----
 
-        private sealed class Holder { public int I; public string? S { get; set; } public int? N { get; set; } }
+        private sealed class Holder { public int I = 0; public string? S { get; set; } public int? N { get; set; } }
 
         // A value or instance of the wrong type threw InvalidCastException; reflection throws ArgumentException.
         public void ExpressionAccessor_WrongTypes_ThrowArgumentException()

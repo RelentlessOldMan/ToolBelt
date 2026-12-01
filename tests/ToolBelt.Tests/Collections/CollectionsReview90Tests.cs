@@ -70,7 +70,9 @@ namespace ToolBelt.Tests.Collections
             Check.Equal(3, set.Count);
             var cells = new DataTableLite(new[] { "k" }).AddRow(d3).AddRow(d4).AddRow(0m).AddRow(-0m);
             Check.Equal(2, cells.GroupBy("k").Count);
+#pragma warning disable CS8714 // a nullable key type on purpose: the NaN payloads arrive boxed in a double?
             var od = new OrderedDictionary<double?, int>();
+#pragma warning restore CS8714
             od[nan1] = 1; od[nan2] = 2;
             Check.Equal(1, od.Count);
             Check.Equal(1, Aggregation.Summarize(new[] { d1, d2 }, v => v, _ => 1.0).Count);
@@ -146,6 +148,7 @@ namespace ToolBelt.Tests.Collections
         public void SelectorsReturningNullAreArgumentErrors()
         {
             var items = new[] { "a", null };
+#pragma warning disable CS8621, CS8714 // null keys on purpose: each call must refuse them
             var ex = Check.Throws<ArgumentException>(() => Aggregation.Summarize(items, s => s, _ => 1.0));
             Check.Equal("keySelector", ex.ParamName);
             ex = Check.Throws<ArgumentException>(() => Aggregation.Pivot(items, s => s, _ => "c", _ => 1.0, xs => xs.Count));
@@ -154,6 +157,7 @@ namespace ToolBelt.Tests.Collections
             Check.Equal("colSelector", ex.ParamName);
             ex = Check.Throws<ArgumentException>(() => SamplingPlans.Stratified(items, s => s, 1, new Random(1)));
             Check.Equal("stratum", ex.ParamName);
+#pragma warning restore CS8621, CS8714
         }
 
         private sealed class Key

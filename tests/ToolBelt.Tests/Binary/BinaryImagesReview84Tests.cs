@@ -142,7 +142,7 @@ namespace ToolBelt.Tests.Binary
             {
                 var data = new byte[rng.Next(0, 400)];
                 for (int i = 0; i < data.Length; i++) data[i] = alphabet[rng.Next(alphabet.Length)];
-                Check.Equal((long)QuotedPrintable.Encode(data).Length, (long)length.Invoke(null, new object[] { data }), "trial " + trial);
+                Check.Equal((long)QuotedPrintable.Encode(data).Length, (long)length!.Invoke(null, new object[] { data })!, "trial " + trial);
             }
         }
 

@@ -8,6 +8,8 @@
     <UseWPF>true</UseWPF>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
+    <!-- An unawaited async check (CS4014) is discarded, so the test checks nothing: round 165's did. -->
+    <WarningsAsErrors>$(WarningsAsErrors);CS4014</WarningsAsErrors>
     <ImplicitUsings>disable</ImplicitUsings>
     <RootNamespace>ToolBelt.Wpf.Tests</RootNamespace>
     <AssemblyName>ToolBelt.Wpf.Tests</AssemblyName>

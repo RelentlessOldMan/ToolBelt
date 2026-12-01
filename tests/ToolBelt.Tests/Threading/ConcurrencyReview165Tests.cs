@@ -276,14 +276,14 @@ namespace ToolBelt.Tests.Threading
                 {
                     if (i == 3) cts.Cancel();
                     return Task.CompletedTask;
-                }, cts.Token));
+                }, cts.Token)).GetAwaiter().GetResult();   // was never awaited, so never checked
             }
             int ran = 0;
             Check.ThrowsAsync<OperationCanceledException>(() => ParallelUtils.ForEachAsync(new[] { 1 }, 1, (_, _) =>
             {
                 ran++;
                 return Task.CompletedTask;
-            }, new CancellationToken(true)));
+            }, new CancellationToken(true))).GetAwaiter().GetResult();
             Check.Equal(0, ran, "nothing runs with a cancelled token");
         }
 

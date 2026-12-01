@@ -61,6 +61,10 @@ full history is in [REVIEW-PLAN.md](../REVIEW-PLAN.md) (round log) and the git t
 Written as rules a future session can apply.
 
 **Testing and reviews**
+- An unawaited `Check.ThrowsAsync` is discarded and checks nothing (round 165's ForEachAsync test did, until a
+  warnings sweep after round 237). CS4014 is now an error in every test project. The test projects' other warnings
+  show only on a from-scratch build (`dotnet build ToolBelt.sln -c Release --no-incremental`), which is at 0; check
+  it now and then, since the incremental verify build can hide them.
 - Reference values: hand-computed literals are wrong often enough that tests grade against independent references
   (SciPy, mpmath, Math.NET, naive implementations). SciPy 1.12's `savgol_coeffs` is itself wrong at high orders;
   mpmath `betainc`/`gammainc` stall at huge parameters (use series at high precision or `quad`). A difference of

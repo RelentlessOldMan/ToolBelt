@@ -101,7 +101,7 @@ namespace ToolBelt.Tests.Numerics
                         foreach (var type in copies)
                         {
                             var args = new object[] { x, 1 - x, a, b, 0.0, 0.0 };
-                            type.GetMethod("BetaI", BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, args);
+                            type.GetMethod("BetaI", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, args);
                             Near(want, (double)args[4], 1e-10, type.Name + " " + what);
                         }
                     }
