@@ -423,7 +423,7 @@ src/
       StreamUtils.cs        copy-with-progress (+ cancellation) / read-exactly (memory grows with the data)
       StreamWrappers.cs     CountingStream (bytes read/written) and TeeStream (duplicate reads or writes); closed after Dispose even when leaving the inner open
       TempFile.cs           disposable temp file & directory scopes (extension checked; iterative delete, any depth; links lose only the link)
-      ZipUtils.cs           zip create/extract/list/read (entry and total size caps, keeps empty dirs and times; update via a streamed copy that keeps modes and comments); Zip-Slip guarded, links never followed
+      ZipUtils.cs           zip create/extract/list/read (entry and total size caps, keeps empty dirs and times; update via a streamed copy that keeps modes and comments); Zip-Slip guarded, links never created (refused or skipped) or followed
       TarUtils.cs           tar/.tar.gz create/extract/list (keeps empty dirs, total size cap); traversal rejected, links never created or followed (net8)
       DirectoryUtils.cs     tree copy (overwrite/filter policies), delete w/ read-only + cancellable lock retry, never follows links (re-checked per file); CopyOptions.CancellationToken
       ChecksumManifest.cs   SHA-256 tree manifest in sha256sum format: create/save/verify/compare directories (with a file filter; a name with an unpaired surrogate is refused)
@@ -918,6 +918,7 @@ tests/
       IOReview195Tests.cs    (twelfth pass: ByteSize with non-ASCII digits, NaN and Infinity words on every runtime, correctly rounded CSV and config numbers on .NET Framework, FileChangeCoalescer against a model file system)
       IOReview212Tests.cs    (thirteenth pass: PAX sparse tar entries, repeated directory entries in tar and zip, duplicate zip names, repeated ./ and unpaired surrogates in manifests, ShiftNumbered on a trimmed name and a read-only copy, coalescer batches against a replaying model)
       IOReview223Tests.cs    (fourteenth pass: JsonLines lone CR and line count past 2^31, TempDirectory root swapped for a junction)
+      IOReview240Tests.cs    (fifteenth pass: tar times before 1970, duplicate entry names in zip and tar extraction, zip link entries refused or skipped, TempDirectory's read-only root)
       CoverageGapTests.cs   (behaviour behind coverage holes found by a coverlet run)
     Numerics/
       AngleTests.cs

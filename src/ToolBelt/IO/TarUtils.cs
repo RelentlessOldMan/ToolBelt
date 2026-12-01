@@ -51,7 +51,7 @@ namespace ToolBelt.IO
                         throw new IOException($"'{path}' has a name that is not valid Unicode (an unpaired surrogate), which a tar cannot store.");
                     if (isEmptyDirectory) name += "/";
                     if (filter != null && !filter(name)) continue;
-                    if (isEmptyDirectory) writer.WriteEntry(new PaxTarEntry(TarEntryType.Directory, name) { ModificationTime = Directory.GetLastWriteTimeUtc(Exact(path)) });
+                    if (isEmptyDirectory) writer.WriteEntry(new PaxTarEntry(TarEntryType.Directory, name) { ModificationTime = TarTime(Directory.GetLastWriteTimeUtc(Exact(path))) });
                     else if (OperatingSystem.IsWindows()) WriteWindowsFile(writer, Exact(path), name);
                     else writer.WriteEntry(Exact(path), name);
                     onEntry?.Invoke(name);
@@ -72,8 +72,12 @@ namespace ToolBelt.IO
         private static void WriteWindowsFile(TarWriter writer, string path, string name)
         {
             using var data = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-            writer.WriteEntry(new PaxTarEntry(TarEntryType.RegularFile, name) { ModificationTime = File.GetLastWriteTimeUtc(path), DataStream = data });
+            writer.WriteEntry(new PaxTarEntry(TarEntryType.RegularFile, name) { ModificationTime = TarTime(File.GetLastWriteTimeUtc(path)), DataStream = data });
         }
+
+        // A tar entry's time cannot precede 1970 (the setter throws): a file or folder dated earlier failed the whole archive.
+        // It is stored as 1970, the nearest time a tar holds.
+        private static DateTimeOffset TarTime(DateTime utc) => utc < DateTime.UnixEpoch ? DateTimeOffset.UnixEpoch : new DateTimeOffset(utc, TimeSpan.Zero);
 
         /// <summary>
         /// Extracts into <paramref name="destinationDirectory"/>, rejecting escaping entries. Links are never created: a link
@@ -81,7 +85,8 @@ namespace ToolBelt.IO
         /// directories get their archived modification times; on Unix files keep their permission bits, less group and
         /// other write. On Windows a reserved device name (<c>CON</c>, <c>aux.txt</c>, <c>COM1</c>) is rejected. An entry
         /// that would take the files written past <paramref name="maxTotalBytes"/> throws <see cref="InvalidDataException"/>
-        /// before it is written (a guard against gzip bombs); what was extracted before it is kept.
+        /// before it is written (a guard against gzip bombs); what was extracted before it is kept. Of several entries with one
+        /// name, the last is left, whatever <paramref name="overwrite"/> says (which is about files there before).
         /// </summary>
         public static void ExtractToDirectory(string archivePath, string destinationDirectory, bool overwrite = false, bool? gzip = null,
             bool skipLinks = false, Action<string>? onEntry = null, long maxTotalBytes = long.MaxValue)
@@ -98,6 +103,9 @@ namespace ToolBelt.IO
             using var reader = new TarReader(new MetadataGuardStream(input));
             var directoryTimes = new List<(string Path, DateTimeOffset Time)>();
             var directoryIndex = new Dictionary<string, int>(PathComparison == StringComparison.Ordinal ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
+            // Files this extraction wrote: a later entry of the same name replaces one (as GNU tar leaves it), where
+            // without overwrite it threw part way, leaving the first.
+            var written = new HashSet<string>(PathComparison == StringComparison.Ordinal ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
             // After the first header reads: a missing or corrupt archive left the new (possibly nested) folders behind.
             TarEntry? entry = NextEntry(reader);
             Directory.CreateDirectory(root);
@@ -139,11 +147,13 @@ namespace ToolBelt.IO
                         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                         // A folder is never replaced: the move threw a bare UnauthorizedAccessException naming nothing.
                         if (Directory.Exists(target)) throw new IOException($"Archive entry '{entry.Name}' is a file, but a folder has its path: {target}");
-                        if (File.Exists(target) && !overwrite) throw new IOException($"Destination file already exists: {target}");
+                        bool again = written.Contains(target);
+                        if (File.Exists(target) && !overwrite && !again) throw new IOException($"Destination file already exists: {target}");
                         if (entry.Length > budget)
                             throw new InvalidDataException($"Extracting '{entry.Name}' would pass the {maxTotalBytes}-byte limit.");
                         budget -= entry.Length;
-                        WriteFile(target, entry, overwrite);
+                        WriteFile(target, entry, overwrite || again);
+                        written.Add(target);
                         break;
                     case TarEntryType.SymbolicLink:
                     case TarEntryType.HardLink:

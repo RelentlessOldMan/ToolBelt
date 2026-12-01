@@ -82,7 +82,8 @@ namespace ToolBelt.IO
             while (pending.Count > 0)
             {
                 (string dir, bool emptied) = pending.Pop();
-                if (emptied) { Try(() => Directory.Delete(Exact(dir))); continue; }
+                // ReadOnly is cleared here too: only listed subfolders had it cleared, so a read-only root was left behind.
+                if (emptied) { Try(() => { ClearReadOnly(dir); Directory.Delete(Exact(dir)); }); continue; }
                 // Checked as each folder is reached, the root too: a root swapped for a junction (or a subfolder swapped
                 // after it was listed) had its target emptied. A link loses only the link.
                 bool link = false;
@@ -108,6 +109,12 @@ namespace ToolBelt.IO
                         else pending.Push((sub, false));
                     });
             }
+        }
+
+        private static void ClearReadOnly(string path)
+        {
+            FileAttributes a = File.GetAttributes(Exact(path));
+            if ((a & FileAttributes.ReadOnly) != 0) File.SetAttributes(Exact(path), a & ~FileAttributes.ReadOnly);
         }
 
         private static void Try(Action action)

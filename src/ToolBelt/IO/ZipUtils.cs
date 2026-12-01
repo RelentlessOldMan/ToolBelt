@@ -86,9 +86,12 @@ namespace ToolBelt.IO
         /// Windows a reserved device name (<c>CON</c>, <c>aux.txt</c>, <c>COM1</c>) is rejected too. Extraction stops with
         /// <see cref="InvalidDataException"/> once the files written pass <paramref name="maxTotalBytes"/> (a guard against
         /// zip bombs, which the archive's own size fields cannot be trusted for); what was extracted before then is kept.
+        /// Links are never created: a symbolic link entry (from Unix) throws <see cref="InvalidDataException"/>, or is
+        /// skipped when <paramref name="skipLinks"/>, as in <c>TarUtils</c>. Of several entries with one name, the last is
+        /// left, whatever <paramref name="overwrite"/> says (which is about files there before).
         /// </summary>
         public static void ExtractToDirectory(string zipPath, string destinationDirectory, bool overwrite = false, Action<string>? onEntry = null,
-            long maxTotalBytes = long.MaxValue)
+            long maxTotalBytes = long.MaxValue, bool skipLinks = false)
         {
             if (zipPath is null) throw new ArgumentNullException(nameof(zipPath));
             if (destinationDirectory is null) throw new ArgumentNullException(nameof(destinationDirectory));
@@ -105,6 +108,9 @@ namespace ToolBelt.IO
             Directory.CreateDirectory(root);
             var directoryTimes = new List<(string Path, DateTime Time)>();
             var directoryIndex = new Dictionary<string, int>(PathComparison == StringComparison.Ordinal ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
+            // Files this extraction wrote: a later entry of the same name replaces one (as ReadEntryBytes finds the last), where
+            // without overwrite it threw part way, leaving the first.
+            var written = new HashSet<string>(PathComparison == StringComparison.Ordinal ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
             foreach (ZipArchiveEntry entry in EntriesOf(archive))
             {
                 string target = SafeTarget(root, rootWithSeparator, entry.FullName);
@@ -125,13 +131,20 @@ namespace ToolBelt.IO
                 }
                 if (target.Equals(root, PathComparison) || target.Equals(rootWithSeparator, PathComparison))
                     throw new IOException($"Zip entry '{entry.FullName}' resolves to the target directory itself.");
+                // A Unix symbolic link is stored as a file holding the link's target: it was written as that file.
+                if (IsLinkEntry(entry))
+                {
+                    if (skipLinks) continue;
+                    throw new InvalidDataException($"Zip entry '{entry.FullName}' is a link; links are not extracted (pass skipLinks to ignore them).");
+                }
 
                 string? dir = Path.GetDirectoryName(target);
                 if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
                 // A folder is never replaced: the move threw a bare UnauthorizedAccessException naming nothing.
                 if (Directory.Exists(target))
                     throw new IOException($"Archive entry '{entry.FullName}' is a file, but a folder has its path: {target}");
-                if (File.Exists(target) && !overwrite)
+                bool again = written.Contains(target);
+                if (File.Exists(target) && !overwrite && !again)
                     throw new IOException($"Destination file already exists: {target}");
 
                 // Written beside the target and moved into place: a corrupt entry then leaves the existing file as it was, and
@@ -153,8 +166,9 @@ namespace ToolBelt.IO
                         }
                     }
                     SetTime(temp, entry.LastWriteTime.DateTime, directory: false);
-                    if (overwrite) MoveOver(temp, target);
+                    if (overwrite || again) MoveOver(temp, target);
                     else File.Move(temp, target);
+                    written.Add(target);
                 }
                 finally
                 {
@@ -167,6 +181,19 @@ namespace ToolBelt.IO
             // Last, and deepest first: writing into a directory sets its last-write time.
             for (int i = directoryTimes.Count - 1; i >= 0; i--)
                 SetTime(directoryTimes[i].Path, directoryTimes[i].Time, directory: true);
+        }
+
+        // The Unix mode is in the high half of the external attributes: S_IFLNK is 0xA000 in its type bits.
+        private static bool IsLinkEntry(ZipArchiveEntry entry)
+        {
+#if NETSTANDARD2_0
+            // Not in netstandard2.0's surface, but on every runtime it runs on (.NET Framework 4.7.2 and later).
+            object? value = typeof(ZipArchiveEntry).GetProperty("ExternalAttributes")?.GetValue(entry);
+            if (!(value is int attributes)) return false;
+#else
+            int attributes = entry.ExternalAttributes;
+#endif
+            return (unchecked((uint)attributes) >> 16 & 0xF000) == 0xA000;
         }
 
         // Zip times are local; one the file system cannot store is left as it is.
