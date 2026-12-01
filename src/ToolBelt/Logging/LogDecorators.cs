@@ -154,6 +154,9 @@ namespace ToolBelt.Logging
         private long _run;
         private readonly Dictionary<long, List<(LogEvent Event, long Run)>?> _inFlight = new Dictionary<long, List<(LogEvent Event, long Run)>?>();
         private bool _disposeDeferred;
+        // Runs whose first event was handed over and not yet written. The thread's next event goes after it even with no
+        // summary to hand over: written at once, A (in flight elsewhere), A, B, C came out C before B.
+        private readonly HashSet<long> _handedRuns = new HashSet<long>();
 
         public RateLimitedSink(ILogSink inner, TimeSpan window, Func<DateTimeOffset>? clock = null, bool ownsInner = false)
         {
@@ -191,10 +194,11 @@ namespace ToolBelt.Logging
                 long previous = _run;
                 run = ++_run;
                 _inFlight[run] = null;
-                if (summary != null && _inFlight.ContainsKey(previous))
+                if (_inFlight.ContainsKey(previous) && (summary != null || _handedRuns.Contains(previous)))
                 {
-                    Hand(previous, summary, 0);
+                    if (summary != null) Hand(previous, summary, 0);
                     Hand(previous, logEvent, run);
+                    _handedRuns.Add(run);
                     summary = null;
                     handedOver = true;
                 }
@@ -248,7 +252,11 @@ namespace ToolBelt.Logging
                     catch (Exception ex) { errors.Add(ex); }
                     if (next == 0) continue;
                     // Handed over last: nothing more comes to this run once a later one has started.
-                    lock (_gate) _inFlight.Remove(current);
+                    lock (_gate)
+                    {
+                        _inFlight.Remove(current);
+                        _handedRuns.Remove(next);   // written: what comes now may go straight to the sink
+                    }
                     current = next;
                 }
             }

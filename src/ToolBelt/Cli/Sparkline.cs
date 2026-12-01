@@ -1,6 +1,7 @@
 // ToolBelt drop-in — fully self-contained (BCL only).
 using System;
 using System.Collections.Generic;
+using System.Numerics;
 using System.Text;
 
 namespace ToolBelt.Cli
@@ -64,11 +65,34 @@ namespace ToolBelt.Cli
                     double t = halve ? (v / 2 - lo / 2) / range : (v - lo) / range;
                     if (t < 0) t = 0;
                     if (t > 1) t = 1;
-                    level = (int)Math.Round(t * (Blocks.Length - 1), MidpointRounding.AwayFromZero);
+                    double x = t * (Blocks.Length - 1);
+                    level = (int)Math.Round(x, MidpointRounding.AwayFromZero);
+                    // Near a half the rounding of t decides: [−Max, −3.2e-189, Max] put the middle value, exactly a hair
+                    // below half way, at 3.5 and drew it a level up. Such a value is settled exactly.
+                    double k = Math.Floor(x);
+                    if (Math.Abs(x - k - 0.5) < 1e-9)
+                        level = (int)k + (AtOrPastHalf(v, lo, hi, (int)k) ? 1 : 0);
                 }
                 sb.Append(Blocks[level]);
             }
             return sb.ToString();
+        }
+
+        // Whether (v − lo) / (hi − lo) · 7 ≥ k + ½, exactly: 14(v − lo) against (2k + 1)(hi − lo) in units of 2⁻¹⁰⁷⁴.
+        private static bool AtOrPastHalf(double v, double lo, double hi, int k)
+        {
+            BigInteger l = Units(lo);
+            return 2 * (Blocks.Length - 1) * (Units(v) - l) >= (2 * k + 1) * (Units(hi) - l);
+        }
+
+        // A finite double as a whole number of 2⁻¹⁰⁷⁴ (the smallest subnormal): exact for every finite double.
+        private static BigInteger Units(double d)
+        {
+            long bits = BitConverter.DoubleToInt64Bits(d);
+            int exponent = (int)((bits >> 52) & 0x7FF);
+            long mantissa = bits & 0xFFFFFFFFFFFFFL;
+            BigInteger u = exponent == 0 ? mantissa : (BigInteger)(mantissa | 1L << 52) << (exponent - 1);
+            return bits < 0 ? -u : u;
         }
     }
 }

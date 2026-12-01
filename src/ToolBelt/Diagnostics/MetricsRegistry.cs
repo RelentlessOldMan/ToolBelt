@@ -123,9 +123,32 @@ namespace ToolBelt.Diagnostics
                 {
                     // Algorithm R: each of the Count samples so far is kept with equal probability.
                     s.Random ??= new Random(0x5EED);
-                    long slot = (long)(s.Random.NextDouble() * s.Count);
+                    long slot = UniformBelow(s.Random, s.Count);
                     if (slot < _maxSamples) s.Kept[(int)slot] = value;
                 }
+            }
+        }
+
+        // A uniform integer in [0, n), n ≥ 1. NextDouble() · n was not: a seeded Random's NextDouble takes only 2³¹ − 1
+        // evenly spaced values, so past 2³¹ samples some slots could never be picked (at 2³³ only every fourth). Three
+        // 30-bit draws (Next() is uniform on [0, 2³¹ − 1), so its values below 2³⁰ are uniform) make 63 bits; draws at or
+        // above the largest multiple of n are rejected.
+        private static long UniformBelow(Random random, long n)
+        {
+            ulong limit = (1UL << 63) / (ulong)n * (ulong)n;
+            while (true)
+            {
+                ulong r = Bits30(random) | Bits30(random) << 30 | (Bits30(random) & 7) << 60;
+                if (r < limit) return (long)(r % (ulong)n);
+            }
+        }
+
+        private static ulong Bits30(Random random)
+        {
+            while (true)
+            {
+                int v = random.Next();
+                if (v < 1 << 30) return (ulong)v;
             }
         }
 

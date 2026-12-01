@@ -1,7 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using ToolBelt.Tests.Framework;
 using ToolBelt.Windows;
@@ -14,29 +15,61 @@ namespace ToolBelt.Windows.Tests
     /// </summary>
     public sealed class FlakeRootCauseTests
     {
-        private static int Pings() => Process.GetProcessesByName("PING").Length;
+        // Only pings this test started (directly, or through a cmd it started): counting and killing every ping on the
+        // machine made the tests fail when another process pinged at the same time, and killed that process's pings.
+        private static int[] OwnPingIds(params int[] parents)
+        {
+            int self = Environment.ProcessId;
+            var ids = new List<int>();
+            foreach (var p in Process.GetProcessesByName("PING"))
+            {
+                using (p)
+                {
+                    int parent = ParentId(p);
+                    if (parent == self || Array.IndexOf(parents, parent) >= 0) ids.Add(p.Id);
+                }
+            }
+            return ids.ToArray();
+        }
 
-        private static int[] PingIds() => Process.GetProcessesByName("PING").Select(p => { using (p) return p.Id; }).ToArray();
+        private static int ParentId(Process p)
+        {
+            try
+            {
+                var info = new ProcessBasicInformation();
+                int status = NtQueryInformationProcess(p.Handle, 0, ref info, Marshal.SizeOf<ProcessBasicInformation>(), out _);
+                return status == 0 ? (int)info.InheritedFromUniqueProcessId : -1;
+            }
+            catch (Exception) { return -1; }   // exited, or not ours to open
+        }
 
-        // Pings started since `before` that are still running after up to `seconds`: a killed process can stay listed a while
-        // under load (300 ms fixed was not always enough during a full verify), and one that escaped the job lives 30 s.
-        private static int NewPingsAfter(int[] before, double seconds)
+        [StructLayout(LayoutKind.Sequential)]
+        private struct ProcessBasicInformation
+        {
+            public IntPtr ExitStatus, PebBaseAddress, AffinityMask, BasePriority, UniqueProcessId, InheritedFromUniqueProcessId;
+        }
+
+        [DllImport("ntdll.dll")]
+        private static extern int NtQueryInformationProcess(IntPtr process, int infoClass, ref ProcessBasicInformation info, int size, out int returned);
+
+        // Own pings still running after up to `seconds`: a killed process can stay listed a while under load (300 ms fixed
+        // was not always enough during a full verify), and one that escaped the job lives 30 s.
+        private static int OwnPingsAfter(double seconds, params int[] parents)
         {
             var deadline = DateTime.UtcNow.AddSeconds(seconds);
             while (true)
             {
-                int left = PingIds().Count(id => Array.IndexOf(before, id) < 0);
+                int left = OwnPingIds(parents).Length;
                 if (left == 0 || DateTime.UtcNow >= deadline) return left;
                 Thread.Sleep(100);
             }
         }
 
-        private static void KillPings()
+        private static void KillOwnPings(params int[] parents)
         {
-            foreach (var p in Process.GetProcessesByName("PING"))
+            foreach (int id in OwnPingIds(parents))
             {
-                try { p.Kill(); } catch { }
-                p.Dispose();
+                try { using var p = Process.GetProcessById(id); p.Kill(); } catch { }
             }
         }
 
@@ -44,18 +77,19 @@ namespace ToolBelt.Windows.Tests
         // assignment (a preemption or GC pause), cmd's ping survived kill-on-close in 10 of 10 runs.
         public void Start_ChildrenStartedAtOnceStayInTheJob()
         {
-            int[] before = PingIds();
+            int cmdId = -1;
             try
             {
                 using (var job = new JobObject(killOnClose: true))
                 {
                     using var cmd = job.Start("cmd.exe", "/c ping -n 30 127.0.0.1");
+                    cmdId = cmd.Id;
                     Thread.Sleep(500);                                  // cmd has started ping by now
                     Check.True(job.QueryAccounting().ActiveProcesses >= 2, "cmd and its ping are in the job");
                 }
-                Check.Equal(0, NewPingsAfter(before, 10));
+                Check.Equal(0, OwnPingsAfter(10, cmdId));
             }
-            finally { if (Pings() > before.Length) KillPings(); }
+            finally { KillOwnPings(cmdId); }
         }
 
         public void Start_ReportsExitCodeAndRefusesOverTheLimitBeforeRunning()
@@ -67,16 +101,15 @@ namespace ToolBelt.Windows.Tests
                 Check.Equal(7, quick.ExitCode);
             }
             job.SetActiveProcessLimit(1);
-            int before = Pings();
             try
             {
                 using var first = job.Start("ping.exe", "127.0.0.1 -n 30");
                 var e = Check.Throws<Win32Exception>(() => job.Start("ping.exe", "127.0.0.1 -n 30"));
                 Check.True(e.Message.Contains("terminated"), e.Message);
                 Thread.Sleep(300);
-                Check.Equal(before + 1, Pings());                       // the refused one never ran
+                Check.Equal(1, OwnPingIds().Length);                    // the refused one never ran
             }
-            finally { job.Dispose(); Thread.Sleep(300); if (Pings() > before) KillPings(); }
+            finally { job.Dispose(); Thread.Sleep(300); KillOwnPings(); }
         }
 
         public void Start_ValidatesItsArguments()
