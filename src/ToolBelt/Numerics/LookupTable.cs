@@ -136,14 +136,46 @@ namespace ToolBelt.Numerics
             {
                 double p = dy * dv;
                 // dy·dv can overflow when the result does not (a 1e300 rise over 1e10), or underflow (1e-200 over 2e-200):
-                // divide first.
+                // keep the exponents apart. Dividing first overflowed dv/dx over a subnormal span (y = x through 0 and
+                // 5e-324 gave ∞ at 1).
                 if (double.IsInfinity(p) || (Math.Abs(p) < 2.2250738585072014E-308 && dy != 0 && dv != 0))
-                    return y0 + dy * (dv / dx);
+                    return y0 + MulDiv(dy, dv, dx);
                 return y0 + p / dx;
             }
-            // A span overflowed (points at ±1e308): interpolate the halves, which cannot.
+            // A span overflowed (points at ±1e308): interpolate the halves, which cannot. The y values are halved only
+            // when their own span overflows: halving an odd subnormal rounded it ({3ε, 7ε} over ±1e308 gave 7ε for 6ε).
             double t = (0.5 * x - 0.5 * x0) / (0.5 * x1 - 0.5 * x0);
+            if (!double.IsInfinity(dy))
+            {
+                double rise = dy * t;
+                if (!double.IsInfinity(rise)) return y0 + rise;
+            }
             return 2 * (0.5 * y0 + (0.5 * y1 - 0.5 * y0) * t);
         }
+
+        // x·y/z with the binary exponents kept apart: no step over- or underflows unless the result does (as Interpolation).
+        private static double MulDiv(double x, double y, double z)
+        {
+            if (x == 0 || y == 0) return x * y / z;
+            int ex = Exponent(x), ey = Exponent(y), ez = Exponent(z);
+            return ScaleB(ScaleB(x, -ex) * ScaleB(y, -ey) / ScaleB(z, -ez), ex + ey - ez);
+        }
+
+        // floor(log2 |x|) for a finite x other than 0, subnormals included.
+        private static int Exponent(double x)
+        {
+            int e = (int)((BitConverter.DoubleToInt64Bits(x) >> 52) & 0x7FF);
+            return e == 0 ? Exponent(x * 18446744073709551616.0) - 64 : e - 1023;
+        }
+
+        // x·2^k, rounded at most once: every step but the last stays in the normal range.
+        private static double ScaleB(double x, int k)
+        {
+            for (; k > 1023; k -= 1023) x *= Pow2(1023);
+            for (; k < -1022; k += 960) x *= Pow2(-960);
+            return x * Pow2(k);
+        }
+
+        private static double Pow2(int k) => BitConverter.Int64BitsToDouble((long)(k + 1023) << 52);
     }
 }

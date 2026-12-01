@@ -63,10 +63,15 @@ namespace ToolBelt.Numerics
                     Accumulate(ref total, ref totalErr, ScaleB(weights[i], weightShift));
                 }
                 double qHi = dev / total, qLo = 0;
-                if (Math.Abs(qHi) < 1e290 && qHi != 0 && !double.IsNaN(qHi))
+                if (qHi != 0 && !double.IsNaN(qHi) && !double.IsInfinity(qHi))
                 {
-                    var (qt, qtErr) = TwoProduct(qHi, total);
-                    qLo = (((dev - qt) - qtErr) + devErr - qHi * totalErr) / total;
+                    // A quotient near the top of the range is corrected at 2^-64 (exact), where the split cannot overflow:
+                    // skipping the correction there dropped devErr and totalErr too ({6.72e307, -8.86e307} weighted
+                    // {1, 1.0000000000000016} was 13 ulps off, and right once scaled down).
+                    int s = Math.Abs(qHi) < 1e290 ? 0 : -64;
+                    double qs = ScaleB(qHi, s);
+                    var (qt, qtErr) = TwoProduct(qs, total);
+                    qLo = ScaleB((((ScaleB(dev, s) - qt) - qtErr) + ScaleB(devErr, s) - qs * totalErr) / total, -s);
                 }
                 var (m, mErr) = TwoSum(r, qHi);
                 double mean = m + (mErr + qLo);

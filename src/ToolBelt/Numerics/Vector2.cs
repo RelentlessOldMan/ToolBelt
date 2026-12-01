@@ -53,10 +53,40 @@ namespace ToolBelt.Numerics
             }
         }
 
-        public double Dot(Vector2 other) => X * other.X + Y * other.Y;
+        public double Dot(Vector2 other)
+        {
+            double d = X * other.X + Y * other.Y;
+            return double.IsNaN(d) ? Rescaled(X, other.X, Y, other.Y) : d;
+        }
 
         /// <summary>The z-component of the 3D cross product — positive if <paramref name="other"/> is counter-clockwise.</summary>
-        public double Cross(Vector2 other) => X * other.Y - Y * other.X;
+        public double Cross(Vector2 other)
+        {
+            double c = X * other.Y - Y * other.X;
+            return double.IsNaN(c) ? Rescaled(X, other.Y, -Y, other.X) : c;
+        }
+
+        // a·b + c·d when both products overflowed to opposite infinities (∞ − ∞ was NaN for (1e200, 1e200)·(1e200, −1e200),
+        // whose dot product is 0). Each factor of an overflowing product is at least 1, so at 2^-512 it is still normal and
+        // the scaling is exact. The products' rounding errors are carried: rounded alone, two products a few ulps apart
+        // cancelled to 0 for a difference still past the range. NaN inputs stay NaN.
+        private static double Rescaled(double a, double b, double c, double d)
+        {
+            const double Down = 7.458340731200207E-155, Up = 1.3407807929942597E+154;   // 2^-512, 2^512
+            var (p, pErr) = TwoProduct(a * Down, b * Down);
+            var (q, qErr) = TwoProduct(c * Down, d * Down);
+            return ((p + q) + (pErr + qErr)) * Up * Up;
+        }
+
+        // x·y and its rounding error, by Dekker's split (|x|, |y| ≤ 2^512 here, so the split cannot overflow).
+        private static (double Product, double Error) TwoProduct(double x, double y)
+        {
+            double p = x * y;
+            const double Split = 134217729.0;   // 2^27 + 1
+            double cx = Split * x, xh = cx - (cx - x), xl = x - xh;
+            double cy = Split * y, yh = cy - (cy - y), yl = y - yh;
+            return (p, ((xh * yh - p) + xh * yl + xl * yh) + xl * yl);
+        }
 
         public double DistanceTo(Vector2 other) => (this - other).Length;
         public double DistanceSquaredTo(Vector2 other) => (this - other).LengthSquared;
