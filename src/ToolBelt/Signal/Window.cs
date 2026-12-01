@@ -96,12 +96,44 @@ namespace ToolBelt.Signal
             // Divided once at the end: divided entry by entry, subnormal windows underflowed ([ε, ε] gave 0). Only a plain
             // sum that overflows divides each entry first.
             RequireFinite(window);
-            double sum = 0;
-            foreach (var v in window) sum += v;
+            double sum = Sum(window, 1);
             if (!double.IsInfinity(sum)) return sum / window.Length;
-            sum = 0;
-            foreach (var v in window) sum += v / window.Length;
-            return sum;
+            // Scaled by 2^-k ≥ 1/n, which is exact, then divided once: each entry divided by n rounded on its own, so a
+            // window cancelling near ±MaxValue ([M, M, −M, −M⁻, 0]) gave 4.99e291 for 3.99e291.
+            int k = 1;
+            while (k < 31 && (1 << k) < window.Length) k++;
+            double down = Math.Pow(2, -k), up = Math.Pow(2, k);
+            sum = Sum(window, down);
+            double back = sum * up;
+            return double.IsInfinity(back) ? sum / window.Length * up : back / window.Length;
+        }
+
+        // Σ v·scale, compensated (Neumaier): a plain sum lost a cancelling window's result ([1, 1, −(1 − 2^-53) ×2, 0]
+        // summed to 2^-53 for 2^-52, so the gain was half and the bandwidth 4× off). An overflowing sum gives ∞, not the
+        // NaN the compensation would make of it.
+        private static double Sum(double[] window, double scale)
+        {
+            double s = 0, c = 0;
+            foreach (var v in window)
+            {
+                double x = v * scale, t = s + x;
+                if (double.IsInfinity(t)) return t;
+                c += Math.Abs(s) >= Math.Abs(x) ? (s - t) + x : (x - t) + s;
+                s = t;
+            }
+            return s + c;
+        }
+
+        private static double SumOfSquares(double[] window, double scale)
+        {
+            double s = 0, c = 0;
+            foreach (var v in window)
+            {
+                double u = v * scale, x = u * u, t = s + x;
+                c += s >= x ? (s - t) + x : (x - t) + s;
+                s = t;
+            }
+            return s + c;
         }
 
         /// <summary>
@@ -112,13 +144,14 @@ namespace ToolBelt.Signal
         {
             if (window is null) throw new ArgumentNullException(nameof(window));
             if (window.Length == 0) throw new ArgumentException("Window is empty.", nameof(window));
-            // Scaled by the largest entry so that neither sum overflows; an all-zero window has no bandwidth (it was 0/0 = NaN).
+            // Scaled so that neither sum overflows (n·u² stays below 2^991), by a power of two, which is exact: divided by the
+            // largest entry, every other entry rounded. An all-zero window has no bandwidth (it was 0/0 = NaN).
             RequireFinite(window);
             double max = 0;
             foreach (var v in window) max = Math.Max(max, Math.Abs(v));
             if (max == 0) throw new ArgumentException("The window is all zeros.", nameof(window));
-            double sum = 0, sumSq = 0;
-            foreach (var v in window) { double u = v / max; sum += u; sumSq += u * u; }
+            double scale = max > 3.1217485503159922e144 ? Math.Pow(2, -600) : max < 3.2033329522929615e-145 ? Math.Pow(2, 600) : 1;   // 2^±480
+            double sum = Sum(window, scale), sumSq = SumOfSquares(window, scale);
             if (sum == 0) throw new ArgumentException("The window sums to zero.", nameof(window));
             return window.Length * sumSq / (sum * sum);
         }

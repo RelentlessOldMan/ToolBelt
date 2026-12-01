@@ -142,6 +142,9 @@ namespace ToolBelt.Signal
                 unscale = Down;
             }
             double lvl = level ?? min / 2 + max / 2;                         // (min + max) / 2 and max − min overflowed
+            // Compared exactly: the default level rounds, onto min or max when they are one ulp apart, so a square wave one
+            // ulp high gave no cycles.
+            Level exact = level is double given2 ? Level.At(given2) : new Level(min, max);
             double band = 2 * hysteresis * (max / 2 - min / 2);
 
             // Crossing events at fractional sample positions. An edge is armed by the signal going beyond the band on the
@@ -157,15 +160,16 @@ namespace ToolBelt.Signal
             // Clipped to the capture: a level within the band of an extreme (0.05 on a 0/1 square wave) could never arm, and
             // a clean square wave gave no cycles.
             double below = Math.Max(lvl - band, min), above = Math.Min(lvl + band, max);
-            bool Below(double x) => band > 0 ? x <= below : x < below;
-            bool Above(double x) => band > 0 ? x >= above : x > above;
+            // Strictly past the level too: rounded, a band narrower than an ulp collapsed onto it, so every sample was Above.
+            bool Below(double x) => band > 0 ? x <= below && exact.Side(x) < 0 : exact.Side(x) < 0;
+            bool Above(double x) => band > 0 ? x >= above && exact.Side(x) > 0 : exact.Side(x) > 0;
             bool armedRise = Below(samples[0]), armedFall = Above(samples[0]);
             (int I, double F) pendingRise = (0, double.NaN), pendingFall = (0, double.NaN);
             for (int i = 1; i < samples.Count; i++)
             {
                 double x = samples[i], prev = samples[i - 1];
-                if (armedRise && double.IsNaN(pendingRise.F) && prev < lvl && x >= lvl) pendingRise = Cross(samples, i, lvl);
-                if (armedFall && double.IsNaN(pendingFall.F) && prev > lvl && x <= lvl) pendingFall = Cross(samples, i, lvl);
+                if (armedRise && double.IsNaN(pendingRise.F) && exact.Side(prev) < 0 && exact.Side(x) >= 0) pendingRise = Cross(samples, i, exact);
+                if (armedFall && double.IsNaN(pendingFall.F) && exact.Side(prev) > 0 && exact.Side(x) <= 0) pendingFall = Cross(samples, i, exact);
                 if (!double.IsNaN(pendingRise.F) && Above(x))
                 {
                     rising.Add(pendingRise);
@@ -208,10 +212,45 @@ namespace ToolBelt.Signal
 
         // Fractional index where the segment (i−1, i) crosses `level`, halved so b − a can't overflow. Halves that round to
         // equal (only possible below the subnormal scaling above) count as a crossing at i, not 0/0 = NaN, which dropped it.
-        private static (int I, double F) Cross(IReadOnlyList<double> s, int i, double level)
+        private static (int I, double F) Cross(IReadOnlyList<double> s, int i, Level level)
         {
             double a = s[i - 1], b = s[i], denom = b / 2 - a / 2;
-            return denom == 0 ? (i - 1, 1.0) : (i - 1, Math.Min(1, Math.Max(0, (level / 2 - a / 2) / denom)));
+            return denom == 0 ? (i - 1, 1.0) : (i - 1, Math.Min(1, Math.Max(0, level.HalfMinusHalf(a) / denom)));
+        }
+
+        // A crossing level kept exactly (PulseMeasurements has the same): S + E is exactly lo + hi, or lo/2 + hi/2 where
+        // that overflows, and a sample equal to the rounded sum S is placed by the sign of its rounding error E.
+        private readonly struct Level
+        {
+            private readonly double _s, _e;
+            private readonly bool _doubled;
+
+            public Level(double lo, double hi)
+            {
+                _doubled = !double.IsInfinity(lo + hi);
+                double a = _doubled ? lo : lo / 2, b = _doubled ? hi : hi / 2;
+                _s = a + b;
+                double bv = _s - a;
+                _e = (a - (_s - bv)) + (b - bv);
+            }
+
+            public static Level At(double value) => new Level(value, value);
+
+            // The sign of x − level, exactly: x (or 2x) and S differ only if they differ from S + E the same way, since S is
+            // the sum correctly rounded and E smaller than half its ulp. 2x past ∞ is beyond any finite lo + hi.
+            public int Side(double x)
+            {
+                double y = _doubled ? x + x : x;
+                if (double.IsInfinity(y)) return Math.Sign(x);
+                return y > _s ? 1 : y < _s ? -1 : -Math.Sign(_e);
+            }
+
+            // level/2 − a/2, for the crossing's fraction.
+            public double HalfMinusHalf(double a)
+            {
+                double q = _doubled ? 0.25 : 0.5;
+                return (_s * q - a / 2) + _e * q;
+            }
         }
 
         // Position x − y in samples: the whole samples and the fractions apart, so neither is rounded to an index first.

@@ -49,36 +49,39 @@ namespace ToolBelt.Signal
                 for (int k = 0; k < n; k++) scaled[k] = samples[k] * up;
                 samples = scaled;
             }
-            var window = new double[(int)Math.Min(n, 2L * halfWindow + 1)];   // a window never holds more than the record
             replaced = 0;
-
-            // The window is kept sorted as it slides (one binary-searched removal and insertion per sample), and the MAD is
-            // read from it in one merge: copying and sorting it twice for every sample took 30 s for 20000 samples with a
-            // half-window of 10000. NaN is never stored.
-            int count = 0;
-            double[]? scratch = null;
-            for (int j = 0; j < n && j <= halfWindow; j++) Insert(window, ref count, samples[j]);
-            for (int i = 0; i < n; i++)
+            // Outputs are made in blocks of at least a window (so ranking a block's span costs O(log w) an output); the MAD is
+            // read from the window by binary search.
+            long block = Math.Max(2L * halfWindow + 1, 1024);
+            var window = new RankWindow(samples, (int)Math.Min(n, block + 2L * halfWindow));
+            for (long s = 0; s < n; s += block)
             {
-                if (i > 0)
+                int first = (int)s, last = (int)Math.Min(n, s + block);        // outputs [first, last)
+                window.Load((int)Math.Max(0, s - halfWindow), (int)Math.Min(n, last + (long)halfWindow));
+                for (long j = Math.Max(0, s - halfWindow); j <= Math.Min(n - 1, s + halfWindow); j++) window.Add((int)j);
+                for (int i = first; i < last; i++)
                 {
-                    long leaving = (long)i - halfWindow - 1, entering = (long)i + halfWindow;
-                    if (leaving >= 0) Remove(window, ref count, samples[(int)leaving]);
-                    if (entering < n) Insert(window, ref count, samples[(int)entering]);
-                }
-                if (count == 0) continue;
+                    if (i > first)
+                    {
+                        long leaving = (long)i - halfWindow - 1, entering = (long)i + halfWindow;
+                        if (leaving >= 0) window.Remove((int)leaving);
+                        if (entering < n) window.Add((int)entering);
+                    }
+                    int count = window.Count;
+                    if (count == 0) continue;
 
-                int mid = count / 2;
-                double median = count % 2 != 0 ? window[mid] : Midpoint(window[mid - 1], window[mid]);
-                double mad = Mad(window, count, median, ref scratch);
-                // When the window is essentially constant, sigma collapses to 0 and the threshold with
-                // it — so any point that differs from the median is (correctly) flagged as an outlier.
-                // A NaN whose median is NaN too (a window of −∞ and +∞) is left as it is, and not counted: CountOutliers
-                // reported a replacement that changed nothing.
-                if (double.IsNaN(samples[i]) ? !double.IsNaN(median) : Outlier(samples[i], median, mad, nSigmas))
-                {
-                    result[i] = up == 1 ? median : median / up;
-                    replaced++;
+                    int mid = count / 2;
+                    double median = count % 2 != 0 ? window[mid] : Midpoint(window[mid - 1], window[mid]);
+                    double mad = Mad(window, count, median);
+                    // When the window is essentially constant, sigma collapses to 0 and the threshold with
+                    // it — so any point that differs from the median is (correctly) flagged as an outlier.
+                    // A NaN whose median is NaN too (a window of −∞ and +∞) is left as it is, and not counted: CountOutliers
+                    // reported a replacement that changed nothing.
+                    if (double.IsNaN(samples[i]) ? !double.IsNaN(median) : Outlier(samples[i], median, mad, nSigmas))
+                    {
+                        result[i] = up == 1 ? median : median / up;
+                        replaced++;
+                    }
                 }
             }
             return result;
@@ -101,14 +104,22 @@ namespace ToolBelt.Signal
         // them outward was O(w) a sample, 292 s for 400000 samples with a half-window of 100000.
         // An infinite median made the deviations of the values equal to it ∞ − ∞ = NaN, so the MAD of [∞, ∞, 5, ∞, ∞] was NaN
         // and the 5, infinitely far from the median, was never flagged. A value equal to the median deviates by 0.
-        private static double Mad(double[] sorted, int count, double median, ref double[]? scratch)
+        // Every deviation from an infinite median is 0 (a value equal to it) or ∞, so the MAD is read from how many equal it.
+        private static double Mad(RankWindow sorted, int count, double median)
         {
             if (double.IsInfinity(median))
             {
-                scratch ??= new double[sorted.Length];
-                for (int j = 0; j < count; j++) scratch[j] = sorted[j] == median ? 0 : Math.Abs(sorted[j] - median);
-                Array.Sort(scratch, 0, count);
-                return count % 2 != 0 ? scratch[count / 2] : Midpoint(scratch[count / 2 - 1], scratch[count / 2]);
+                // The values equal to +∞ are the top ones and those equal to −∞ the bottom ones: the first rank past −∞, or
+                // at +∞, is found by binary search.
+                int lo = 0, hi = count;
+                while (lo < hi)
+                {
+                    int m = lo + (hi - lo) / 2;
+                    if (median > 0 ? sorted[m] < median : sorted[m] == median) lo = m + 1; else hi = m;
+                }
+                int equal = median > 0 ? count - lo : lo;
+                double Deviation(int k) => k < equal ? 0 : double.PositiveInfinity;
+                return count % 2 != 0 ? Deviation(count / 2) : Midpoint(Deviation(count / 2 - 1), Deviation(count / 2));
             }
             double current = KthDeviation(sorted, count, median, count / 2);
             if (count % 2 != 0) return current;
@@ -118,7 +129,7 @@ namespace ToolBelt.Signal
         // The k-th smallest (from 0) of the deviations: the left run is |sorted[left − i] − median| for i = 0..left and the
         // right run |sorted[right + j] − median|, both ascending. Taking i from the left and k + 1 − i from the right, the
         // smallest i whose next left deviation is not below the last right one taken splits the k + 1 smallest.
-        private static double KthDeviation(double[] sorted, int count, double median, int k)
+        private static double KthDeviation(RankWindow sorted, int count, double median, int k)
         {
             int left = count / 2 - 1, right = count / 2;
             int a = left + 1, b = count - right;
@@ -135,38 +146,6 @@ namespace ToolBelt.Signal
             return last;
         }
 
-        private static void Insert(double[] window, ref int count, double x)
-        {
-            if (double.IsNaN(x)) return;
-            int at = LowerBound(window, count, x);
-            Array.Copy(window, at, window, at + 1, count - at);
-            window[at] = x;
-            count++;
-        }
-
-        private static void Remove(double[] window, ref int count, double x)
-        {
-            if (double.IsNaN(x)) return;
-            int at = LowerBound(window, count, x);                         // x is there: it went in when it entered
-            Array.Copy(window, at + 1, window, at, count - at - 1);
-            count--;
-        }
-
-        // The first index whose value is not below x, with −0 ordered before +0: equal under <, a leaving −0 could remove
-        // a +0 that was still in the window (or the reverse), and a later median had the wrong sign.
-        private static int LowerBound(double[] window, int count, double x)
-        {
-            int lo = 0, hi = count;
-            bool negativeZero = x == 0 && BitConverter.DoubleToInt64Bits(x) < 0;
-            while (lo < hi)
-            {
-                int mid = lo + (hi - lo) / 2;
-                double w = window[mid];
-                if (w < x || (w == 0 && x == 0 && !negativeZero && BitConverter.DoubleToInt64Bits(w) < 0)) lo = mid + 1; else hi = mid;
-            }
-            return lo;
-        }
-
         // The midpoint of two sorted values: halves first, so the sum can't overflow, except where both are tiny, where the
         // halves rounded on their own ([ε, ε] had the median 0, [3ε ×4] the median 4ε) and the sum is scaled by 2^54 instead.
         // Scaled wherever the scaled values fit, not only where both are tiny: a subnormal beside 2^-1000 lost its half's
@@ -180,6 +159,75 @@ namespace ToolBelt.Signal
             const double Half = 9007199254740992.0, Up = 18014398509481984.0, Big = 9.9792015476736e291;   // 2^53, 2^54, 2^970
             if (Math.Abs(a) < Big && Math.Abs(b) < Big) return (a * Half + b * Half) / Up;
             return 0.5 * a + 0.5 * b;
+        }
+
+        // The samples around a block of outputs, ranked once by sorting, with a Fenwick tree counting which of them are in the
+        // window: each slide and each order statistic is O(log w), so a run is O(n log w) in O(w) memory. A sorted array
+        // moved O(w) values per slide, O(n·w): 15 s for 400,000 samples with a window of 200,001. Ranks order −0 before +0,
+        // and a sample leaves by its index, so a leaving −0 never takes out a +0. NaN is never ranked.
+        private sealed class RankWindow
+        {
+            private readonly double[] _samples;
+            private readonly long[] _keys;
+            private readonly int[] _order, _rank, _tree;
+            private int _start, _size, _top;
+
+            public RankWindow(double[] samples, int span)
+            {
+                _samples = samples;
+                _keys = new long[span];
+                _order = new int[span];
+                _rank = new int[span];
+                _tree = new int[span + 1];
+            }
+
+            public int Count { get; private set; }
+
+            // Ranks samples[start..end) and empties the window.
+            public void Load(int start, int end)
+            {
+                _start = start;
+                int m = 0;
+                for (int i = start; i < end; i++)
+                {
+                    double x = _samples[i];
+                    if (double.IsNaN(x)) { _rank[i - start] = -1; continue; }
+                    long bits = BitConverter.DoubleToInt64Bits(x);
+                    _keys[m] = bits >= 0 ? bits : bits ^ long.MaxValue;     // the doubles' order, −0 below +0
+                    _order[m++] = i - start;
+                }
+                Array.Sort(_keys, _order, 0, m);
+                for (int r = 0; r < m; r++) _rank[_order[r]] = r;
+                _size = m;
+                Array.Clear(_tree, 0, m + 1);
+                Count = 0;
+                _top = 1;
+                while (_top <= m / 2) _top *= 2;
+            }
+
+            public void Add(int index) => Update(index, 1);
+
+            public void Remove(int index) => Update(index, -1);
+
+            private void Update(int index, int delta)
+            {
+                int r = _rank[index - _start];
+                if (r < 0) return;
+                Count += delta;
+                for (int p = r + 1; p <= _size; p += p & -p) _tree[p] += delta;
+            }
+
+            // The k-th smallest value in the window, from 0.
+            public double this[int k]
+            {
+                get
+                {
+                    int pos = 0;
+                    for (int step = _top; step > 0; step >>= 1)
+                        if (pos + step <= _size && _tree[pos + step] <= k) { pos += step; k -= _tree[pos]; }
+                    return _samples[_start + _order[pos]];
+                }
+            }
         }
     }
 }

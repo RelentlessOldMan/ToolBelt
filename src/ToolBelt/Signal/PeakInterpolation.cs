@@ -1,6 +1,7 @@
 // ToolBelt drop-in — fully self-contained (BCL only).
 using System;
 using System.Collections.Generic;
+using System.Numerics;
 
 namespace ToolBelt.Signal
 {
@@ -115,9 +116,56 @@ namespace ToolBelt.Signal
                 if (!(Math.Abs(offset) <= 1)) { offset = 0; peak = magnitude[k]; }
             }
             double fractionalBin = k + offset;
-            double frequency = fractionalBin * sampleRate / fftLength;   // k·fs overflowed for a huge rate
-            if (double.IsInfinity(frequency)) frequency = fractionalBin * (sampleRate / fftLength);
-            return (frequency, peak, fractionalBin);
+            // k·fs overflowed for a huge rate; FrequencyGrid has the same rounding.
+            return (ProductQuotient(fractionalBin, sampleRate, fftLength), peak, fractionalBin);
+        }
+
+        // x·y / n rounded once (x, y finite and ≥ 0, n > 0): the product and the quotient each rounded, so the Nyquist bin of
+        // N = 6 at 0.1 Hz was 0.05000000000000001, not fs/2 (and about one bin in five was an ulp off). The double estimate
+        // (within a few ulps) is moved to the nearest double by comparing x·y·2 with n·(q + neighbour) exactly; a tie goes
+        // to the even one.
+        private static double ProductQuotient(double x, double y, long n)
+        {
+            double q = x * y / n;
+            if (double.IsInfinity(q)) q = x * (y / n);
+            if (double.IsInfinity(q) || double.IsNaN(q) || !(x > 0) || !(y > 0)) return q;
+            for (int i = 0; i < 64; i++)
+            {
+                double up = Next(q, 1);
+                int c = double.IsInfinity(up) ? -1 : CompareMidpoint(x, y, n, q, up);
+                if (c > 0 || (c == 0 && (BitConverter.DoubleToInt64Bits(q) & 1) != 0)) { q = up; continue; }
+                if (q == 0) break;
+                double down = Next(q, -1);
+                c = CompareMidpoint(x, y, n, down, q);
+                if (c < 0 || (c == 0 && (BitConverter.DoubleToInt64Bits(q) & 1) != 0)) { q = down; continue; }
+                break;
+            }
+            return q;
+        }
+
+        private static double Next(double q, int step) => BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(q) + step);
+
+        // The sign of x·y·2 − n·(a + b), exactly (all finite and ≥ 0).
+        private static int CompareMidpoint(double x, double y, long n, double a, double b)
+        {
+            var (mx, ex) = Split(x);
+            var (my, ey) = Split(y);
+            var (ma, ea) = Split(a);
+            var (mb, eb) = Split(b);
+            int e = Math.Min(ex + ey, Math.Min(ea, eb));
+            BigInteger left = (new BigInteger(mx) * my) << (ex + ey - e + 1);
+            BigInteger right = ((new BigInteger(ma) << (ea - e)) + (new BigInteger(mb) << (eb - e))) * n;
+            return left.CompareTo(right);
+        }
+
+        // x ≥ 0 as an integer mantissa times a power of two.
+        private static (long Mantissa, int Exponent) Split(double x)
+        {
+            long bits = BitConverter.DoubleToInt64Bits(x);
+            int exp = (int)((bits >> 52) & 0x7FF);
+            long man = bits & 0xFFFFFFFFFFFFFL;
+            if (exp == 0) exp = 1; else man |= 1L << 52;
+            return (man, exp - 1075);
         }
 
         private static int ArgMax(IReadOnlyList<double> v)

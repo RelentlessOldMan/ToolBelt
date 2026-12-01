@@ -102,8 +102,8 @@ namespace ToolBelt.Signal
         private static double EdgeTime(double[] samples, double sampleRate, double lowPct, double highPct, bool rising)
         {
             var (lo, hi) = Levels(samples);
-            double lowRef = Lerp(lo, hi, lowPct), highRef = Lerp(lo, hi, highPct);
-            double endRef = rising ? highRef : lowRef, startRef = rising ? lowRef : highRef;
+            Level lowRef = Level.At(Lerp(lo, hi, lowPct)), highRef = Level.At(Lerp(lo, hi, highPct));
+            Level endRef = rising ? highRef : lowRef, startRef = rising ? lowRef : highRef;
             string edge = rising ? "rising" : "falling";
             int j2 = FindCrossing(samples, endRef, rising, reach: true);
             if (j2 < 0) throw new InvalidOperationException($"No {edge} edge crosses the {(rising ? "high" : "low")} reference.");
@@ -130,7 +130,7 @@ namespace ToolBelt.Signal
             ValidateRate(sampleRate);
             samples = Scaled(samples);
             var (lo, hi) = Levels(samples);
-            double mid = lo / 2 + hi / 2;                                       // (lo + hi) / 2 overflowed
+            var mid = new Level(lo, hi);
             int j1 = FindCrossing(samples, mid, rising: true, reach: false);
             if (j1 < 0) throw new InvalidOperationException("No rising mid-level crossing.");
             // From the segment after the rising one: the floor of its time skipped a segment when the time rounded up to the
@@ -145,9 +145,9 @@ namespace ToolBelt.Signal
         {
             samples = Scaled(samples);
             var (lo, hi) = Levels(samples);
-            double mid = lo / 2 + hi / 2;
+            var mid = new Level(lo, hi);
             int above = 0;
-            foreach (var v in samples) if (v > mid) above++;
+            foreach (var v in samples) if (mid.Side(v) > 0) above++;
             return (double)above / samples.Length;
         }
 
@@ -155,7 +155,7 @@ namespace ToolBelt.Signal
 
         // The segment (start sample index) of the first crossing of `level` at/after `start`, or -1. `rising` selects an
         // upward or downward crossing; `reach` counts arriving exactly at the level (a 100% reference is reached by a flat top).
-        private static int FindCrossing(double[] s, double level, bool rising, bool reach, int start = 0)
+        private static int FindCrossing(double[] s, Level level, bool rising, bool reach, int start = 0)
         {
             for (int i = Math.Max(0, start); i < s.Length - 1; i++)
                 if (Crosses(s[i], s[i + 1], level, rising, reach)) return i;
@@ -163,7 +163,7 @@ namespace ToolBelt.Signal
         }
 
         // The segment of the last crossing (leaving the level) starting at or before `end` and at or after `begin`, or -1.
-        private static int FindLastCrossing(double[] s, double level, int end, bool rising, int begin)
+        private static int FindLastCrossing(double[] s, Level level, int end, bool rising, int begin)
         {
             for (int i = Math.Min(end, s.Length - 2); i >= begin; i--)
                 if (Crosses(s[i], s[i + 1], level, rising, reach: false)) return i;
@@ -172,18 +172,59 @@ namespace ToolBelt.Signal
 
         // Samples from segment i's crossing of `from` to segment j's crossing of `to`: the whole segments and the fractions
         // apart, so the fractions are not rounded to the precision of a large index first.
-        private static double Between(double[] s, int i, double from, int j, double to)
+        private static double Between(double[] s, int i, Level from, int j, Level to)
             => (j - i) + (Fraction(s[j], s[j + 1], to) - Fraction(s[i], s[i + 1], from));
 
-        private static bool Crosses(double a, double b, double level, bool rising, bool reach)
-            => rising ? (reach ? a < level && b >= level : a <= level && b > level)
-                      : (reach ? a > level && b <= level : a >= level && b < level);
+        private static bool Crosses(double a, double b, Level level, bool rising, bool reach)
+        {
+            int sa = level.Side(a), sb = level.Side(b);
+            return rising ? (reach ? sa < 0 && sb >= 0 : sa <= 0 && sb > 0)
+                          : (reach ? sa > 0 && sb <= 0 : sa >= 0 && sb < 0);
+        }
 
         // Halved so that neither difference overflows for samples near ±double.MaxValue.
-        private static double Fraction(double a, double b, double level)
+        private static double Fraction(double a, double b, Level level)
         {
             double denom = b / 2 - a / 2;
-            return denom == 0 ? 0 : Math.Min(1, Math.Max(0, (level / 2 - a / 2) / denom));
+            return denom == 0 ? 0 : Math.Min(1, Math.Max(0, level.HalfMinusHalf(a) / denom));
+        }
+
+        // A crossing level kept exactly. The midpoint lo/2 + hi/2 ((lo + hi) / 2 overflowed) rounds, onto lo or hi when they
+        // are one ulp apart, and then one edge could never be seen: a pulse one ulp high threw ("no falling mid-level
+        // crossing") and a square wave of levels whose last bit is odd had a duty cycle of 0. The sum is kept with its
+        // rounding error (S + E is exactly lo + hi, or lo/2 + hi/2 where that overflows), and a sample equal to the rounded
+        // sum is placed by the error's sign. CycleMeasurements has the same.
+        private readonly struct Level
+        {
+            private readonly double _s, _e;
+            private readonly bool _doubled;
+
+            public Level(double lo, double hi)
+            {
+                _doubled = !double.IsInfinity(lo + hi);
+                double a = _doubled ? lo : lo / 2, b = _doubled ? hi : hi / 2;
+                _s = a + b;
+                double bv = _s - a;
+                _e = (a - (_s - bv)) + (b - bv);
+            }
+
+            public static Level At(double value) => new Level(value, value);
+
+            // The sign of x − level, exactly: x (or 2x) and S differ only if they differ from S + E the same way, since S is
+            // the sum correctly rounded and E smaller than half its ulp. 2x past ∞ is beyond any finite lo + hi.
+            public int Side(double x)
+            {
+                double y = _doubled ? x + x : x;
+                if (double.IsInfinity(y)) return Math.Sign(x);
+                return y > _s ? 1 : y < _s ? -1 : -Math.Sign(_e);
+            }
+
+            // level/2 − a/2, for the crossing's fraction.
+            public double HalfMinusHalf(double a)
+            {
+                double q = _doubled ? 0.25 : 0.5;
+                return (_s * q - a / 2) + _e * q;
+            }
         }
 
         private static void ValidateRate(double sampleRate)

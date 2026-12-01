@@ -27,58 +27,98 @@ namespace ToolBelt.Signal
             var samples = new double[n];
             for (int i = 0; i < n; i++) samples[i] = signal[i];
             int half = windowSize / 2;
-            // The window is kept sorted as it slides, one binary-searched removal and insertion per sample: re-sorting it for
-            // every sample was O(n·w·log w), 16 s for 20000 samples with a 20001-sample window. NaN is never stored (a sort
-            // put it first, so it acted as −∞).
-            var window = new double[Math.Min(windowSize, n)];               // a window never holds more than the record
-            int count = 0;
-            for (int j = 0; j < n && j <= half; j++) Insert(window, ref count, samples[j]);
-
-            for (int i = 0; i < n; i++)
+            // Outputs are made in blocks of at least a window (so ranking a block's span costs O(log w) an output).
+            long block = Math.Max(windowSize, 1024);
+            var window = new RankWindow(samples, (int)Math.Min(n, block + 2L * half));
+            for (long s = 0; s < n; s += block)
             {
-                if (i > 0)
+                int first = (int)s, last = (int)Math.Min(n, s + block);        // outputs [first, last)
+                window.Load((int)Math.Max(0, s - half), (int)Math.Min(n, last + (long)half));
+                for (long j = Math.Max(0, s - half); j <= Math.Min(n - 1, s + half); j++) window.Add((int)j);
+                for (int i = first; i < last; i++)
                 {
-                    long leaving = (long)i - half - 1, entering = (long)i + half;
-                    if (leaving >= 0) Remove(window, ref count, samples[(int)leaving]);
-                    if (entering < n) Insert(window, ref count, samples[(int)entering]);
+                    if (i > first)
+                    {
+                        long leaving = (long)i - half - 1, entering = (long)i + half;
+                        if (leaving >= 0) window.Remove((int)leaving);
+                        if (entering < n) window.Add((int)entering);
+                    }
+                    int count = window.Count;
+                    if (count == 0) { result[i] = double.NaN; continue; }
+                    int mid = count / 2;
+                    result[i] = count % 2 != 0 ? window[mid] : Midpoint(window[mid - 1], window[mid]);
                 }
-                if (count == 0) { result[i] = double.NaN; continue; }
-                int mid = count / 2;
-                result[i] = count % 2 != 0 ? window[mid] : Midpoint(window[mid - 1], window[mid]);
             }
             return result;
         }
 
-        private static void Insert(double[] window, ref int count, double x)
+        // The samples around a block of outputs, ranked once by sorting, with a Fenwick tree counting which of them are in the
+        // window: each slide and each order statistic is O(log w), so a run is O(n log w) in O(w) memory. A sorted array
+        // moved O(w) values per slide, O(n·w): 15 s for 400,000 samples with a window of 200,001. Ranks order −0 before +0,
+        // and a sample leaves by its index, so a leaving −0 never takes out a +0. NaN is never ranked.
+        private sealed class RankWindow
         {
-            if (double.IsNaN(x)) return;
-            int at = LowerBound(window, count, x);
-            Array.Copy(window, at, window, at + 1, count - at);
-            window[at] = x;
-            count++;
-        }
+            private readonly double[] _samples;
+            private readonly long[] _keys;
+            private readonly int[] _order, _rank, _tree;
+            private int _start, _size, _top;
 
-        private static void Remove(double[] window, ref int count, double x)
-        {
-            if (double.IsNaN(x)) return;
-            int at = LowerBound(window, count, x);                         // x is there: it went in when it entered
-            Array.Copy(window, at + 1, window, at, count - at - 1);
-            count--;
-        }
-
-        // The first index whose value is not below x, with −0 ordered before +0: equal under <, a leaving −0 could remove
-        // a +0 that was still in the window (or the reverse), and a later median had the wrong sign.
-        private static int LowerBound(double[] window, int count, double x)
-        {
-            int lo = 0, hi = count;
-            bool negativeZero = x == 0 && BitConverter.DoubleToInt64Bits(x) < 0;
-            while (lo < hi)
+            public RankWindow(double[] samples, int span)
             {
-                int mid = lo + (hi - lo) / 2;
-                double w = window[mid];
-                if (w < x || (w == 0 && x == 0 && !negativeZero && BitConverter.DoubleToInt64Bits(w) < 0)) lo = mid + 1; else hi = mid;
+                _samples = samples;
+                _keys = new long[span];
+                _order = new int[span];
+                _rank = new int[span];
+                _tree = new int[span + 1];
             }
-            return lo;
+
+            public int Count { get; private set; }
+
+            // Ranks samples[start..end) and empties the window.
+            public void Load(int start, int end)
+            {
+                _start = start;
+                int m = 0;
+                for (int i = start; i < end; i++)
+                {
+                    double x = _samples[i];
+                    if (double.IsNaN(x)) { _rank[i - start] = -1; continue; }
+                    long bits = BitConverter.DoubleToInt64Bits(x);
+                    _keys[m] = bits >= 0 ? bits : bits ^ long.MaxValue;     // the doubles' order, −0 below +0
+                    _order[m++] = i - start;
+                }
+                Array.Sort(_keys, _order, 0, m);
+                for (int r = 0; r < m; r++) _rank[_order[r]] = r;
+                _size = m;
+                Array.Clear(_tree, 0, m + 1);
+                Count = 0;
+                _top = 1;
+                while (_top <= m / 2) _top *= 2;
+            }
+
+            public void Add(int index) => Update(index, 1);
+
+            public void Remove(int index) => Update(index, -1);
+
+            private void Update(int index, int delta)
+            {
+                int r = _rank[index - _start];
+                if (r < 0) return;
+                Count += delta;
+                for (int p = r + 1; p <= _size; p += p & -p) _tree[p] += delta;
+            }
+
+            // The k-th smallest value in the window, from 0.
+            public double this[int k]
+            {
+                get
+                {
+                    int pos = 0;
+                    for (int step = _top; step > 0; step >>= 1)
+                        if (pos + step <= _size && _tree[pos + step] <= k) { pos += step; k -= _tree[pos]; }
+                    return _samples[_start + _order[pos]];
+                }
+            }
         }
 
         // 0.5·(a + b) overflowed for two values near double.MaxValue; −∞ and +∞ give NaN either way.

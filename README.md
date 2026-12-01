@@ -372,10 +372,10 @@ src/
       FirFilter.cs          windowed-sinc FIR design (firwin-compatible, exactly symmetric taps), Kaiser sizing, streaming + delay-aligned filtering
       FrequencyGrid.cs      FFT bin <-> frequency mapping; resolution bandwidth
       Goertzel.cs           single-frequency magnitude/phase (cheaper than a full transform)
-      Hampel.cs             sliding-window outlier rejection (median ± k·MAD)
+      Hampel.cs             sliding-window outlier rejection (median ± k·MAD), O(n log n) at any window
       Hilbert.cs            analytic signal, amplitude envelope, instantaneous phase/frequency
       LevelConversions.cs   dB/amplitude/power conversions, RMS, dBFS
-      MedianFilter.cs       sliding-window median (removes spikes, preserves edges)
+      MedianFilter.cs       sliding-window median (removes spikes, preserves edges), O(n log n) at any window
       PhaseUnwrap.cs        removes 2π jumps from wrapped phase (NumPy/MATLAB tolerance semantics); group delay −dφ/dω; exact Wrap
       PulseMeasurements.cs  rise/fall time, pulse width, duty cycle (histogram state levels, sub-sample crossings)
       Quantizer.cs          uniform ADC model + ideal 6.02N+1.76 dB SNR
@@ -854,6 +854,7 @@ tests/
       SignalReview198Tests.cs (round 198: ScaleB rounding once, exact convolution rescue, exact cycle periods, a level near an extreme, coincident Resample points, ToRate's length, Decimate near overflow, -0 in SavitzkyGolay, large dB values, Hampel's infinite median, CrossCorrelationPeak's value, NearestBin's midpoints, Parabolic's denominator, a changing MedianFilter input)
       SignalReview208Tests.cs (round 208: spectrum amplitudes divided once, Welch segments scaled by their own peaks, midpoints of a subnormal rounded once, the exact tie-break's budget)
       SignalReview228Tests.cs (round 228: median and Hampel midpoints near 2^970, ToRate on input points, Decimate's constant and overflowing blocks, Convolution's cancelling rescue, exact Wrap, whole decades in FromDb)
+      SignalReview241Tests.cs (fifteenth pass: bin and peak frequencies rounded once, pulse and cycle levels one ulp apart compared exactly, CoherentGain past overflow, compensated window sums, O(n log n) median and Hampel against naive windows)
       FiltersReview170Tests.cs (round 170: group delay at and near a notch's zeros against the poles' delay, NaN exactly on a zero for every order, elliptic and Chebyshev I designs holding −rp at the edge or refused)
       WindowTests.cs
       ZeroCrossingTests.cs
