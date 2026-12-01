@@ -95,6 +95,14 @@ namespace ToolBelt.IO
             }
         }
 
+        // Load and JsonLines.Read refuse 'null' (but for a Nullable<T>), so a value that serializes to it (a JsonElement or
+        // JsonNode holding null, saved as an object) could be written but never read back. The check is Load's own.
+        internal static void RefuseNull<T>(string json, JsonSerializerOptions options, string name)
+        {
+            if (json == "null" && JsonSerializer.Deserialize<T>(json, options) is null && Nullable.GetUnderlyingType(typeof(T)) is null)
+                throw new ArgumentException("The value serializes to JSON null, which reading refuses.", name);
+        }
+
         /// <summary>Serializes and writes atomically (temp file in the same directory, then rename), creating the directory if needed.</summary>
         public static void Save<T>(string path, T value, bool indented = true, JsonSerializerOptions? options = null)
         {
@@ -108,9 +116,12 @@ namespace ToolBelt.IO
             string temp = Path.Combine(dir, ".json-" + Guid.NewGuid().ToString("N") + ".tmp");
             try
             {
+                var o = options ?? (indented ? Indented : Compact);
+                byte[] json = JsonSerializer.SerializeToUtf8Bytes(value, o);
+                RefuseNull<T>(json.Length == 4 ? Encoding.UTF8.GetString(json) : "", o, nameof(value));
                 using (var fs = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 {
-                    JsonSerializer.Serialize(fs, value, options ?? (indented ? Indented : Compact));
+                    fs.Write(json, 0, json.Length);
                     fs.Flush(flushToDisk: true);
                 }
                 // The move replaces the file with the temp's attributes; carry the target's over (Hidden was dropped).
@@ -241,7 +252,9 @@ namespace ToolBelt.IO
             if (record is null && Nullable.GetUnderlyingType(typeof(T)) is null) throw new ArgumentNullException(nameof(record));
             var o = options ?? Options;
             if (o.WriteIndented) o = new JsonSerializerOptions(o) { WriteIndented = false };
-            writer.Write(JsonSerializer.Serialize(record, o));
+            string json = JsonSerializer.Serialize(record, o);
+            JsonFile.RefuseNull<T>(json, o, nameof(record));
+            writer.Write(json);
             writer.Write('\n');
         }
 
@@ -259,8 +272,10 @@ namespace ToolBelt.IO
         {
             if (path is null) throw new ArgumentNullException(nameof(path));
             if (record is null && Nullable.GetUnderlyingType(typeof(T)) is null) throw new ArgumentNullException(nameof(record));   // before the file is made
+            var line = new StringWriter();
+            Write(line, record, options);   // a record that serializes to null is refused before the file is made too
             using var writer = new StreamWriter(path, append: true, new UTF8Encoding(false));
-            Write(writer, record, options);
+            writer.Write(line.ToString());
         }
     }
 }

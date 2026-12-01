@@ -66,14 +66,19 @@ namespace ToolBelt.IO
         {
             if (directory is null) throw new ArgumentNullException(nameof(directory));
             if (searchPattern is null) throw new ArgumentNullException(nameof(searchPattern));
+            // A directory part ("sub\*.log") listed the subfolder, whose names never matched the whole pattern: nothing was
+            // kept or deleted, silently.
+            if (searchPattern.IndexOf('/') >= 0 || searchPattern.IndexOf('\\') >= 0 || searchPattern.IndexOf('\0') >= 0 || Path.IsPathRooted(searchPattern))
+                throw new ArgumentException($"Search pattern '{searchPattern.Replace('\0', '?')}' must be a file name, without a directory part.", nameof(searchPattern));
             if (policy is null) throw new ArgumentNullException(nameof(policy));
             if (policy.MaxCount < 0 || policy.MaxTotalBytes < 0 || policy.KeepAtLeast < 0 || policy.MaxAge < TimeSpan.Zero)
                 throw new ArgumentOutOfRangeException(nameof(policy), "Retention limits must not be negative.");
             if (!Directory.Exists(directory)) return new PruneResult(Array.Empty<string>(), Array.Empty<string>(), Array.Empty<(string, Exception)>(), 0);
 
             DateTime now = nowUtc ?? DateTime.UtcNow;
-            // .NET Framework's "*.log" also matches "a.logx" (8.3-name quirk); re-check against the pattern exactly.
-            var files = new DirectoryInfo(directory).GetFiles(searchPattern, SearchOption.TopDirectoryOnly)
+            // .NET Framework's "*.log" also matches "a.logx" (8.3-name quirk), and its listing refused "*.." and missed
+            // "*.?"'s README, so on Windows every file is listed and the pattern applied here, by .NET Core's rules.
+            var files = new DirectoryInfo(directory).GetFiles(Path.DirectorySeparatorChar == '\\' ? "*" : searchPattern, SearchOption.TopDirectoryOnly)
                 .Where(f => Matches(f.Name, searchPattern))
                 .OrderByDescending(f => f.LastWriteTimeUtc).ThenByDescending(f => f.Name, StringComparer.Ordinal).ToList();
 
@@ -178,7 +183,11 @@ namespace ToolBelt.IO
             // character (Deseret U+10428 matches U+10400); compared a UTF-16 unit at a time here, such a file was listed
             // but neither kept nor deleted. Its general match folds one unit at a time, as below.
             if (pattern.Length >= 2 && pattern[0] == '*' && pattern != "*." && pattern.IndexOfAny(BclWildcards, 1) < 0)
+#if NET6_0_OR_GREATER
                 return name.EndsWith(pattern.Substring(1), StringComparison.OrdinalIgnoreCase);
+#else
+                return Fold(name, pairs: true).EndsWith(Fold(pattern.Substring(1), pairs: true), StringComparison.Ordinal);
+#endif
             var expr = new System.Text.StringBuilder(pattern.Length);
             for (int i = 0; i < pattern.Length; i++)
             {
@@ -188,7 +197,18 @@ namespace ToolBelt.IO
                 else expr.Append(c == '?' ? DosQm : c);
             }
             int lastDot = name.LastIndexOf('.');
-            int m = expr.Length, n = name.Length;
+            // Folded once up front: one UTF-16 unit at a time, by .NET Core's case tables on every runtime.
+#if NET6_0_OR_GREATER
+            var upper = new System.Text.StringBuilder(name.Length);
+            foreach (char c in name) upper.Append(char.ToUpperInvariant(c));
+            name = upper.ToString();
+            for (int i = 0; i < expr.Length; i++) expr[i] = char.ToUpperInvariant(expr[i]);
+            string ex = expr.ToString();
+#else
+            name = Fold(name, pairs: false);
+            string ex = Fold(expr.ToString(), pairs: false);
+#endif
+            int m = ex.Length, n = name.Length;
             // can[k]: expr[p..] matches name[k..], with next holding row p + 1. Filled from the end, two rows at a time: a full
             // (m + 1) x (n + 1) table was allocated for every file, 1.5 GB over 300 files for a long pattern.
             var next = new bool[n + 1];
@@ -196,7 +216,7 @@ namespace ToolBelt.IO
             next[n] = true;
             for (int p = m - 1; p >= 0; p--)
             {
-                char e = expr[p];
+                char e = ex[p];
                 for (int k = n; k >= 0; k--)
                 {
                     bool end = k == n;
@@ -208,13 +228,66 @@ namespace ToolBelt.IO
                         // One character; none at the end or before a '.'; a '.' only when it ends the name.
                         DosQm => end ? next[k] : name[k] == '.' ? next[k] || (k == n - 1 && next[k + 1]) : next[k + 1],
                         DosDot => end ? next[k] : name[k] == '.' && next[k + 1],
-                        _ => !end && char.ToUpperInvariant(e) == char.ToUpperInvariant(name[k]) && next[k + 1],
+                        _ => !end && e == name[k] && next[k + 1],
                     };
                 }
                 bool[] t = next; next = can; can = t;
             }
             return next[0];
         }
+
+#if !NET6_0_OR_GREATER
+        // .NET Core's case folding (ToUpperInvariant on its Unicode tables) where this runtime's older tables differ: ranges
+        // of first, last, offset to add, and step (2 where upper and lower case alternate). Generated by comparing the two
+        // runtimes over every BMP character; this runtime agrees on the rest.
+        private static readonly int[] NewerUpper =
+        {
+            0x00B5, 0x00B5, 743, 1, 0x017F, 0x017F, -300, 1, 0x01C5, 0x01C5, -1, 1, 0x01C8, 0x01C8, -1, 1,
+            0x01CB, 0x01CB, -1, 1, 0x01F2, 0x01F2, -1, 1, 0x023F, 0x0240, 10815, 1, 0x0252, 0x0252, 10782, 1,
+            0x025C, 0x025C, 42319, 1, 0x0261, 0x0261, 42315, 1, 0x0265, 0x0265, 42280, 1, 0x0266, 0x0266, 42308, 1,
+            0x026A, 0x026A, 42308, 1, 0x026C, 0x026C, 42305, 1, 0x0282, 0x0282, 42307, 1, 0x0287, 0x0287, 42282, 1,
+            0x029D, 0x029D, 42261, 1, 0x029E, 0x029E, 42258, 1, 0x0345, 0x0345, 84, 1, 0x03C2, 0x03C2, -31, 1,
+            0x03D0, 0x03D0, -62, 1, 0x03D1, 0x03D1, -57, 1, 0x03D5, 0x03D5, -47, 1, 0x03D6, 0x03D6, -54, 1,
+            0x03F0, 0x03F0, -86, 1, 0x03F1, 0x03F1, -80, 1, 0x03F3, 0x03F3, -116, 1, 0x03F5, 0x03F5, -96, 1,
+            0x0525, 0x052F, -1, 2, 0x10D0, 0x10FA, 3008, 1, 0x10FD, 0x10FF, 3008, 1, 0x13F8, 0x13FD, -8, 1,
+            0x1C80, 0x1C80, -6254, 1, 0x1C81, 0x1C81, -6253, 1, 0x1C82, 0x1C82, -6244, 1, 0x1C83, 0x1C84, -6242, 1,
+            0x1C85, 0x1C85, -6243, 1, 0x1C86, 0x1C86, -6236, 1, 0x1C87, 0x1C87, -6181, 1, 0x1C88, 0x1C88, 35266, 1,
+            0x1D8E, 0x1D8E, 35384, 1, 0x1E9B, 0x1E9B, -59, 1, 0x1FBE, 0x1FBE, -7205, 1, 0x2CEC, 0x2CEE, -1, 2,
+            0x2CF3, 0x2CF3, -1, 1, 0x2D27, 0x2D27, -7264, 1, 0x2D2D, 0x2D2D, -7264, 1, 0xA661, 0xA661, -1, 1,
+            0xA699, 0xA69B, -1, 2, 0xA791, 0xA793, -1, 2, 0xA794, 0xA794, 48, 1, 0xA797, 0xA7A9, -1, 2,
+            0xA7B5, 0xA7BF, -1, 2, 0xA7C3, 0xA7C3, -1, 1, 0xA7C8, 0xA7CA, -1, 2, 0xA7F6, 0xA7F6, -1, 1,
+            0xAB53, 0xAB53, -928, 1, 0xAB70, 0xABBF, -38864, 1
+        };
+
+        // Upper case by .NET Core's tables, one UTF-16 unit at a time; with pairs, a surrogate pair is folded as one
+        // character, as its OrdinalIgnoreCase does (Deseret, Osage, Old Hungarian, Warang Citi, Medefaidrin and Adlam), and
+        // U+017F (long s) is left alone, which its OrdinalIgnoreCase also does.
+        private static string Fold(string s, bool pairs)
+        {
+            var sb = new System.Text.StringBuilder(s.Length);
+            for (int i = 0; i < s.Length; i++)
+            {
+                char c = s[i];
+                if (pairs && char.IsHighSurrogate(c) && i + 1 < s.Length && char.IsLowSurrogate(s[i + 1]))
+                {
+                    int cp = char.ConvertToUtf32(c, s[i + 1]);
+                    if ((cp >= 0x10428 && cp <= 0x1044F) || (cp >= 0x104D8 && cp <= 0x104FB)) cp -= 40;
+                    else if (cp >= 0x10CC0 && cp <= 0x10CF2) cp -= 64;
+                    else if ((cp >= 0x118C0 && cp <= 0x118DF) || (cp >= 0x16E60 && cp <= 0x16E7F)) cp -= 32;
+                    else if (cp >= 0x1E922 && cp <= 0x1E943) cp -= 34;
+                    sb.Append(char.ConvertFromUtf32(cp));
+                    i++;
+                    continue;
+                }
+                if (pairs && c == '\u017F') { sb.Append(c); continue; }
+                int u = char.ToUpperInvariant(c);
+                for (int t = 0; t < NewerUpper.Length; t += 4)
+                    if (c >= NewerUpper[t] && c <= NewerUpper[t + 1] && (c - NewerUpper[t]) % NewerUpper[t + 3] == 0) { u = c + NewerUpper[t + 2]; break; }
+                sb.Append((char)u);
+            }
+            return sb.ToString();
+        }
+#endif
 
         /// <summary>
         /// Numbered rotation: <c>path.(n-1) → path.n</c> … <c>path → path.1</c>, deleting what falls off the end so at most

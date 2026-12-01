@@ -329,14 +329,15 @@ namespace ToolBelt.Tests.IO
         public void Watcher_QuestionMarkFilterAgreesWithTheSnapshot()
         {
             // Directory.GetFiles reads "a?.txt" as matching a.txt too, the event filter did not: every rescan reported a.txt.
+            // Since round 255 the filter reads '?' as the BCL does (one character or none before a '.'), so both match, once.
             using var tmp = new TempDirectory();
             using var w = new FileWatcher(tmp.Path, new FileWatcherOptions { Filter = "a?.txt" });
             w.Start();
             w.Stop();
             File.WriteAllText(tmp.Combine("a.txt"), "x");
             File.WriteAllText(tmp.Combine("ab.txt"), "x");
-            Check.Equal(1, w.Rescan());
-            Check.Equal("ab.txt", Path.GetFileName(w.Flush().Single().FullPath));
+            Check.Equal(2, w.Rescan());
+            Check.Equal("a.txt,ab.txt", string.Join(",", w.Flush().Select(c => Path.GetFileName(c.FullPath)).OrderBy(s => s, StringComparer.Ordinal)));
             Check.Equal(0, w.Rescan());
         }
 

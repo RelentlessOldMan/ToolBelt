@@ -50,18 +50,20 @@ namespace ToolBelt.Tests.IO
             Check.True(M("a*xb", "a*b"), "a*xb");
             Check.True(M("a**b", "a*b"), "a**b");
             Check.True(M("x*y*z", "*z"), "x*y*z");
-            // Differential: against a regex reading of the same rule, over random names from a small alphabet.
+#if !NETFRAMEWORK
+            // Differential: against the BCL's own matcher, over random names from a small alphabet. (Round 255 moved the filter
+            // to the BCL's rules, where '?' is one character or none at the end; this test had graded '?' as exactly one.)
             var rng = new Random(138);
             const string alphabet = "ab*?";
             for (int i = 0; i < 4000; i++)
             {
                 string name = new string(Enumerable.Range(0, rng.Next(1, 7)).Select(_ => alphabet[rng.Next(alphabet.Length)]).ToArray());
                 string pattern = new string(Enumerable.Range(0, rng.Next(1, 5)).Select(_ => alphabet[rng.Next(alphabet.Length)]).ToArray());
-                if (pattern == "*.*") continue;
-                string regex = "^" + string.Concat(pattern.Select(c => c == '*' ? ".*" : c == '?' ? "." : System.Text.RegularExpressions.Regex.Escape(c.ToString()))) + "$";
-                bool expected = System.Text.RegularExpressions.Regex.IsMatch(name, regex, System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Singleline);
+                bool expected = System.IO.Enumeration.FileSystemName.MatchesWin32Expression(
+                    System.IO.Enumeration.FileSystemName.TranslateWin32Expression(pattern), name, ignoreCase: true);
                 Check.Equal(expected, M(name, pattern), name + " ~ " + pattern);
             }
+#endif
         }
 
 #if NET8_0_OR_GREATER

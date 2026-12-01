@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Numerics;
 using ToolBelt.IO;
 using ToolBelt.Tests.Framework;
@@ -21,6 +22,15 @@ namespace ToolBelt.Tests.IO
 
         // "." and "" list every file (the BCL reads them as "*" on .NET), but the re-check matched them literally, so every
         // listed file was neither kept nor deleted and Prune did nothing.
+        // What .NET Core lists: since round 255 FileRetention follows it on .NET Framework too, as DirectoryUtils does (whose
+        // listing is checked against .NET Core's elsewhere), not the Framework's own native rules.
+        internal static string[] Listed(string dir, string pattern)
+#if NETFRAMEWORK
+            => DirectoryUtils.EnumerateFiles(dir, pattern, directoryFilter: _ => false).ToArray();
+#else
+            => Directory.GetFiles(dir, pattern);
+#endif
+
         public void FileRetention_DotAndEmptyPatterns_TakeEveryFileListed()
         {
             string dir = NewFolder();
@@ -35,7 +45,7 @@ namespace ToolBelt.Tests.IO
                 }
                 foreach (string pattern in new[] { ".", "" })
                 {
-                    int listed = new DirectoryInfo(dir).GetFiles(pattern, SearchOption.TopDirectoryOnly).Length;
+                    int listed = Listed(dir, pattern).Length;
                     var r = FileRetention.WhatIf(dir, pattern, new RetentionPolicy { MaxCount = 1 });
                     Check.Equal(listed, r.Kept.Count + r.Deleted.Count, "pattern '" + pattern + "'");
                     if (listed > 0)
@@ -63,7 +73,7 @@ namespace ToolBelt.Tests.IO
                 File.WriteAllText(Path.Combine(dir, upper), "x");
                 File.WriteAllText(Path.Combine(dir, "b.txt"), "x");
                 string pattern = "*" + char.ConvertFromUtf32(0x10400);
-                int listed = Directory.GetFiles(dir, pattern).Length;
+                int listed = Listed(dir, pattern).Length;
                 var r = FileRetention.WhatIf(dir, pattern, new RetentionPolicy { MaxCount = 0 });
                 Check.Equal(listed, r.Deleted.Count + r.Kept.Count);
 #if !NETFRAMEWORK

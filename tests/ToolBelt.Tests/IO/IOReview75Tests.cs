@@ -93,11 +93,11 @@ namespace ToolBelt.Tests.IO
                 .Deleted.Select(Path.GetFileName).OrderBy(x => x, StringComparer.Ordinal));
             Check.Equal("app.log|app1.log", Deleted("app?.log"));
             Check.Equal("README", Deleted("*."));
-            // Every file the listing returns is deleted when none may stay (.NET Framework's native listing differs on
-            // some of these, "*.?" for one, so the reference is the listing itself).
+            // Every file the listing returns is deleted when none may stay (.NET Core's listing: .NET Framework's native one
+            // differs on some of these, "*.?" for one, and since round 255 FileRetention follows .NET Core's there too).
             foreach (string pattern in new[] { "app?.log", "*.?", "*.??", "?", "????", "app??.log", "*.*", "*.", "*?.log", "x.?" })
             {
-                string listed = string.Join("|", Directory.GetFiles(tmp.Path, pattern).Select(Path.GetFileName).OrderBy(x => x, StringComparer.Ordinal));
+                string listed = string.Join("|", IOReview248Tests.Listed(tmp.Path, pattern).Select(Path.GetFileName).OrderBy(x => x, StringComparer.Ordinal));
                 Check.Equal(listed, Deleted(pattern), pattern);
             }
         }

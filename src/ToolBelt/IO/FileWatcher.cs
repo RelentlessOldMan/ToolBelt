@@ -706,28 +706,11 @@ namespace ToolBelt.IO
 
         private bool NameMatches(string path) => Matches(Path.GetFileName(path), _options.Filter);
 
-        // Wildcard match ('*' any run, '?' one character), case-insensitive, with the BCL's DOS rules so it agrees with the
-        // snapshot's Directory.GetFiles: "*.*" is every file and a trailing '.' means "no extension".
-        private static bool Matches(string name, string pattern)
-        {
-            if (pattern == "*.*") return true;
-            if (pattern.Length > 1 && pattern[pattern.Length - 1] == '.')
-            {
-                if (name.IndexOf('.') >= 0) return false;
-                pattern = pattern.TrimEnd('.');
-            }
-            int n = 0, p = 0, star = -1, mark = 0;
-            while (n < name.Length)
-            {
-                // '*' first: a name holding '*' (allowed on Unix) took it as a literal and lost the backtrack.
-                if (p < pattern.Length && pattern[p] == '*') { star = p++; mark = n; }
-                else if (p < pattern.Length && (pattern[p] == '?' || char.ToUpperInvariant(pattern[p]) == char.ToUpperInvariant(name[n]))) { n++; p++; }
-                else if (star >= 0) { p = star + 1; n = ++mark; }
-                else return false;
-            }
-            while (p < pattern.Length && pattern[p] == '*') p++;
-            return p == pattern.Length;
-        }
+        // The filter, case-insensitive, by the rules .NET Core's Windows listing uses: "*.*" (and "" or ".") is every file,
+        // '?' is one character or none before a '.' or at the end ("app?.log" takes app.log), a '.' before '?' or '*' also
+        // matches the end ("*.?" takes README) and a final "*." means "no extension". Read with '?' as exactly one
+        // character and '.' literally, those files were missed.
+        private static bool Matches(string name, string pattern) => DirectoryUtils.MatchesPattern(name, pattern);
 
         private void OnTick()
         {
@@ -830,8 +813,9 @@ namespace ToolBelt.IO
             }
         }
 
-        // Every file, filtered by Matches: Directory.GetFiles reads '?' as "one character, or none before a dot or the end",
-        // so "a?.txt" listed a.txt, which the events never matched; it was then reported by every rescan.
+        // Every file, filtered by Matches, so the snapshot and the events take one rule: when the events read '?' as exactly
+        // one character, Directory.GetFiles's "a?.txt" listed a.txt, which the events never matched, and every rescan
+        // reported it.
         private DirectorySnapshot Snapshot()
             => DirectorySnapshot.Take(Directory, "*", _options.IncludeSubdirectories, _matchAll ? null : NameMatches);
 
