@@ -62,7 +62,7 @@ namespace ToolBelt.Wpf
         /// <summary>The light or dark theme actually in effect, or null before the first <see cref="Apply"/>.</summary>
         public AppTheme? Effective { get; private set; }
 
-        /// <summary>Raised after the effective theme changes.</summary>
+        /// <summary>Raised after the effective theme changes (not when a newly registered dictionary replaces the one in effect).</summary>
         public event EventHandler<AppTheme>? ThemeChanged;
 
         /// <summary>
@@ -72,12 +72,14 @@ namespace ToolBelt.Wpf
         /// </summary>
         public event EventHandler<Exception>? SystemThemeApplyFailed;
 
-        /// <summary>Re-apply <see cref="AppTheme.System"/> when the Windows setting changes.</summary>
+        /// <summary>Re-apply <see cref="AppTheme.System"/> when the Windows setting changes. False after <see cref="Dispose"/>.</summary>
         public bool FollowSystem
         {
             get => _followSystem;
             set
             {
+                // Turning it off after Dispose threw ObjectDisposedException, though Dispose had already turned it off.
+                if (_disposed && !value) return;
                 ThrowIfDisposed();
                 // queued to a dispatcher nothing pumped: none, or the dispatcher of an STA thread that has ended
                 if (value && (_dispatcher is null || !_dispatcher.Thread.IsAlive || _dispatcher.HasShutdownStarted))
@@ -92,6 +94,9 @@ namespace ToolBelt.Wpf
         public ThemeManager Register(AppTheme theme, ResourceDictionary dictionary)
         {
             if (dictionary is null) throw new ArgumentNullException(nameof(dictionary));
+            // Checked first: an invalid theme with a dictionary that merges the target was reported against the dictionary.
+            if (theme != AppTheme.Light && theme != AppTheme.Dark)
+                throw new ArgumentException("Register Light or Dark; System resolves to one of them.", nameof(theme));
             // Merging the target into itself made the next missing-key lookup recurse until the process died.
             if (Reaches(dictionary, _target))
                 throw new ArgumentException("The dictionary is, or merges, the target dictionary: applying it would merge the target into itself.", nameof(dictionary));
@@ -120,7 +125,10 @@ namespace ToolBelt.Wpf
             return this;
         }
 
-        /// <summary>Applies a theme. Re-applying the theme already in effect changes nothing and raises no event.</summary>
+        /// <summary>
+        /// Applies a theme. Re-applying the theme already in effect raises no event; it changes nothing unless a dictionary
+        /// registered since replaces the one in effect.
+        /// </summary>
         public void Apply(AppTheme theme)
         {
             ThrowIfDisposed();
@@ -162,8 +170,11 @@ namespace ToolBelt.Wpf
             if (index < 0) merged.Add(dictionary);
             else if (!ReferenceEquals(merged[index], dictionary)) merged[index] = dictionary;
             _applied = dictionary;
+            // A dictionary registered anew for the theme in effect is swapped in, but the theme did not change: Light to
+            // Light raised ThemeChanged.
+            bool changed = Effective != effective;
             Effective = effective;
-            ThemeChanged?.Invoke(this, effective);
+            if (changed) ThemeChanged?.Invoke(this, effective);
         }
 
         /// <summary>The Windows app-mode setting (Settings ▸ Personalization ▸ Colors); Light when unavailable.</summary>
@@ -228,6 +239,7 @@ namespace ToolBelt.Wpf
             if (_disposed) return;
             if (_subscribed) SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
             _subscribed = false;
+            _followSystem = false;   // it read true after Dispose had stopped listening
             _disposed = true;
         }
 

@@ -183,20 +183,21 @@ namespace ToolBelt.Wpf
         {
             foreach (Type i in sequence.GetType().GetInterfaces())
                 if (i.IsGenericType && i.GetGenericTypeDefinition() == typeof(System.Collections.Generic.IReadOnlyCollection<>))
-                    return (int)i.GetProperty("Count")!.GetValue(sequence)!;
+                    // Not wrapped: a throwing Count came out as TargetInvocationException rather than its own exception.
+                    return (int)i.GetProperty("Count")!.GetValue(sequence, BindingFlags.DoNotWrapExceptions, null, null, null)!;
             return null;
         }
 
         // Peeking with MoveNext used up the first item of a one-shot source (a DbDataReader, a consuming enumerable), so
         // the ItemsControl bound to it lost data. WPF snapshots such a source once in its default view, which an
-        // ItemsControl bound to the same source shares: ask the view.
+        // ItemsControl bound to the same source shares: ask the view. Not enumerated first: that used up a source that can
+        // be enumerated once (a LINQ to SQL or EF6 query), so the view and the ItemsControl threw.
         private static bool HasAnyKeepingItems(IEnumerable sequence)
         {
             if (Dispatcher.FromThread(System.Threading.Thread.CurrentThread) is null) return HasAny(sequence);
-            IEnumerator? e = sequence.GetEnumerator();   // a broken GetEnumerator: WPF's view would throw
-            if (e is null) return false;
-            (e as IDisposable)?.Dispose();
-            System.ComponentModel.ICollectionView? view = CollectionViewSource.GetDefaultView(sequence);
+            System.ComponentModel.ICollectionView? view;
+            try { view = CollectionViewSource.GetDefaultView(sequence); }
+            catch (NullReferenceException) { return false; }   // a broken GetEnumerator that returns null
             return view is null ? HasAny(sequence) : !view.IsEmpty;
         }
 

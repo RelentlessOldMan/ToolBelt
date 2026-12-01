@@ -1,6 +1,7 @@
 // ToolBelt.Wpf drop-in — Windows-only (net8.0-windows), self-contained (BCL + WPF).
 using System;
 using System.Globalization;
+using System.Numerics;
 using System.Windows;
 using System.Runtime.InteropServices;
 using System.Windows.Controls;
@@ -110,6 +111,10 @@ namespace ToolBelt.Wpf
             text = AsciiMinus(text, nf);
             string neg = nf.NegativeSign, sep = nf.NumberDecimalSeparator;
 
+            // Part of a sign longer than one character (ps-AF's U+200E - U+200E, fa-IR's U+200E U+2212): typed one character
+            // at a time, the real sign could never start a number.
+            if (text.Length < neg.Length && neg.StartsWith(text, StringComparison.Ordinal)) return rules.AllowsNegative;
+
             int i = 0;
             bool negative = false;
             if (text.StartsWith(neg, StringComparison.Ordinal))
@@ -202,7 +207,7 @@ namespace ToolBelt.Wpf
                 double start = Round(parsed, rules);
                 // Stepping past double.MaxValue read "∞"; clamped only after rounding, at DecimalPlaces above 0 the rounding
                 // parsed "Infinity.00" and threw FormatException out of the arrow-key and mouse-wheel handlers.
-                double sum = parsed + sign * step;
+                double sum = DecimalSum(parsed, sign * step);
                 v = Round(double.IsInfinity(sum) ? sign * double.MaxValue : sum, rules);
                 // A step under half a display unit would round straight back (5 − 0.5 → 4.5 → 5): move to the next shown
                 // value instead, rounding the neighbouring double toward the step. Adding a unit in binary and rounding to
@@ -440,6 +445,35 @@ namespace ToolBelt.Wpf
         }
 
         // Math.Round takes at most 15 digits; more decimal places are still displayed (as zeros).
+        // a + b as the decimals they read as (their shortest round-trip forms), then the nearest double. The binary sum
+        // missed decimal ties: 40072.1 + 0.45 gave 40072.549999…, shown as 40072.5, where typing 40072.55 shows 40072.6.
+        private static double DecimalSum(double a, double b)
+        {
+            if (double.IsInfinity(a + b)) return a + b;
+            (BigInteger ma, int ea) = ShortestDecimal(a);
+            (BigInteger mb, int eb) = ShortestDecimal(b);
+            int e = Math.Min(ea, eb);
+            BigInteger m = ma * BigInteger.Pow(10, ea - e) + mb * BigInteger.Pow(10, eb - e);
+            if (m.IsZero) return a + b;   // keeps the binary sign of zero
+            return double.Parse(m.ToString(CultureInfo.InvariantCulture) + "E" + e.ToString(CultureInfo.InvariantCulture),
+                NumberStyles.AllowLeadingSign | NumberStyles.AllowExponent, CultureInfo.InvariantCulture);
+        }
+
+        // v = m × 10^e exactly as its shortest round-trip form reads.
+        private static (BigInteger M, int E) ShortestDecimal(double v)
+        {
+            string s = v.ToString("R", CultureInfo.InvariantCulture);
+            int exp = 0, at = s.IndexOf('E');
+            if (at >= 0)
+            {
+                exp = int.Parse(s.Substring(at + 1), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture);
+                s = s.Substring(0, at);
+            }
+            int dot = s.IndexOf('.');
+            if (dot >= 0) { exp -= s.Length - dot - 1; s = s.Remove(dot, 1); }
+            return (BigInteger.Parse(s, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture), exp);
+        }
+
         private static int RoundingDigits(NumericInputRules r) => Math.Min(15, Math.Max(0, r.DecimalPlaces));
 
         private static double Round(double v, NumericInputRules r) => Rounded(v, RoundingDigits(r), 0, out _);
