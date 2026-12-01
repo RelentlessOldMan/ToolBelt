@@ -160,12 +160,12 @@ namespace ToolBelt.Numerics
         // LU with partial pivoting. Returns false if the matrix is singular: a pivot at or below n·ε times the largest
         // entry of its own original row, i.e. what is left once elimination has cancelled that row away (relative per
         // row, so neither a uniformly tiny matrix nor diag(1e20, 1) is "singular"; one global scale rejected the
-        // latter), or exactly zero when exactZeroOnly. Non-finite entries throw. A row whose largest entry is within
-        // 2^(n + 24) of the overflow threshold, or below 2⁻⁹⁶⁰, is first scaled by 2^−shift[row] (exactly) so that entry
-        // is in [1, 2): elimination overflowed on rows near double.MaxValue (1e308 − (−1e308)) and lost subnormal ones,
-        // and partial pivoting can grow entries by 2^(n−1) (a fixed 2⁹⁶⁰ threshold left a 70×70 Wilkinson matrix of
-        // 1e288s too little headroom, an all-NaN answer). Ordinary rows are left alone, so their pivots are unchanged.
-        // An elimination that overflows anyway throws rather than return NaN.
+        // latter), or exactly zero when exactZeroOnly. Non-finite entries throw. Every row is first scaled by one power of
+        // two, 2^−shift (exactly), that puts the matrix's largest entry in [1, 2): elimination overflowed on rows near
+        // double.MaxValue (1e308 − (−1e308)) and lost subnormal ones, partial pivoting can grow entries by 2^(n−1) (a 70×70
+        // Wilkinson matrix of 1e288s gave an all-NaN answer), and Solve's bands assume pivots near 1. Being common to all
+        // rows, the scale leaves the choice of pivots and the rounding unchanged. An elimination that overflows anyway
+        // throws rather than return NaN.
         // A matrix whose non-zero entries span more than 2^52 is instead balanced: rows and columns are both scaled by
         // powers of two (shift and colShift; see Balance) so that no entry is swamped by one it outweighs. Scaling rows alone
         // turned {{1e305, 1e-223}, {1e239, 1e-287}}'s small entries into 0 (determinant 0, "singular"), and unscaled, the
@@ -202,14 +202,21 @@ namespace ToolBelt.Numerics
                     }
                 }
             }
-            else for (int i = 0; i < n; i++)
+            else
             {
-                if (rowMax[i] == 0) continue;
-                int e = Exponent(rowMax[i]);
-                if (e >= 1000 - Math.Min(n, 1000) || e < -960) shift[i] = e; // largest entry into [1, 2)
-                else continue;
-                for (int j = 0; j < n; j++) lu[i, j] = ScaleB(lu[i, j], -shift[i]);
-                rowMax[i] = ScaleB(rowMax[i], -shift[i]);
+                // Every entry is within 2^52 of the largest, so one power of two for all rows puts the largest in [1, 2)
+                // with none subnormal; being common, it leaves the pivoting and the rounding as they were. Solve's bands
+                // assume pivots near 1: scaled only past 2^±960, diag(4e149, 1.3e154) kept pivots near 2^512, and a
+                // component 2^-584 of the scaled b divided by one underflowed to 0 for −1.7e-80.
+                double top = 0;
+                for (int i = 0; i < n; i++) top = Math.Max(top, rowMax[i]);
+                int e = top == 0 ? 0 : Exponent(top);
+                for (int i = 0; i < n; i++)
+                {
+                    shift[i] = e;
+                    for (int j = 0; j < n; j++) lu[i, j] = ScaleB(lu[i, j], -e);
+                    rowMax[i] = ScaleB(rowMax[i], -e);
+                }
             }
             var colMax = new double[n];
             for (int i = 0; i < n; i++)

@@ -112,7 +112,14 @@ namespace ToolBelt.Numerics
                 SplitBits(values[i], out long mv, out int ev);
                 if (mv != 0) minV = Math.Min(minV, ev);
             }
-            if (minV == int.MaxValue) return 0;
+            if (minV == int.MaxValue)
+            {
+                // Every weighted value is a zero: −0 when all are −0, as Σ v·w / Σ w gives (and Means.Arithmetic); +0 was
+                // returned for {−0} weighted {1}.
+                for (int i = 0; i < values.Count; i++)
+                    if (weights[i] != 0 && BitConverter.DoubleToInt64Bits(values[i]) >= 0) return 0;
+                return -0.0;
+            }
             BigInteger num = BigInteger.Zero, den = BigInteger.Zero;
             for (int i = 0; i < values.Count; i++)
             {

@@ -87,7 +87,12 @@ namespace ToolBelt.Numerics
                 BigInteger xs = (BigInteger)m * BigInteger.Pow(2, Math.Max(k, 2)) * ten;
                 BigInteger num = (BigInteger)m * BigInteger.Pow(2, Math.Max(k, 0)) * ten;
                 BigInteger den = BigInteger.Pow(2, Math.Max(-k, 0)) * tenUp;
-                BigInteger digits = DivideRounded(num, den);
+                // Nearest, ties to the even digit as .NET Core prints them (half up read 170427852076545.625 as …545.63
+                // where it prints …545.62). Both neighbours of a tie read back or neither does: the gaps differ only below
+                // a power of two, which is never midway between two decimals of n digits (2^(k+1) would be odd·10^q).
+                BigInteger digits = BigInteger.DivRem(num, den, out BigInteger rem);
+                int half = (2 * rem).CompareTo(den);
+                if (half > 0 || (half == 0 && !digits.IsEven)) digits++;
                 BigInteger lhs = digits * tenUp * BigInteger.Pow(2, Math.Max(2 - k, 0));
                 BigInteger gap = lhs >= xs ? BigInteger.Pow(2, Math.Max(k - 1, 1)) * ten
                     : BigInteger.Pow(2, tight ? Math.Max(k - 2, 0) : Math.Max(k - 1, 1)) * ten;
@@ -96,8 +101,6 @@ namespace ToolBelt.Numerics
             }
             throw new InvalidOperationException("Unreachable: 18 digits always read back.");
         }
-
-        private static BigInteger DivideRounded(BigInteger num, BigInteger den) => (2 * num + den) / (2 * den);
 
         // The double nearest digits·10^exponent (ties to even), found exactly: .NET Framework's double.Parse is not
         // correctly rounded (it reads 5.39205e252 one ulp low).

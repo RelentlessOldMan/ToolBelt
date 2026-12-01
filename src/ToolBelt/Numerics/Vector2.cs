@@ -56,14 +56,73 @@ namespace ToolBelt.Numerics
         public double Dot(Vector2 other)
         {
             double d = X * other.X + Y * other.Y;
-            return NeedsRescale(d, other) ? Rescaled(X, other.X, Y, other.Y) : d;
+            return NeedsRescale(d, other) ? Rescaled(X, other.X, Y, other.Y) : Settled(d, X, other.X, Y, other.Y);
         }
 
         /// <summary>The z-component of the 3D cross product — positive if <paramref name="other"/> is counter-clockwise.</summary>
         public double Cross(Vector2 other)
         {
             double c = X * other.Y - Y * other.X;
-            return NeedsRescale(c, other) ? Rescaled(X, other.Y, -Y, other.X) : c;
+            return NeedsRescale(c, other) ? Rescaled(X, other.Y, -Y, other.X) : Settled(c, X, other.Y, -Y, other.X);
+        }
+
+        // The plain r = a·b + c·d when it is accurate, else the exact sum rounded once. Each product's rounding error is
+        // up to half an ulp of the larger, which cancellation leaves as the whole answer: (1 + ε, 1)×(1, 1 − ε) is −ε² and
+        // was 0, losing Cross's sign, and a dot product near 1.7e308 gave 0 for −1.6e292. Unless the products cancel by
+        // more than a bit, or lie where products round to subnormals, r is within a few ulps and stands.
+        private static double Settled(double r, double a, double b, double c, double d)
+        {
+            if (double.IsNaN(r) || double.IsInfinity(r) || a == 0 || b == 0 || c == 0 || d == 0) return r;
+            double p = Math.Abs(a * b), q = Math.Abs(c * d), big = Math.Max(p, q);
+            if (Math.Abs(r) >= 0.5 * big && big >= 1.0020841800044864E-292) return r;   // 2^-969: products are normal
+            Split(a, out long ma, out int ea); Split(b, out long mb, out int eb);
+            Split(c, out long mc, out int ec); Split(d, out long md, out int ed);
+            int e = Math.Min(ea + eb, ec + ed);
+            BigInteger sum = ((BigInteger)ma * mb << (ea + eb - e)) + ((BigInteger)mc * md << (ec + ed - e));
+            return sum.IsZero ? r : RoundToDouble(sum, e);
+        }
+
+        // x = mantissa·2^exponent exactly, for a finite x.
+        private static void Split(double x, out long mantissa, out int exponent)
+        {
+            long bits = BitConverter.DoubleToInt64Bits(x);
+            int biased = (int)((bits >> 52) & 0x7FF);
+            long fraction = bits & 0xFFFFFFFFFFFFFL;
+            if (biased == 0) biased = 1; else fraction |= 1L << 52;
+            mantissa = bits < 0 ? -fraction : fraction;
+            exponent = biased - 1075;
+        }
+
+        // s·2^e rounded once to the nearest double, ties to even (subnormal results included; past the range is ∞).
+        private static double RoundToDouble(BigInteger s, int e)
+        {
+            int sign = s.Sign;
+            BigInteger m = BigInteger.Abs(s);
+            long length = BitLength(m);
+            long lsb = Math.Max(e + length - 53, -1074);
+            if (lsb > 971) return sign * double.PositiveInfinity;
+            BigInteger kept;
+            if (lsb > e)
+            {
+                int shift = (int)(lsb - e);
+                kept = m >> shift;
+                BigInteger rem = m - (kept << shift), half = BigInteger.One << (shift - 1);
+                int cmp = rem.CompareTo(half);
+                if (cmp > 0 || (cmp == 0 && !kept.IsEven)) kept++;
+            }
+            else kept = m << (int)(e - lsb);
+            double unit = lsb >= -1022 ? BitConverter.Int64BitsToDouble((lsb + 1023) << 52) : BitConverter.Int64BitsToDouble(1L << (int)(lsb + 1074));
+            return sign * ((double)kept * unit);   // kept ≤ 2^53, so exact unless it overflows to ∞
+        }
+
+        private static long BitLength(BigInteger m)
+        {
+            byte[] b = m.ToByteArray();
+            int i = b.Length - 1;
+            while (i > 0 && b[i] == 0) i--;
+            long n = 8L * i;
+            for (int t = b[i]; t != 0; t >>= 1) n++;
+            return n;
         }
 
         // NaN, or ∞ from finite components: one product can overflow while the other, of opposite sign, brings the sum
@@ -73,19 +132,21 @@ namespace ToolBelt.Numerics
                 && !double.IsInfinity(other.X) && !double.IsInfinity(other.Y));
 
         // a·b + c·d when a product overflowed (∞ − ∞ was NaN for (1e200, 1e200)·(1e200, −1e200), whose dot product is 0).
-        // Each factor of an overflowing product is at least 1, so at 2^-512 it is still normal and the scaling is exact; a
+        // Each factor of an overflowing product is at least 1, so at 2^-513 it is still normal and the scaling is exact; a
         // product that brings the sum back in range is at least an ulp of double.MaxValue (2^971), so its factors are at
-        // least 2^-53 and stay normal too. The products' rounding errors are carried: rounded alone, two products a few
+        // least 2^-53 and stay normal too. 2^-513 rather than 2^-512: Dekker's split rounds a factor near MaxValue·2^-512
+        // up to 2^512, whose square overflowed, and (M, M)×(M, M) was NaN for 0. The products' rounding errors are carried: rounded alone, two products a few
         // ulps apart cancelled to 0 for a difference still past the range. NaN inputs stay NaN.
         private static double Rescaled(double a, double b, double c, double d)
         {
-            const double Down = 7.458340731200207E-155, Up = 1.3407807929942597E+154;   // 2^-512, 2^512
+            const double Down = 3.7291703656001034E-155, Up = 2.6815615859885194E+154;   // 2^-513, 2^513
             var (p, pErr) = TwoProduct(a * Down, b * Down);
             var (q, qErr) = TwoProduct(c * Down, d * Down);
             return ((p + q) + (pErr + qErr)) * Up * Up;
         }
 
-        // x·y and its rounding error, by Dekker's split (|x|, |y| ≤ 2^512 here, so the split cannot overflow).
+        // x·y and its rounding error, by Dekker's split (|x|, |y| < 2^511 here, so the halves are at most 2^511 and their
+        // products stay finite).
         private static (double Product, double Error) TwoProduct(double x, double y)
         {
             double p = x * y;
