@@ -74,7 +74,9 @@ namespace ToolBelt.Signal
         private static double Coefficient(double tau, double fs)
         {
             if (tau == 0) return 1;
-            double x = 1 / (tau * fs);
+            // τ·fs past double.MaxValue made x 0 and the envelope froze (τ = 1e300 at 1e10 Hz): x is then 1/τ/fs.
+            double product = tau * fs;
+            double x = double.IsInfinity(product) ? 1 / tau / fs : 1 / product;
             if (x >= 1) return 1 - Math.Exp(-x);
             double u = Math.Tanh(x / 2);
             return 2 * u / (1 + u);

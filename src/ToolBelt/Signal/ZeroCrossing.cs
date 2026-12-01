@@ -38,9 +38,13 @@ namespace ToolBelt.Signal
                 if (i + 1 >= n) break;
                 double b = signal[i + 1];
                 // Opposite signs (and b not exactly zero): interpolate the crossing between i and i+1. A NaN or ∞ on either
-                // side (a dropout) is no crossing. a / (a − b) overflowed for ±1e308; 1 / (1 − b/a) can't.
+                // side (a dropout) is no crossing. a / (a − b), but for ±1e308, where a − b overflows and 1 / (1 − b/a)
+                // can't; that form alone overflowed b/a the other way ([1e-10, −1e300] gave 0 for 1e-310).
                 if (IsFinite(a) && IsFinite(b) && ((a < 0 && b > 0) || (a > 0 && b < 0)))
-                    crossings.Add(i + 1 / (1 - b / a));
+                {
+                    double d = a - b;
+                    crossings.Add(i + (double.IsInfinity(d) ? 1 / (1 - b / a) : a / d));
+                }
             }
             return crossings;
         }

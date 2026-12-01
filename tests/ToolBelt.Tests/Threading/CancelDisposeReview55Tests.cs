@@ -231,12 +231,14 @@ namespace ToolBelt.Tests.Threading
             int lines = 0;
             var options = new ProcessRunOptions
             {
-                Timeout = TimeSpan.FromMilliseconds(300),
+                // 2 s, not 300 ms: under load cmd.exe had not printed its second line by the timeout, so the callback
+                // never threw and the test failed (round 249's verify).
+                Timeout = TimeSpan.FromSeconds(2),
                 OnOutputLine = _ =>
                 {
                     if (Volatile.Read(ref returned)) calledAfterReturn = true;
                     if (Interlocked.Increment(ref lines) != 2) return;
-                    Thread.Sleep(1500);   // past the kill and the second's grace for the output
+                    Thread.Sleep(3500);   // past the kill and the second's grace for the output
                     throw new FormatException("late");
                 },
             };
@@ -255,11 +257,13 @@ namespace ToolBelt.Tests.Threading
             int lines = 0;
             var options = new ProcessRunOptions
             {
-                Timeout = TimeSpan.FromMilliseconds(300),
+                // 2 s, not 300 ms: under load cmd.exe had not printed its second line by the timeout, so the callback
+                // never threw and the test failed (round 249's verify).
+                Timeout = TimeSpan.FromSeconds(2),
                 OnOutputLine = _ =>
                 {
                     if (Interlocked.Increment(ref lines) != 2) return;
-                    Thread.Sleep(1500);
+                    Thread.Sleep(3500);
                     throw new FormatException("late");
                 },
             };

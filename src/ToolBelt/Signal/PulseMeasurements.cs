@@ -1,5 +1,6 @@
 // ToolBelt drop-in — fully self-contained (BCL only).
 using System;
+using System.Numerics;
 
 namespace ToolBelt.Signal
 {
@@ -102,7 +103,7 @@ namespace ToolBelt.Signal
         private static double EdgeTime(double[] samples, double sampleRate, double lowPct, double highPct, bool rising)
         {
             var (lo, hi) = Levels(samples);
-            Level lowRef = Level.At(Lerp(lo, hi, lowPct)), highRef = Level.At(Lerp(lo, hi, highPct));
+            Level lowRef = new Level(lo, hi, lowPct), highRef = new Level(lo, hi, highPct);
             Level endRef = rising ? highRef : lowRef, startRef = rising ? lowRef : highRef;
             string edge = rising ? "rising" : "falling";
             int j2 = FindCrossing(samples, endRef, rising, reach: true);
@@ -130,7 +131,7 @@ namespace ToolBelt.Signal
             ValidateRate(sampleRate);
             samples = Scaled(samples);
             var (lo, hi) = Levels(samples);
-            var mid = new Level(lo, hi);
+            var mid = new Level(lo, hi, 0.5);
             int j1 = FindCrossing(samples, mid, rising: true, reach: false);
             if (j1 < 0) throw new InvalidOperationException("No rising mid-level crossing.");
             // From the segment after the rising one: the floor of its time skipped a segment when the time rounded up to the
@@ -145,13 +146,11 @@ namespace ToolBelt.Signal
         {
             samples = Scaled(samples);
             var (lo, hi) = Levels(samples);
-            var mid = new Level(lo, hi);
+            var mid = new Level(lo, hi, 0.5);
             int above = 0;
             foreach (var v in samples) if (mid.Side(v) > 0) above++;
             return (double)above / samples.Length;
         }
-
-        private static double Lerp(double lo, double hi, double p) => p == 1 ? hi : (1 - p) * lo + p * hi;
 
         // The segment (start sample index) of the first crossing of `level` at/after `start`, or -1. `rising` selects an
         // upward or downward crossing; `reach` counts arriving exactly at the level (a 100% reference is reached by a flat top).
@@ -173,7 +172,7 @@ namespace ToolBelt.Signal
         // Samples from segment i's crossing of `from` to segment j's crossing of `to`: the whole segments and the fractions
         // apart, so the fractions are not rounded to the precision of a large index first.
         private static double Between(double[] s, int i, Level from, int j, Level to)
-            => (j - i) + (Fraction(s[j], s[j + 1], to) - Fraction(s[i], s[i + 1], from));
+            => (j - i) + (to.Fraction(s[j], s[j + 1]) - from.Fraction(s[i], s[i + 1]));
 
         private static bool Crosses(double a, double b, Level level, bool rising, bool reach)
         {
@@ -182,49 +181,92 @@ namespace ToolBelt.Signal
                           : (reach ? sa > 0 && sb <= 0 : sa >= 0 && sb < 0);
         }
 
-        // Halved so that neither difference overflows for samples near ±double.MaxValue.
-        private static double Fraction(double a, double b, Level level)
-        {
-            double denom = b / 2 - a / 2;
-            return denom == 0 ? 0 : Math.Min(1, Math.Max(0, level.HalfMinusHalf(a) / denom));
-        }
-
-        // A crossing level kept exactly. The midpoint lo/2 + hi/2 ((lo + hi) / 2 overflowed) rounds, onto lo or hi when they
-        // are one ulp apart, and then one edge could never be seen: a pulse one ulp high threw ("no falling mid-level
-        // crossing") and a square wave of levels whose last bit is odd had a duty cycle of 0. The sum is kept with its
-        // rounding error (S + E is exactly lo + hi, or lo/2 + hi/2 where that overflows), and a sample equal to the rounded
-        // sum is placed by the error's sign. CycleMeasurements has the same.
+        // A crossing level kept exactly: lo + p·(hi − lo) as N·2^E. The mid level lo/2 + hi/2 rounded, onto lo or hi when
+        // they are one ulp apart, so one edge could never be seen (a pulse one ulp high threw "no falling mid-level
+        // crossing"); the 10% and 90% references were rounded too, so a step of a few ulps had a rise time of 1 for 0.8.
+        // A sample is placed against the nearest double R when R is the level, else against the double just below it, and
+        // the crossing's fraction is (level − a)/(b − a) worked out exactly and rounded once. CycleMeasurements has the mid.
         private readonly struct Level
         {
-            private readonly double _s, _e;
-            private readonly bool _doubled;
+            private readonly BigInteger _n;
+            private readonly int _e;
+            private readonly double _r, _below;
+            private readonly bool _exact;
 
-            public Level(double lo, double hi)
+            public Level(double lo, double hi, double p)
             {
-                _doubled = !double.IsInfinity(lo + hi);
-                double a = _doubled ? lo : lo / 2, b = _doubled ? hi : hi / 2;
-                _s = a + b;
-                double bv = _s - a;
-                _e = (a - (_s - bv)) + (b - bv);
+                var (mp, ep) = Decompose(p);                                // p = mp·2^ep, ep ≤ −52 for p in [0, 1]
+                BigInteger l = Exact(lo);
+                _n = (l << -ep) + mp * (Exact(hi) - l);
+                _e = ep - 1074;
+                double r = ToDouble(BigInteger.Abs(_n), _e);
+                _r = _n.Sign < 0 ? -r : r;
+                BigInteger rn = Exact(_r) << -ep;
+                _exact = rn == _n;
+                _below = rn < _n ? _r : _r > 0 ? BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(_r) - 1)
+                       : _r < 0 ? BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(_r) + 1) : -double.Epsilon;
             }
 
-            public static Level At(double value) => new Level(value, value);
+            // The sign of x − level, exactly: a level that is not a double lies strictly between _below and the next double.
+            public int Side(double x) => _exact ? (x > _r ? 1 : x < _r ? -1 : 0) : x > _below ? 1 : -1;
 
-            // The sign of x − level, exactly: x (or 2x) and S differ only if they differ from S + E the same way, since S is
-            // the sum correctly rounded and E smaller than half its ulp. 2x past ∞ is beyond any finite lo + hi.
-            public int Side(double x)
+            // (level − a)/(b − a), clamped to [0, 1], rounded once: the bits past 66 are folded into a sticky last bit.
+            public double Fraction(double a, double b)
             {
-                double y = _doubled ? x + x : x;
-                if (double.IsInfinity(y)) return Math.Sign(x);
-                return y > _s ? 1 : y < _s ? -1 : -Math.Sign(_e);
+                int shift = -1074 - _e;
+                BigInteger ea = Exact(a) << shift, num = _n - ea, den = (Exact(b) << shift) - ea;
+                if (den.IsZero) return 0;
+                if (den.Sign < 0) { num = -num; den = -den; }
+                if (num.Sign <= 0) return 0;
+                if (num >= den) return 1;
+                int k = BitLength(den) - BitLength(num) + 66;
+                BigInteger q = BigInteger.DivRem(num << k, den, out BigInteger rem);
+                if (!rem.IsZero) q |= BigInteger.One;
+                return ToDouble(q, -k);
             }
+        }
 
-            // level/2 − a/2, for the crossing's fraction.
-            public double HalfMinusHalf(double a)
+        // x in units of 2^-1074, exactly.
+        private static BigInteger Exact(double x)
+        {
+            var (m, e) = Decompose(x);
+            return new BigInteger(m) << (e + 1074);
+        }
+
+        // x as an integer mantissa times a power of two (zero has mantissa 0).
+        private static (long Mantissa, int Exponent) Decompose(double x)
+        {
+            long bits = BitConverter.DoubleToInt64Bits(x);
+            int exp = (int)((bits >> 52) & 0x7FF);
+            long man = bits & 0xFFFFFFFFFFFFFL;
+            if (exp == 0) exp = 1; else man |= 1L << 52;
+            return (bits < 0 ? -man : man, exp - 1075);
+        }
+
+        private static int BitLength(BigInteger m)
+        {
+            byte[] bytes = m.ToByteArray();
+            int bits = (bytes.Length - 1) * 8;
+            for (int t = bytes[bytes.Length - 1]; t != 0; t >>= 1) bits++;
+            return bits;
+        }
+
+        // m·2^e (m ≥ 0) rounded once to the nearest double (ties to even), subnormals included.
+        private static double ToDouble(BigInteger m, int e)
+        {
+            if (m.IsZero) return 0;
+            int top = BitLength(m) + e - 1;                                 // the exponent of the leading bit
+            if (top > 1023) return double.PositiveInfinity;
+            int ulp = Math.Max(top - 52, -1074), shift = ulp - e;
+            BigInteger q;
+            if (shift <= 0) q = m << -shift;
+            else
             {
-                double q = _doubled ? 0.25 : 0.5;
-                return (_s * q - a / 2) + _e * q;
+                q = m >> shift;
+                BigInteger rem = m - (q << shift), half = BigInteger.One << (shift - 1);
+                if (rem > half || (rem == half && !q.IsEven)) q++;
             }
+            return (double)q * Math.Pow(2, ulp);                            // q ≤ 2^53: exact, or ∞ past the range
         }
 
         private static void ValidateRate(double sampleRate)

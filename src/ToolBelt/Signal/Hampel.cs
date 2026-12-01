@@ -29,6 +29,9 @@ namespace ToolBelt.Signal
             return replaced;
         }
 
+        private static readonly double Up600 = Math.Pow(2, 600);
+        private const double Tiny = 3.054936363499605e-151;   // 2^-500
+
         private static double[] Run(double[] samples, int halfWindow, double nSigmas, out int replaced)
         {
             if (samples is null) throw new ArgumentNullException(nameof(samples));
@@ -38,17 +41,6 @@ namespace ToolBelt.Signal
 
             int n = samples.Length;
             var result = (double[])samples.Clone();
-            // On the subnormal grid the medians and the threshold rounded (2.9652ε to 3ε), so [−2, −2, 0, 3, 0, 0, 2]·ε
-            // missed the outlier it has at scale 1. Tiny data is worked on scaled by 2^600 (exact), as Fft does.
-            double largest = 0;
-            foreach (double v in samples) if (!double.IsNaN(v) && !double.IsInfinity(v)) largest = Math.Max(largest, Math.Abs(v));
-            double up = largest > 0 && largest < 3.054936363499605e-151 ? Math.Pow(2, 600) : 1;   // 2^-500
-            if (up != 1)
-            {
-                var scaled = new double[n];
-                for (int k = 0; k < n; k++) scaled[k] = samples[k] * up;
-                samples = scaled;
-            }
             replaced = 0;
             // Outputs are made in blocks of at least a window (so ranking a block's span costs O(log w) an output); the MAD is
             // read from the window by binary search.
@@ -70,6 +62,13 @@ namespace ToolBelt.Signal
                     int count = window.Count;
                     if (count == 0) continue;
 
+                    // On the subnormal grid the medians and the threshold rounded (2.9652ε to 3ε), so [−2, −2, 0, 3, 0, 0, 2]·ε
+                    // missed the outlier it has at scale 1. A window of tiny values is worked on scaled by 2^600 (exact). Decided
+                    // per window: decided over the record, one ordinary sample anywhere put every tiny window back at scale 1.
+                    window.Scale = 1;
+                    double up = Scale(window, count);
+                    window.Scale = up;
+
                     int mid = count / 2;
                     double median = count % 2 != 0 ? window[mid] : Midpoint(window[mid - 1], window[mid]);
                     double mad = Mad(window, count, median);
@@ -77,7 +76,7 @@ namespace ToolBelt.Signal
                     // it — so any point that differs from the median is (correctly) flagged as an outlier.
                     // A NaN whose median is NaN too (a window of −∞ and +∞) is left as it is, and not counted: CountOutliers
                     // reported a replacement that changed nothing.
-                    if (double.IsNaN(samples[i]) ? !double.IsNaN(median) : Outlier(samples[i], median, mad, nSigmas))
+                    if (double.IsNaN(samples[i]) ? !double.IsNaN(median) : Outlier(samples[i] * up, median, mad, nSigmas))
                     {
                         result[i] = up == 1 ? median : median / up;
                         replaced++;
@@ -85,6 +84,20 @@ namespace ToolBelt.Signal
                 }
             }
             return result;
+        }
+
+        // 2^600 for a window whose largest finite value is below 2^-500 (and not 0), else 1. The infinities sit at the ends.
+        private static double Scale(RankWindow sorted, int count)
+        {
+            int lo = 0, hi = count;
+            while (lo < hi) { int m = lo + (hi - lo) / 2; if (double.IsNegativeInfinity(sorted[m])) lo = m + 1; else hi = m; }
+            int bottom = lo;
+            lo = bottom; hi = count;
+            while (lo < hi) { int m = lo + (hi - lo) / 2; if (!double.IsPositiveInfinity(sorted[m])) lo = m + 1; else hi = m; }
+            int top = lo - 1;
+            if (top < bottom) return 1;
+            double largest = Math.Max(Math.Abs(sorted[bottom]), Math.Abs(sorted[top]));
+            return largest > 0 && largest < Tiny ? Up600 : 1;
         }
 
         // |x − median| > nσ·1.4826·MAD. Near double.MaxValue the threshold overflowed to ∞ (nothing flagged) or, with nσ = 0,
@@ -183,6 +196,9 @@ namespace ToolBelt.Signal
 
             public int Count { get; private set; }
 
+            // What every value read from the window is multiplied by.
+            public double Scale { get; set; } = 1;
+
             // Ranks samples[start..end) and empties the window.
             public void Load(int start, int end)
             {
@@ -225,7 +241,7 @@ namespace ToolBelt.Signal
                     int pos = 0;
                     for (int step = _top; step > 0; step >>= 1)
                         if (pos + step <= _size && _tree[pos + step] <= k) { pos += step; k -= _tree[pos]; }
-                    return _samples[_start + _order[pos]];
+                    return _samples[_start + _order[pos]] * Scale;
                 }
             }
         }

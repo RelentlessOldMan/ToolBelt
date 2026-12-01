@@ -1,6 +1,7 @@
 // ToolBelt drop-in — fully self-contained (BCL only).
 using System;
 using System.Collections.Generic;
+using System.Numerics;
 
 namespace ToolBelt.Signal
 {
@@ -98,14 +99,60 @@ namespace ToolBelt.Signal
             RequireFinite(window);
             double sum = Sum(window, 1);
             if (!double.IsInfinity(sum)) return sum / window.Length;
-            // Scaled by 2^-k ≥ 1/n, which is exact, then divided once: each entry divided by n rounded on its own, so a
-            // window cancelling near ±MaxValue ([M, M, −M, −M⁻, 0]) gave 4.99e291 for 3.99e291.
-            int k = 1;
-            while (k < 31 && (1 << k) < window.Length) k++;
-            double down = Math.Pow(2, -k), up = Math.Pow(2, k);
-            sum = Sum(window, down);
-            double back = sum * up;
-            return double.IsInfinity(back) ? sum / window.Length * up : back / window.Length;
+            // The exact mean, rounded once: each entry divided by n rounded on its own ([M, M, −M, −M⁻, 0] gave 4.99e291
+            // for 3.99e291), and scaled by 2^-k first a small entry was rounded away ([M, M, −M, −M, 3ε] gave 0 for ε).
+            return ExactMean(window);
+        }
+
+        // The mean of finite values, exactly, rounded once.
+        private static double ExactMean(double[] values)
+        {
+            int e0 = int.MaxValue;
+            foreach (double v in values) if (v != 0) e0 = Math.Min(e0, Decompose(v).Exponent);
+            if (e0 == int.MaxValue) return 0;
+            BigInteger sum = BigInteger.Zero;
+            foreach (double v in values)
+            {
+                var (m, e) = Decompose(v);
+                if (m != 0) sum += new BigInteger(m) << (e - e0);
+            }
+            if (sum.IsZero) return 0;
+            // 64 bits past the sum's, with what the division drops folded into a sticky last bit, so ToDouble rounds once.
+            BigInteger q = BigInteger.DivRem(BigInteger.Abs(sum) << 96, values.Length, out BigInteger rem);
+            if (!rem.IsZero) q |= BigInteger.One;
+            double r = ToDouble(q, e0 - 96);
+            return sum.Sign < 0 ? -r : r;
+        }
+
+        // m·2^e (m ≥ 0) rounded once to the nearest double (ties to even), subnormals included.
+        private static double ToDouble(BigInteger m, int e)
+        {
+            if (m.IsZero) return 0;
+            byte[] bytes = m.ToByteArray();
+            int bits = (bytes.Length - 1) * 8;
+            for (int t = bytes[bytes.Length - 1]; t != 0; t >>= 1) bits++;
+            int top = bits + e - 1;                                         // the exponent of the leading bit
+            if (top > 1023) return double.PositiveInfinity;
+            int ulp = Math.Max(top - 52, -1074), shift = ulp - e;
+            BigInteger q;
+            if (shift <= 0) q = m << -shift;
+            else
+            {
+                q = m >> shift;
+                BigInteger rem = m - (q << shift), half = BigInteger.One << (shift - 1);
+                if (rem > half || (rem == half && !q.IsEven)) q++;
+            }
+            return (double)q * Math.Pow(2, ulp);                            // q ≤ 2^53: exact, or ∞ past the range
+        }
+
+        // x as an integer mantissa times a power of two (zero has mantissa 0).
+        private static (long Mantissa, int Exponent) Decompose(double x)
+        {
+            long bits = BitConverter.DoubleToInt64Bits(x);
+            int exp = (int)((bits >> 52) & 0x7FF);
+            long man = bits & 0xFFFFFFFFFFFFFL;
+            if (exp == 0) exp = 1; else man |= 1L << 52;
+            return (bits < 0 ? -man : man, exp - 1075);
         }
 
         // Σ v·scale, compensated (Neumaier): a plain sum lost a cancelling window's result ([1, 1, −(1 − 2^-53) ×2, 0]

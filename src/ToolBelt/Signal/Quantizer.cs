@@ -86,11 +86,34 @@ namespace ToolBelt.Signal
         public double Quantize(double value)
         {
             int code = Code(value);
-            double center = _min + (code + 0.5) * _step;
-            // (code + ½)·step passes double.MaxValue for a range near ±double.MaxValue; halved, it can't.
-            if (double.IsInfinity(center)) center = 2 * (_min / 2 + (code + 0.5) * (_step / 2));
-            // Rounding the scaled center back down can step past the range (0 to 122ε gave 124ε for the top code).
-            return Math.Min(_max / _scale, Math.Max(_min / _scale, center / _scale));
+            // min + (code + ½)·(max − min)/2ᴺ exactly, rounded once: min + (code + ½)·step rounded the product and the sum
+            // (1 to 2 ulps off in 16% of random cases), and scaled back again for a narrow range (0 to 122ε gave 124ε for
+            // the top code). In units of 2^-1074 the centre is (min·2^(N+1) + (2·code + 1)·range) / 2^(N+1).
+            BigInteger lo = Exact(_min), twice = (lo << (Bits + 1)) + (2 * (BigInteger)code + 1) * (Exact(_max) - lo);
+            int e = -1074 - (Bits + 1) - (_scale == 1 ? 0 : 600);
+            double center = ToDouble(BigInteger.Abs(twice), e);
+            return twice.Sign < 0 ? -center : center;
+        }
+
+        // m·2^e (m ≥ 0) rounded once to the nearest double (ties to even), subnormals included.
+        private static double ToDouble(BigInteger m, int e)
+        {
+            if (m.IsZero) return 0;
+            byte[] bytes = m.ToByteArray();
+            int bits = (bytes.Length - 1) * 8;
+            for (int t = bytes[bytes.Length - 1]; t != 0; t >>= 1) bits++;
+            int top = bits + e - 1;                                         // the exponent of the leading bit
+            if (top > 1023) return double.PositiveInfinity;
+            int ulp = Math.Max(top - 52, -1074), shift = ulp - e;
+            BigInteger q;
+            if (shift <= 0) q = m << -shift;
+            else
+            {
+                q = m >> shift;
+                BigInteger rem = m - (q << shift), half = BigInteger.One << (shift - 1);
+                if (rem > half || (rem == half && !q.IsEven)) q++;
+            }
+            return (double)q * Math.Pow(2, ulp);                            // q ≤ 2^53: exact, or ∞ past the range
         }
 
         /// <summary>Quantizes an entire signal.</summary>
