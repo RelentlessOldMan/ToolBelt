@@ -347,7 +347,7 @@ namespace ToolBelt.Windows.Tests
                 Check.Equal(icon, info.IconPath, "260-char icon path");
 
                 // One more character was silently truncated or garbled on read (or, for the target, an opaque E_FAIL).
-                Check.Equal("arguments", Check.Throws<ArgumentException>(() => ShortcutUtils.Create(lnk, target, arguments: new string('a', 261))).ParamName);
+                Check.Equal("arguments", Check.Throws<ArgumentException>(() => ShortcutUtils.Create(lnk, target, arguments: new string('a', 1024))).ParamName);   // INFOTIPSIZE (round 251)
                 Check.Equal("workingDirectory", Check.Throws<ArgumentException>(() => ShortcutUtils.Create(lnk, target, workingDirectory: Long('w', 261))).ParamName);
                 Check.Equal("description", Check.Throws<ArgumentException>(() => ShortcutUtils.Create(lnk, target, description: new string('d', 261))).ParamName);
                 Check.Equal("iconPath", Check.Throws<ArgumentException>(() => ShortcutUtils.Create(lnk, target, iconPath: Long('i', 261))).ParamName);

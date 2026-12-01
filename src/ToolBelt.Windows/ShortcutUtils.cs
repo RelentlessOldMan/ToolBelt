@@ -37,7 +37,7 @@ namespace ToolBelt.Windows
     /// Creates and reads Windows shell shortcuts (<c>.lnk</c>) through the shell's <c>IShellLink</c> COM
     /// interface — no WScript / third-party dependency. <see cref="Create"/> writes a shortcut file;
     /// <see cref="Read"/> parses one back into a <see cref="ShortcutInfo"/>. The shell stores at most 259 characters
-    /// of target path and 260 of each other field (longer values come back truncated or garbled), so
+    /// of target path, 1,023 of arguments and 260 of each other field (longer values come back truncated or garbled), so
     /// <see cref="Create"/> rejects anything longer; the shortcut file's own full path is limited to 259 characters too.
     /// Paths must not be empty or blank, and no value may contain a NUL (the shell
     /// ends each one there).
@@ -45,6 +45,7 @@ namespace ToolBelt.Windows
     public static class ShortcutUtils
     {
         private const int MaxPath = 260;                // the shell's per-field limit (a target must also leave room for its NUL)
+        private const int MaxArguments = 1024;          // INFOTIPSIZE, with the NUL
         private const int ReadBuffer = 1024;
         private const uint SlgpRawPath = 0x4;
 
@@ -81,10 +82,15 @@ namespace ToolBelt.Windows
         {
             // The shell refuses the extended-length prefix (E_INVALIDARG): \\?\C:\x.exe is C:\x.exe, \\?\UNC\s\x is \\s\x.
             // The device prefix \\.\ the same: \\.\C:\x.exe was written as \\C:\x.exe, a share on a server named "C:".
-            if (target.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase) || target.StartsWith(@"\\.\UNC\", StringComparison.OrdinalIgnoreCase))
-                target = @"\\" + target.Substring(8);
-            else if ((target.StartsWith(@"\\?\", StringComparison.Ordinal) || target.StartsWith(@"\\.\", StringComparison.Ordinal)) && target.Length > 6 && target[5] == ':')
-                target = target.Substring(4);
+            // Either separator: //?/C:/x.exe and //./C:/x.exe name the same file, and were refused.
+            if (target.Length >= 4 && IsSeparator(target[0]) && IsSeparator(target[1]) && (target[2] == '?' || target[2] == '.') && IsSeparator(target[3]))
+            {
+                string rest = target.Substring(4);
+                if (rest.Length >= 4 && rest.StartsWith("UNC", StringComparison.OrdinalIgnoreCase) && IsSeparator(rest[3]))
+                    target = @"\\" + rest.Substring(4);
+                else if (rest.Length > 2 && rest[1] == ':')
+                    target = rest;
+            }
             // A shell item's parsing name, as Read reports one (::{645FF040-...}), was resolved as a relative file name.
             if (target.IndexOf('%') >= 0 || target.StartsWith("::", StringComparison.Ordinal) || System.IO.Path.IsPathFullyQualified(target))
                 return target;
@@ -101,6 +107,8 @@ namespace ToolBelt.Windows
             bool bare = target.IndexOfAny(new[] { '\\', '/' }) < 0 && colon < 0;
             return !bare || System.IO.File.Exists(full) || System.IO.Directory.Exists(full) ? full : target;
         }
+
+        private static bool IsSeparator(char c) => c == '\\' || c == '/';
 
         private static void CheckNoNul(string? value, string paramName)
         {
@@ -131,7 +139,8 @@ namespace ToolBelt.Windows
             CheckNoNul(iconPath, nameof(iconPath));
             targetPath = ResolveTarget(targetPath);
             if (targetPath.Length >= MaxPath) throw TooLong(nameof(targetPath), MaxPath - 1);
-            if (arguments?.Length > MaxPath) throw TooLong(nameof(arguments), MaxPath);
+            // SetArguments takes up to INFOTIPSIZE (1,024) characters with the NUL since Vista; 261 to 1,023 were refused.
+            if (arguments?.Length >= MaxArguments) throw TooLong(nameof(arguments), MaxArguments - 1);
             if (workingDirectory?.Length > MaxPath) throw TooLong(nameof(workingDirectory), MaxPath);
             if (description?.Length > MaxPath) throw TooLong(nameof(description), MaxPath);
             if (iconPath?.Length > MaxPath) throw TooLong(nameof(iconPath), MaxPath);
@@ -169,7 +178,9 @@ namespace ToolBelt.Windows
             // target, where text or random bytes are refused.
             var file = new System.IO.FileInfo(shortcutPath);
             if (file.Exists && file.Length < 0x4C) throw new System.IO.InvalidDataException("The file is not a readable shortcut.");
-            if (file.Exists && !IsWhole(shortcutPath)) throw new System.IO.InvalidDataException("The shortcut file is cut short.");
+            StoredString? name = null;
+            int longest = 0;
+            if (file.Exists && !IsWhole(shortcutPath, out name, out longest)) throw new System.IO.InvalidDataException("The shortcut file is cut short.");
             IShellLinkW link = NewShellLink();
             try
             {
@@ -181,26 +192,36 @@ namespace ToolBelt.Windows
                     throw new System.IO.InvalidDataException("The file is not a readable shortcut.", ex);
                 }
 
-                // Buffers larger than the stored limit: a MAX_PATH buffer silently cut a 260-character field short.
-                var buffer = new StringBuilder(ReadBuffer);
+                // Buffers larger than the longest string the file stores: a MAX_PATH buffer silently cut a 260-character field
+                // short, and a fixed 1,024 cut longer arguments (another tool, or the shell itself, writes them) at 1,023.
+                int size = Math.Max(ReadBuffer, longest + 1);
+                var buffer = new StringBuilder(size);
                 link.GetPath(buffer, buffer.Capacity, IntPtr.Zero, SlgpRawPath);
                 string target = buffer.ToString();
                 // A URL or shell-namespace target is stored as an item ID list with no file path: https://x read back as "".
                 if (target.Length == 0) target = ParsingName(link) ?? "";
 
-                buffer = new StringBuilder(ReadBuffer);
+                buffer = new StringBuilder(size);
                 link.GetArguments(buffer, buffer.Capacity);
                 string args = buffer.ToString();
 
-                buffer = new StringBuilder(ReadBuffer);
+                buffer = new StringBuilder(size);
                 link.GetWorkingDirectory(buffer, buffer.Capacity);
                 string workDir = buffer.ToString();
 
-                buffer = new StringBuilder(ReadBuffer);
-                link.GetDescription(buffer, buffer.Capacity);
-                string description = buffer.ToString();
+                // As stored: the shell resolves an "@file,-id" description, so a resource it could not load threw a bare
+                // COMException (E_FAIL) out of Read, and one it could came back as the resource's text, not what was set.
+                string description;
+                if (name is null) description = "";
+                else if (name.Unicode) description = Encoding.Unicode.GetString(name.Bytes);
+                else
+                {
+                    buffer = new StringBuilder(size);
+                    try { link.GetDescription(buffer, buffer.Capacity); description = buffer.ToString(); }
+                    catch (COMException) { description = Encoding.Latin1.GetString(name.Bytes); }
+                }
 
-                buffer = new StringBuilder(ReadBuffer);
+                buffer = new StringBuilder(size);
                 link.GetIconLocation(buffer, buffer.Capacity, out int iconIndex);
                 string iconPath = buffer.ToString();
 
@@ -213,8 +234,19 @@ namespace ToolBelt.Windows
         // ([MS-SHLLINK] 2.1 to 2.5). The shell loads a cut-short file without complaint: cut anywhere from byte 77 on, a
         // shortcut read back as the Desktop, an empty target, a made-up CLSID or half a folder name. Another header is
         // left to the shell, which refuses it.
-        private static bool IsWhole(string path)
+        private sealed class StoredString
         {
+            public StoredString(byte[] bytes, bool unicode) { Bytes = bytes; Unicode = unicode; }
+            public byte[] Bytes { get; }
+            public bool Unicode { get; }
+        }
+
+        // Also gives the stored description (NAME_STRING), or null when there is none or the header is not a link's.
+        // Also gives the longest string's length in characters.
+        private static bool IsWhole(string path, out StoredString? name, out int longest)
+        {
+            name = null;
+            longest = 0;
             using var fs = new System.IO.FileStream(path, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite | System.IO.FileShare.Delete);
             long length = fs.Length;
             var header = new byte[0x4C];
@@ -247,6 +279,15 @@ namespace ToolBelt.Windows
                 if ((flags & bit) != 0)
                 {
                     if (!Read(2, out uint n)) return false;
+                    longest = Math.Max(longest, (int)n);
+                    if (bit == 0x4)
+                    {
+                        if (at + 2 + (long)n * unit > length) return false;
+                        var bytes = new byte[n * unit];
+                        fs.Position = at + 2;
+                        if (Fill(fs, bytes) < bytes.Length) return false;
+                        name = new StoredString(bytes, unit == 2);
+                    }
                     at += 2 + (long)n * unit;
                 }
             while (true)   // extra data blocks, each a 4-byte size that counts itself, ended by one under 4

@@ -132,6 +132,20 @@ namespace ToolBelt.Windows
 
         // commandLine is the process's own argv (host first). The host's options before the app's path are kept: relaunching
         // "dotnet exec --runtimeconfig x.json app.dll" as "dotnet app.dll" could bind the app to a different runtime.
+        // Where the app's path is in the host's argv (1 when it is not found: no host options kept). The host reads options
+        // ("--name value": every one takes a value) up to its first other argument, the app, so an option's value that was
+        // the app's own path ("--depsfile app.dll app.dll") was taken for it and the real app path read as an argument.
+        private static int HostAppIndex(string[] commandLine, string entryAssemblyPath)
+        {
+            int i = 1;
+            if (i < commandLine.Length && commandLine[i] == "exec") i++;
+            while (i + 1 < commandLine.Length && commandLine[i].StartsWith("--", StringComparison.Ordinal)) i += 2;
+            if (i < commandLine.Length && SamePath(commandLine[i], entryAssemblyPath)) return i;
+            for (i = 1; i < commandLine.Length; i++)
+                if (SamePath(commandLine[i], entryAssemblyPath)) return i;
+            return 1;
+        }
+
         private static (string File, string Arguments) RestartCommandFrom(string processPath, string? entryAssemblyPath,
             string[]? commandLine, string? arguments)
         {
@@ -141,16 +155,7 @@ namespace ToolBelt.Windows
                 throw new InvalidOperationException("Running under the dotnet host, but the app's entry assembly path is unknown.");
             var parts = new List<string>();
             if (commandLine != null)
-            {
-                for (int i = 1; i < commandLine.Length; i++)
-                {
-                    if (SamePath(commandLine[i], entryAssemblyPath!))
-                    {
-                        for (int j = 1; j < i; j++) parts.Add(commandLine[j]);
-                        break;
-                    }
-                }
-            }
+                for (int j = 1, at = HostAppIndex(commandLine, entryAssemblyPath!); j < at; j++) parts.Add(commandLine[j]);
             parts.Add(entryAssemblyPath!);
             string app = JoinArguments(parts);
             return (processPath, string.IsNullOrEmpty(arguments) ? app : app + " " + arguments);
