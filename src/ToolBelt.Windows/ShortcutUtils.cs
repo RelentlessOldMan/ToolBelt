@@ -67,6 +67,12 @@ namespace ToolBelt.Windows
                 throw new ArgumentException("The shortcut path is not valid: " + ex.Message, "shortcutPath", ex);
             }
             if (full.Length >= MaxPath) throw new ArgumentException($"The shell reads and writes a shortcut file path of at most {MaxPath - 1} characters.", "shortcutPath");
+            // .NET Core's GetFullPath no longer refuses characters a file name cannot hold: "a|b.lnk" reached the shell and
+            // came out as FileNotFoundException (ERROR_INVALID_NAME).
+            int start = full.StartsWith(@"\\?\", StringComparison.Ordinal) || full.StartsWith(@"\\.\", StringComparison.Ordinal) ? 4 : 0;
+            for (int i = start; i < full.Length; i++)
+                if (full[i] < ' ' || full[i] == '<' || full[i] == '>' || full[i] == '|' || full[i] == '"' || full[i] == '*' || full[i] == '?')
+                    throw new ArgumentException($"The shortcut path holds a character a file name cannot have (U+{(int)full[i]:X4}).", "shortcutPath");
         }
 
         // The shell rooted a relative target at the drive root (sub\x.exe, ..\x.exe and \sub\x.exe all became C:\...) and
@@ -74,8 +80,11 @@ namespace ToolBelt.Windows
         private static string ResolveTarget(string target)
         {
             // The shell refuses the extended-length prefix (E_INVALIDARG): \\?\C:\x.exe is C:\x.exe, \\?\UNC\s\x is \\s\x.
-            if (target.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) target = @"\\" + target.Substring(8);
-            else if (target.StartsWith(@"\\?\", StringComparison.Ordinal) && target.Length > 6 && target[5] == ':') target = target.Substring(4);
+            // The device prefix \\.\ the same: \\.\C:\x.exe was written as \\C:\x.exe, a share on a server named "C:".
+            if (target.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase) || target.StartsWith(@"\\.\UNC\", StringComparison.OrdinalIgnoreCase))
+                target = @"\\" + target.Substring(8);
+            else if ((target.StartsWith(@"\\?\", StringComparison.Ordinal) || target.StartsWith(@"\\.\", StringComparison.Ordinal)) && target.Length > 6 && target[5] == ':')
+                target = target.Substring(4);
             // A shell item's parsing name, as Read reports one (::{645FF040-...}), was resolved as a relative file name.
             if (target.IndexOf('%') >= 0 || target.StartsWith("::", StringComparison.Ordinal) || System.IO.Path.IsPathFullyQualified(target))
                 return target;
@@ -147,7 +156,9 @@ namespace ToolBelt.Windows
 
         /// <summary>
         /// Reads the shortcut at <paramref name="shortcutPath"/> into a <see cref="ShortcutInfo"/>. Throws
-        /// <see cref="System.IO.InvalidDataException"/> if the file is not a readable shortcut.
+        /// <see cref="System.IO.InvalidDataException"/> if the file is not a readable shortcut, or is cut short. A missing
+        /// file throws <see cref="System.IO.FileNotFoundException"/>, and a directory or a file that cannot be opened
+        /// <see cref="UnauthorizedAccessException"/> or <see cref="System.IO.IOException"/>.
         /// </summary>
         public static ShortcutInfo Read(string shortcutPath)
         {
@@ -158,6 +169,7 @@ namespace ToolBelt.Windows
             // target, where text or random bytes are refused.
             var file = new System.IO.FileInfo(shortcutPath);
             if (file.Exists && file.Length < 0x4C) throw new System.IO.InvalidDataException("The file is not a readable shortcut.");
+            if (file.Exists && !IsWhole(shortcutPath)) throw new System.IO.InvalidDataException("The shortcut file is cut short.");
             IShellLinkW link = NewShellLink();
             try
             {
@@ -196,6 +208,69 @@ namespace ToolBelt.Windows
             }
             finally { Marshal.FinalReleaseComObject(link); }
         }
+
+        // Whether a file with a shortcut header holds every structure its flags announce, through the terminal block
+        // ([MS-SHLLINK] 2.1 to 2.5). The shell loads a cut-short file without complaint: cut anywhere from byte 77 on, a
+        // shortcut read back as the Desktop, an empty target, a made-up CLSID or half a folder name. Another header is
+        // left to the shell, which refuses it.
+        private static bool IsWhole(string path)
+        {
+            using var fs = new System.IO.FileStream(path, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite | System.IO.FileShare.Delete);
+            long length = fs.Length;
+            var header = new byte[0x4C];
+            if (Fill(fs, header) < header.Length) return false;
+            if (BitConverter.ToUInt32(header, 0) != 0x4C || new Guid(new ReadOnlySpan<byte>(header, 4, 16)) != LinkClsid) return true;
+            uint flags = BitConverter.ToUInt32(header, 20);
+            long at = 0x4C;
+            var size = new byte[4];
+            bool Read(int bytes, out uint value)
+            {
+                value = 0;
+                if (at + bytes > length) return false;
+                fs.Position = at;
+                if (Fill(fs, size, bytes) < bytes) return false;
+                value = bytes == 2 ? BitConverter.ToUInt16(size, 0) : BitConverter.ToUInt32(size, 0);
+                return true;
+            }
+            if ((flags & 0x1) != 0)   // HasLinkTargetIDList: a 2-byte size, then the list
+            {
+                if (!Read(2, out uint n)) return false;
+                at += 2 + n;
+            }
+            if ((flags & 0x2) != 0)   // HasLinkInfo: a 4-byte size that counts itself
+            {
+                if (!Read(4, out uint n) || n < 4) return false;
+                at += n;
+            }
+            int unit = (flags & 0x80) != 0 ? 2 : 1;   // IsUnicode
+            for (uint bit = 0x4; bit <= 0x40; bit <<= 1)   // name, relative path, working directory, arguments, icon location
+                if ((flags & bit) != 0)
+                {
+                    if (!Read(2, out uint n)) return false;
+                    at += 2 + (long)n * unit;
+                }
+            while (true)   // extra data blocks, each a 4-byte size that counts itself, ended by one under 4
+            {
+                if (!Read(4, out uint n)) return false;
+                if (n < 4) return true;
+                at += n;
+            }
+        }
+
+        private static int Fill(System.IO.Stream s, byte[] buffer, int count = -1)
+        {
+            if (count < 0) count = buffer.Length;
+            int got = 0;
+            while (got < count)
+            {
+                int n = s.Read(buffer, got, count - got);
+                if (n == 0) break;
+                got += n;
+            }
+            return got;
+        }
+
+        private static readonly Guid LinkClsid = new Guid("00021401-0000-0000-C000-000000000046");
 
         private static string? ParsingName(IShellLinkW link)
         {

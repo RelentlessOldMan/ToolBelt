@@ -243,8 +243,9 @@ namespace ToolBelt.Windows
             else if (kind == RegistryValueKind.DWord || kind == RegistryValueKind.QWord)
                 value = ToWord(value, kind == RegistryValueKind.QWord);
             // A Uri went through ToString(), which unescapes ("%20" became a space): its original text reads back exactly.
-            else if (value is Uri uri && (kind == RegistryValueKind.Unknown || kind == RegistryValueKind.String))
-            { value = uri.OriginalString; kind = RegistryValueKind.String; }
+            // ExpandString too: http://x/a%20b was stored as "http://x/a b".
+            else if (value is Uri uri && (kind == RegistryValueKind.Unknown || kind == RegistryValueKind.String || kind == RegistryValueKind.ExpandString))
+            { value = uri.OriginalString; if (kind == RegistryValueKind.Unknown) kind = RegistryValueKind.String; }
             // A collection other than string[] and byte[] was stored as its type name.
             else if (value is System.Collections.IEnumerable && !(value is string) && !(value is byte[]) && !(value is string[]))
                 throw new ArgumentException($"A {value.GetType().Name} cannot be stored; pass a string[] or byte[].", nameof(value));
@@ -392,7 +393,15 @@ namespace ToolBelt.Windows
                     if (!System.Numerics.BigInteger.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out n))
                         throw new ArgumentException($"'{s}' is not an integer.", nameof(value));
                     break;
-                default: return value;   // the rest: RegistryKey decides
+                // The rest as RegistryKey converts them (Convert.ToInt32/ToInt64, invariant), but here, before the subkey is
+                // created: a byte[], Guid or DateTime it then refused left the new (nested) keys behind.
+                default:
+                    try { n = qword ? Convert.ToInt64(value, CultureInfo.InvariantCulture) : Convert.ToInt32(value, CultureInfo.InvariantCulture); }
+                    catch (Exception ex) when (ex is InvalidCastException || ex is FormatException || ex is OverflowException)
+                    {
+                        throw new ArgumentException($"A {value.GetType().Name} cannot be stored as {(qword ? "QWORD" : "DWORD")}: {ex.Message}", nameof(value), ex);
+                    }
+                    break;
             }
             int bits = qword ? 64 : 32;
             if (n < -(System.Numerics.BigInteger.One << (bits - 1)) || n >= System.Numerics.BigInteger.One << bits)

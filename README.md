@@ -1210,6 +1210,7 @@ tests/
     WindowsReview207Tests.cs (twelfth pass: one forward deadline, registry keys over 32 levels deep, privilege scopes closed out of order, a process that has exited, JobObject.Start's arguments, a DIB header too short for its masks)
     WindowsReview211Tests.cs (thirteenth pass: free space for a short relative path under a deep directory, damaged and URL shortcuts, \\?\ shortcut targets, an unknown battery state, a path as a file extension, an unpadded last DIB row, NVMe over Fabrics, the dotnet host's options and directory on restart, the event-log truncation length)
     WindowsReview221Tests.cs (fourteenth pass: arrays given a text kind, a NUL in a multi-string, every integer type as a DWORD or QWORD, the PerformanceData hive, a 1-pixel-wide capture 2^24 tall)
+    WindowsReview244Tests.cs (fifteenth pass: a cut-short .lnk at every length, a device-prefixed target, a shortcut path with a character no file name holds, a NUL in clipboard text, a Uri as ExpandString, no keys left by a refused DWORD or QWORD)
     FlakeRootCauseTests.cs  (round 46: JobObject.Start keeps grandchildren in the job, refuses over the limit before running)
     DriveAndVolumeInfoTests.cs
     MonitorInfoTests.cs

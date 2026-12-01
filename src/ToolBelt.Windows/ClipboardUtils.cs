@@ -31,10 +31,15 @@ namespace ToolBelt.Windows
         /// <summary>Returns the clipboard's Unicode text, or null if it holds no text.</summary>
         public static string? GetText() => RunSta(GetTextCore);
 
-        /// <summary>Replaces the clipboard contents with <paramref name="text"/> (an empty string is valid).</summary>
+        /// <summary>
+        /// Replaces the clipboard contents with <paramref name="text"/> (an empty string is valid). The text may not hold a
+        /// NUL: Unicode clipboard text ends at the first one.
+        /// </summary>
         public static void SetText(string text)
         {
             if (text is null) throw new ArgumentNullException(nameof(text));
+            // "a\0b" was stored whole and read back by GetText (and every other program) as "a", without a word.
+            if (text.IndexOf('\0') >= 0) throw new ArgumentException("Clipboard text ends at a NUL, so it must not contain one.", nameof(text));
             RunSta<object?>(() => { SetTextCore(text); return null; });
         }
 
