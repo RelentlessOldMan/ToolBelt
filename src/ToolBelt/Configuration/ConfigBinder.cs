@@ -41,6 +41,9 @@ namespace ToolBelt.Configuration
     /// ("Server=localhost" beside "Server:Port"), a key given twice in different casing with different values ("Port",
     /// "PORT"), or a setter that throws is reported as an error.</item>
     /// <item>A key whose value is null is unset: the property keeps its default.</item>
+    /// <item>Keys and property names match case-insensitively by <see cref="ConfigLayers"/>' rule, the same on every runtime:
+    /// ASCII and the Latin, Greek, Cyrillic, Armenian and fullwidth Latin letters with a simple upper/lower pair match their
+    /// pair; every other character matches only itself.</item>
     /// <item>A class may contain its own type (a fallback <c>Opts</c> inside <c>Opts</c>): each configured level is bound,
     /// down to <see cref="MaxDepth"/> sections; a key nested deeper is reported as an error.</item>
     /// <item>A <see cref="DateTimeOffset"/> without an offset is read as UTC (not the machine's zone). A
@@ -62,9 +65,10 @@ namespace ToolBelt.Configuration
             if (string.IsNullOrEmpty(separator)) throw new ArgumentException("Separator must not be empty.", nameof(separator));
 
             var errors = new List<string>();
-            // Normalize to case-insensitive lookup so "Server:Port" and "server:port" resolve alike.
-            var lookup = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
-            var spelled = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            // Normalize to case-insensitive lookup so "Server:Port" and "server:port" resolve alike, by ConfigLayers' fixed rule:
+            // the runtime's ignore-case differs between .NET Framework and .NET 8 ("Μ" bound a property "µ" on one only).
+            var lookup = new Dictionary<string, string?>(KeyComparer.Instance);
+            var spelled = new Dictionary<string, string>(KeyComparer.Instance);
             foreach (var kv in values)
             {
                 // The dictionary's own ArgumentNullException("key") escaped; ConfigLayers says this.
@@ -99,7 +103,7 @@ namespace ToolBelt.Configuration
         private static PropertyInfo? CaseTwin(PropertyInfo prop, PropertyInfo[] props)
         {
             foreach (PropertyInfo p in props)
-                if (p.Name != prop.Name && p.Name.Equals(prop.Name, StringComparison.OrdinalIgnoreCase)
+                if (p.Name != prop.Name && KeyComparer.Instance.Equals(p.Name, prop.Name)
                     && p.GetIndexParameters().Length == 0 && !IsHidden(p, props))
                     return p;
             return null;
@@ -258,7 +262,7 @@ namespace ToolBelt.Configuration
         {
             List<string>? longer = null;
             foreach (PropertyInfo p in props)
-                if (p.Name.Length > prop.Name.Length + sep.Length && p.Name.StartsWith(prop.Name + sep, StringComparison.OrdinalIgnoreCase)
+                if (p.Name.Length > prop.Name.Length + sep.Length && KeyComparer.StartsWith(p.Name, prop.Name + sep)
                     && p.GetIndexParameters().Length == 0 && !IsHidden(p, props))
                     (longer ??= new List<string>()).Add(prefix.Length == 0 ? p.Name : prefix + sep + p.Name);
             if (longer == null) return scope;
@@ -267,7 +271,7 @@ namespace ToolBelt.Configuration
             {
                 bool sibling = false;
                 foreach (string s in longer)
-                    if (k.Equals(s, StringComparison.OrdinalIgnoreCase) || k.StartsWith(s + sep, StringComparison.OrdinalIgnoreCase)) { sibling = true; break; }
+                    if (KeyComparer.Instance.Equals(k, s) || KeyComparer.StartsWith(k, s + sep)) { sibling = true; break; }
                 if (!sibling) own.Add(k);
             }
             return own;
@@ -285,7 +289,7 @@ namespace ToolBelt.Configuration
         private static bool HasSection(List<string> scope, string sectionPrefix)
         {
             foreach (string k in scope)
-                if (k.StartsWith(sectionPrefix, StringComparison.OrdinalIgnoreCase)) return true;
+                if (KeyComparer.StartsWith(k, sectionPrefix)) return true;
             return false;
         }
 
@@ -293,7 +297,7 @@ namespace ToolBelt.Configuration
         {
             var keys = new List<string>();
             foreach (string k in scope)
-                if (k.StartsWith(sectionPrefix, StringComparison.OrdinalIgnoreCase)) keys.Add(k);
+                if (KeyComparer.StartsWith(k, sectionPrefix)) keys.Add(k);
             return keys;
         }
 
@@ -318,7 +322,7 @@ namespace ToolBelt.Configuration
             foreach (string k in scope)
             {
                 // An empty index ("Hosts:") was skipped here, so its value was dropped without a word.
-                if (!k.StartsWith(itemPrefix, StringComparison.OrdinalIgnoreCase) || values[k] is null) continue;
+                if (!KeyComparer.StartsWith(k, itemPrefix) || values[k] is null) continue;
                 string index = k.Substring(itemPrefix.Length);
                 bool digits = index.Length > 0;
                 foreach (char ch in index) if (ch < '0' || ch > '9') { digits = false; break; }
@@ -798,7 +802,11 @@ namespace ToolBelt.Configuration
                 int dot = mantissa.IndexOf('.');
                 string digits = (dot < 0 ? mantissa : mantissa.Remove(dot, 1)).TrimStart('0');
                 if (digits.Length == 0) return;
-                long termScale = (dot < 0 ? 0 : mantissa.Length - dot - 1) - exp;      // the number is digits / 10^termScale
+                int fraction = dot < 0 ? 0 : mantissa.Length - dot - 1;
+                // fraction − exp overflowed for an exponent near long.MinValue: "1e-9223372036854775808s" read 1 s. Such a term is
+                // under 10^-(9.2e18 − 2^31) of a unit, so it vanishes.
+                if (exp < 0 && fraction > long.MaxValue + exp) return;
+                long termScale = fraction - exp;      // the number is digits / 10^termScale
                 const int MaxScale = 400;
                 if (termScale > MaxScale)
                 {
@@ -842,6 +850,51 @@ namespace ToolBelt.Configuration
         {
             Type? inner = Nullable.GetUnderlyingType(type);
             return inner != null ? FriendlyName(inner) + "?" : type.Name;
+        }
+
+        // Case-insensitive by a fixed rule (a copy of ConfigLayers'). A character folds to its uppercase only inside the ranges
+        // below, and only when that uppercase lowers back to it; there .NET Framework 4.8 and .NET 8 agree on every pair.
+        // Outside them (IPA, Georgian, Cherokee, newer additions) and for one-way mappings (µ, ς, ſ, Dž, the Kelvin sign) the
+        // runtimes' tables differ, so a character matches only itself.
+        private sealed class KeyComparer : IEqualityComparer<string>
+        {
+            public static readonly KeyComparer Instance = new KeyComparer();
+
+            private static char Fold(char c)
+            {
+                if (c < 0x80) return c >= 'a' && c <= 'z' ? (char)(c - 32) : c;
+                bool inScope = c <= 0x023E || (c >= 0x0241 && c <= 0x024F) || (c >= 0x0370 && c <= 0x03F2)
+                    || (c >= 0x03F4 && c <= 0x0523) || (c >= 0x0531 && c <= 0x0587) || (c >= 0xFF21 && c <= 0xFF5A);
+                if (!inScope) return c;
+                char u = char.ToUpperInvariant(c);
+                return u != c && char.ToLowerInvariant(u) == c ? u : c;
+            }
+
+            public static bool StartsWith(string s, string prefix)
+            {
+                if (s.Length < prefix.Length) return false;
+                for (int i = 0; i < prefix.Length; i++)
+                    if (s[i] != prefix[i] && Fold(s[i]) != Fold(prefix[i])) return false;
+                return true;
+            }
+
+            public bool Equals(string? x, string? y)
+            {
+                if (ReferenceEquals(x, y)) return true;
+                if (x is null || y is null || x.Length != y.Length) return false;
+                return StartsWith(x, y);
+            }
+
+            public int GetHashCode(string s)
+            {
+                if (s is null) throw new ArgumentNullException(nameof(s));
+                unchecked
+                {
+                    int h = (int)2166136261;
+                    foreach (char c in s) h = (h ^ Fold(c)) * 16777619;
+                    return h;
+                }
+            }
         }
     }
 }

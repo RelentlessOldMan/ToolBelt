@@ -387,7 +387,11 @@ namespace ToolBelt.Configuration
                 int dot = mantissa.IndexOf('.');
                 string digits = (dot < 0 ? mantissa : mantissa.Remove(dot, 1)).TrimStart('0');
                 if (digits.Length == 0) return;
-                long termScale = (dot < 0 ? 0 : mantissa.Length - dot - 1) - exp;      // the number is digits / 10^termScale
+                int fraction = dot < 0 ? 0 : mantissa.Length - dot - 1;
+                // fraction − exp overflowed for an exponent near long.MinValue: "1e-9223372036854775808s" read 1 s. Such a term is
+                // under 10^-(9.2e18 − 2^31) of a unit, so it vanishes.
+                if (exp < 0 && fraction > long.MaxValue + exp) return;
+                long termScale = fraction - exp;      // the number is digits / 10^termScale
                 const int MaxScale = 400;
                 if (termScale > MaxScale)
                 {

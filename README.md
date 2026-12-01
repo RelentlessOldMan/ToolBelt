@@ -292,7 +292,7 @@ src/
     Configuration/
       ConfigLayers.cs       merge sources by priority into a flat key space (with provenance); keys fold case by one
                             fixed rule on every runtime, and a key held only as null is not found
-      ConfigBinder.cs       bind a flat key space to a typed object (nested/arrays/enums/durations); public setters only, null = unset
+      ConfigBinder.cs       bind a flat key space to a typed object (nested/arrays/enums/durations); public setters only, null = unset; keys fold case as ConfigLayers does
       EnvironmentVariables.cs  typed env reads (int/bool/duration/enum/list), malformed = error naming the variable
       SettingsStore.cs      per-user JSON settings: atomic save (saves of one file in a process take turns), corrupt file moved aside, defaults, Update restores on a throw;
                             an unreadable file is never overwritten except by Reset, a symlink is written through, any
@@ -790,6 +790,7 @@ tests/
       DocumentsConfigReview194Tests.cs (round 194: Word tables over 63 columns, signless zeros and short huge percentages in Comparison, DateTime offsets as UTC, properties differing only in case, list items that are only a marker)
       DocumentsConfigReview217Tests.cs (round 217: net48 GetDouble rounding, long duration fractions, PDF break spaces, nested bullets and emoji code lines, root constructor exceptions, CodeBlock and ImageData checks, ConfigLayers key casing and null-only keys)
       DocumentsConfigReview222Tests.cs (round 222: empty and indented blocks after a list, fences and setext lines in items, metadata key white space, Comparison rounding against its threshold, SettingsStore saves racing in one process)
+      DocumentsConfigReview242Tests.cs (fifteenth pass: duration exponents near long.MinValue, ConfigBinder folding case by ConfigLayers' rule on every runtime)
       DocumentsConfigReview155Tests.cs (round 155: a load during a slow save waits two seconds, then warns)
     Enums/
       EnumExtensionsTests.cs
