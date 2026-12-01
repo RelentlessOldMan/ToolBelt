@@ -169,6 +169,17 @@ namespace ToolBelt.Collections
 
             public void Seal() => _sealed = _item != null && _hashed;
 
+            // Lifts the seal for a read made from inside a change (a value type's hash that reads the map), which must
+            // match an equal copy of the pinned item as any other read would; returns what Reseal puts back.
+            public bool Unseal()
+            {
+                bool was = _sealed;
+                _sealed = false;
+                return was;
+            }
+
+            public void Reseal(bool was) => _sealed = was;
+
             public void Unpin()
             {
                 _item = null;
@@ -209,13 +220,19 @@ namespace ToolBelt.Collections
         }
 
         // Lookups set the mark too, keeping what it held (round 232): an Equals that removed the pair during one left the
-        // lookup holding the removed slot (TryGetByKey returned true with a null value, the map empty).
+        // lookup holding the removed slot (TryGetByKey returned true with a null value, the map empty). A lookup made
+        // from inside a change lifts the seal while it runs: sealed, it missed an equal copy of the pinned item (round 237).
         private bool Find<TK, TV>(Dictionary<TK, TV> map, TK item, out TV found) where TK : notnull
         {
-            bool was = _changing;
+            bool was = _changing, keys = _keys.Unseal(), values = _values.Unseal();
             _changing = true;
             try { return map.TryGetValue(item, out found!); }
-            finally { _changing = was; }
+            finally
+            {
+                _changing = was;
+                _keys.Reseal(keys);
+                _values.Reseal(values);
+            }
         }
 
         // Set while a change runs a key's or a value's GetHashCode or Equals. A change made from there (re-entrantly)
