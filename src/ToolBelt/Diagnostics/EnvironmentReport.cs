@@ -48,8 +48,10 @@ namespace ToolBelt.Diagnostics
             var vars = new Dictionary<string, string>(windows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
             foreach (string name in names)
             {
-                // The OS reads a name only up to a NUL: "PATH\0X" was reported with PATH's value. No variable has one.
-                if (name.IndexOf('\0') >= 0) continue;
+                // The OS reads a name only up to a NUL: "PATH\0X" was reported with PATH's value. No variable has one. Nor
+                // an '=' past the first character (Windows keeps hidden ones such as "=C:"): "A=B" matched the entry
+                // "A=B=val" of variable A, reporting "val" for a variable that does not exist.
+                if (name.IndexOf('\0') >= 0 || name.IndexOf('=', 1) >= 0) continue;
                 string? value = get(name);
                 if (value != null) vars[name] = value;
             }
@@ -148,7 +150,8 @@ namespace ToolBelt.Diagnostics
             return sb.ToString();
         }
 
-        // Appends text, each later line of it (after CR LF, CR or LF) starting with the indent.
+        // Appends text, each later line of it (after CR LF, CR or LF) starting with the indent. An empty line gets none: a
+        // value ending in a line break, or with a blank line, wrote lines of only spaces (as ExceptionUtils did).
         private static void AppendLines(StringBuilder sb, string text, string indent)
         {
             int start = 0;
@@ -156,9 +159,10 @@ namespace ToolBelt.Diagnostics
             {
                 char c = text[i];
                 if (c != '\r' && c != '\n') continue;
-                sb.Append(text, start, i - start).AppendLine().Append(indent);
+                sb.Append(text, start, i - start).AppendLine();
                 if (c == '\r' && i + 1 < text.Length && text[i + 1] == '\n') i++;
                 start = i + 1;
+                if (start < text.Length && text[start] != '\r' && text[start] != '\n') sb.Append(indent);
             }
             sb.Append(text, start, text.Length - start);
         }

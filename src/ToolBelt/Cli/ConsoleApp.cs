@@ -170,19 +170,24 @@ namespace ToolBelt.Cli
         // An exception whose ToString throws (a broken override) escaped RunAsync. ToString recurses once per
         // level of inner exceptions and copies the inner text at each: a chain 20,000 deep overflowed the stack (which
         // no catch stops) and one 10,000 deep took 12 s, and a cycle made by reflection overflowed too. Up to 64 levels
-        // (and 10,000 exceptions) keep the runtime's own text; past that, each of the first 256 exceptions gets its type,
+        // (and 10,000 copies of a message, below) keep the runtime's own text; past that, each of the first 256 exceptions gets its type,
         // message and stack, walked without recursion.
         private static string Describe(Exception ex)
         {
-            var walk = new System.Collections.Generic.Stack<(Exception Exception, int Depth)>();
-            walk.Push((ex, 0));
+            var walk = new System.Collections.Generic.Stack<(Exception Exception, int Depth, int Aggregates)>();
+            walk.Push((ex, 0, 0));
             bool deep = false;
-            for (int visits = 0; walk.Count > 0 && !deep; visits++)
+            long copies = 0;
+            while (walk.Count > 0 && !deep)
             {
-                var (e, depth) = walk.Pop();
-                if (depth > 64 || visits == 10_000) deep = true;
-                else if (e is AggregateException agg) foreach (Exception inner in agg.InnerExceptions) walk.Push((inner, depth + 1));
-                else if (e.InnerException != null) walk.Push((e.InnerException, depth + 1));
+                var (e, depth, aggregates) = walk.Pop();
+                // The runtime's text repeats a message once for each aggregate above it (in each one's Message): 64 nested
+                // aggregates of 150 messages each made 33.6M characters, over a second a call, though 10,000 exceptions
+                // were allowed. So each counts once more per aggregate above it; a flat aggregate stays cheap.
+                copies += aggregates + 1;
+                if (depth > 64 || copies > 10_000) deep = true;
+                else if (e is AggregateException agg) foreach (Exception inner in agg.InnerExceptions) walk.Push((inner, depth + 1, aggregates + 1));
+                else if (e.InnerException != null) walk.Push((e.InnerException, depth + 1, aggregates));
             }
             if (!deep)
             {
@@ -239,7 +244,7 @@ namespace ToolBelt.Cli
         {
             var todo = new System.Collections.Generic.Stack<(AggregateException Aggregate, int Depth)>();
             todo.Push((agg, 0));
-            int count = 1;
+            int count = 0;   // the exceptions inside: from 1 (the aggregate too), exactly 256 counted as past 256
             while (todo.Count > 0)
             {
                 var (a, depth) = todo.Pop();

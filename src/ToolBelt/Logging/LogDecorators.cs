@@ -148,9 +148,11 @@ namespace ToolBelt.Logging
         private bool _disposed;
         // Each forwarded event starts a run, written outside the lock. A run's "(repeated N times)" summary taken while
         // that first write is still in flight is handed to its writer, which writes it after: under concurrency the
-        // summary was written before the event it summarized. Keyed by run, with the summaries handed over.
+        // summary was written before the event it summarized. Keyed by run, with the summaries handed over. The event that
+        // ended the run is handed over after its summary (with its own run, which that writer then carries on): written
+        // at once, a thread's A, A, A, B came out as B before "A (repeated 3 times)".
         private long _run;
-        private readonly Dictionary<long, List<LogEvent>?> _inFlight = new Dictionary<long, List<LogEvent>?>();
+        private readonly Dictionary<long, List<(LogEvent Event, long Run)>?> _inFlight = new Dictionary<long, List<(LogEvent Event, long Run)>?>();
         private bool _disposeDeferred;
 
         public RateLimitedSink(ILogSink inner, TimeSpan window, Func<DateTimeOffset>? clock = null, bool ownsInner = false)
@@ -168,6 +170,7 @@ namespace ToolBelt.Logging
             DateTimeOffset now = _clock();
             LogEvent? summary;
             long run;
+            bool handedOver = false;
             // The inner sink is called outside the lock: a blocking AsyncLogSink inside, whose consumer logged back
             // through this sink, deadlocked (the consumer waited for the lock, the lock's holder for queue space).
             lock (_gate)
@@ -184,9 +187,17 @@ namespace ToolBelt.Logging
                     _lastSuppressed = logEvent;
                     return;
                 }
-                summary = HandOver(TakeSummary());
+                summary = TakeSummary();
+                long previous = _run;
                 run = ++_run;
                 _inFlight[run] = null;
+                if (summary != null && _inFlight.ContainsKey(previous))
+                {
+                    Hand(previous, summary, 0);
+                    Hand(previous, logEvent, run);
+                    summary = null;
+                    handedOver = true;
+                }
                 // The window starts before the write: an inner sink that threw left it unstarted, so a flood of a message
                 // that failed to write was never suppressed.
                 _hasCurrent = true;
@@ -197,6 +208,7 @@ namespace ToolBelt.Logging
                 _suppressed = 0;
                 _lastSuppressed = null;
             }
+            if (handedOver) return;   // the earlier run's writer writes it (and reports its errors)
             var errors = new List<Exception>();
             if (summary != null)
             {
@@ -205,25 +217,40 @@ namespace ToolBelt.Logging
             }
             try { _inner.Emit(logEvent); }
             catch (Exception ex) { errors.Add(ex); }
-            List<LogEvent>? handed;
-            bool dispose;
-            lock (_gate)
+            // Write what was handed to this run while it was in flight; an event handed over makes its run this writer's.
+            for (long current = run; current != 0;)
             {
-                _inFlight.TryGetValue(run, out handed);
-                _inFlight.Remove(run);
-                dispose = _disposeDeferred && _inFlight.Count == 0;
-                if (dispose) _disposeDeferred = false;
-            }
-            if (handed != null)
-                foreach (LogEvent s in handed)
+                List<(LogEvent Event, long Run)>? handed;
+                bool dispose = false;
+                lock (_gate)
                 {
-                    try { _inner.Emit(s); }
-                    catch (Exception ex) { errors.Add(ex); }
+                    _inFlight.TryGetValue(current, out handed);
+                    if (handed != null) _inFlight[current] = null;
+                    else
+                    {
+                        _inFlight.Remove(current);
+                        dispose = _disposeDeferred && _inFlight.Count == 0;
+                        if (dispose) _disposeDeferred = false;
+                    }
                 }
-            if (dispose)
-            {
-                try { _inner.Dispose(); }
-                catch (Exception ex) { errors.Add(ex); }
+                if (handed == null)
+                {
+                    if (dispose)
+                    {
+                        try { _inner.Dispose(); }
+                        catch (Exception ex) { errors.Add(ex); }
+                    }
+                    break;
+                }
+                foreach (var (e, next) in handed)
+                {
+                    try { _inner.Emit(e); }
+                    catch (Exception ex) { errors.Add(ex); }
+                    if (next == 0) continue;
+                    // Handed over last: nothing more comes to this run once a later one has started.
+                    lock (_gate) _inFlight.Remove(current);
+                    current = next;
+                }
             }
             if (errors.Count == 1) ExceptionDispatchInfo.Capture(errors[0]).Throw();
             if (errors.Count > 1) throw new AggregateException(errors);   // all of them, not just one
@@ -232,10 +259,16 @@ namespace ToolBelt.Logging
         // The summary, or null once handed to the current run's writer while its first write is still in flight.
         private LogEvent? HandOver(LogEvent? summary)
         {
-            if (summary == null || !_inFlight.TryGetValue(_run, out var handed)) return summary;
-            if (handed == null) _inFlight[_run] = handed = new List<LogEvent>();
-            handed.Add(summary);
+            if (summary == null || !_inFlight.ContainsKey(_run)) return summary;
+            Hand(_run, summary, 0);
             return null;
+        }
+
+        private void Hand(long run, LogEvent logEvent, long itsRun)
+        {
+            List<(LogEvent Event, long Run)>? handed = _inFlight[run];
+            if (handed == null) _inFlight[run] = handed = new List<(LogEvent Event, long Run)>();
+            handed.Add((logEvent, itsRun));
         }
 
         private LogEvent? TakeSummary()

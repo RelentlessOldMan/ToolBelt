@@ -347,7 +347,7 @@ namespace ToolBelt.Diagnostics
         {
             var todo = new System.Collections.Generic.Stack<(AggregateException Aggregate, int Depth)>();
             todo.Push((agg, 0));
-            int count = 1;
+            int count = 0;   // the exceptions inside: from 1 (the aggregate too), exactly 256 counted as past 256
             while (todo.Count > 0)
             {
                 var (a, depth) = todo.Pop();

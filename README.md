@@ -1187,6 +1187,7 @@ tests/
       LoggingReview202Tests.cs (round 202: bold and dim kept apart under a 22 reset, multi-line environment values and Data keys indented, one-line ConsoleApp failures, a ProgressBar tolerance that scales with the width, signed zeros in the metrics in any order, linear formatter escaping, a throwing FirstChanceMonitor clock)
       LoggingReview213Tests.cs (round 213: an underflowing size estimate, a clock stepped back in ScopedTimer, multi-line probe messages in HealthReport, astral characters in syslog header tokens, pool work from AsyncLogSink's inner sink on a full queue)
       LoggingReview226Tests.cs (round 226: deep and cyclic AggregateExceptions in every exception describer, ConsoleApp's Flatten replaced, an abandoned probe's token, a clock at MinValue in FirstChanceMonitor, a message ending in a line break, a huge progress bar width)
+      LoggingReview239Tests.cs (round 239: the describers' size bound for nested aggregates, the aggregate guard at exactly 256, ConsoleSpinner.Stop on a broken writer, EnvironmentReport's names with '=' and blank lines, RateLimitedSink's handed-over order)
   ToolBelt.Windows.Tests/   Windows-only integration tests for the platform satellite (net8.0-windows)
     PowerStatusTests.cs
     SingleInstanceTests.cs

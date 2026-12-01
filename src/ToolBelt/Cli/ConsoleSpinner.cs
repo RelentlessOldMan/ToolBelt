@@ -13,7 +13,7 @@ namespace ToolBelt.Cli
     /// interactive terminal (redirected to a file or a CI log) it draws nothing animated — it writes the message once —
     /// so logs aren't filled with carriage-return garbage. On the real console the line is cut to the window width so
     /// it cannot wrap (a wrapped line can't be redrawn in place), counting wide characters and emoji as two columns. If the output breaks (a closed pipe), stopping still
-    /// ends the animation, and neither drawing nor <see cref="Dispose"/> throws. The writer and interactivity are injectable for tests.
+    /// ends the animation, and neither drawing, <see cref="Stop"/> nor <see cref="Dispose"/> throws. The writer and interactivity are injectable for tests.
     /// </summary>
     public sealed class ConsoleSpinner : IDisposable
     {
@@ -119,11 +119,12 @@ namespace ToolBelt.Cli
             }
             try
             {
+                // Quietly, as every other write: a broken writer threw out of Stop (only Dispose swallowed it).
                 lock (_gate)
                 {
-                    if (_interactive) _writer.Write("\r" + new string(' ', _lastWidth) + "\r");
-                    if (finalLine != null) _writer.WriteLine(finalLine);
-                    _writer.Flush();
+                    if (_interactive) Quietly(() => _writer.Write("\r" + new string(' ', _lastWidth) + "\r"));
+                    if (finalLine != null) Quietly(() => _writer.WriteLine(finalLine));
+                    Quietly(_writer.Flush);
                 }
             }
             finally
