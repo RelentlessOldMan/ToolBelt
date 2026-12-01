@@ -176,12 +176,17 @@ namespace ToolBelt.Visualization
                 // Held at ±MaxValue: ValueMin = MaxValue opened to ∞ and failed in AxisTicks, naming "min".
                 if (options.ValueMin.HasValue) max = Math.Min(double.MaxValue, min + Math.Max(1, Math.Abs(min) * 0.1));
                 else min = Math.Max(-double.MaxValue, max - Math.Max(1, Math.Abs(max) * 0.1));
+                // A limit at ±MaxValue cannot open past itself: ValueMin = MaxValue stayed (Max, Max), so a cell at the
+                // limit was painted mid-scale. It opens one step inside instead, as BoxPlot's axis does.
+                if (!(min < max)) { if (options.ValueMin.HasValue) min = BelowMax; else max = -BelowMax; }
             }
             if (min > max) (min, max) = (max, min);
             return (min, max);
         }
 
         // ---------- internals ----------
+
+        private const double BelowMax = 1.7976931348623155E+308;   // the double just below MaxValue
 
         private sealed class WaterfallLayout
         {

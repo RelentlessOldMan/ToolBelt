@@ -1145,6 +1145,7 @@ tests/
       ChartsReview210Tests.cs (round 210: box-plot outliers against exact fences, an all-infinite box plot drawn, equal multi-panel plot areas, thick dotted lines stamped once, tiled bands without a seam, a histogram from double.MaxValue, Waterfall's flat label read back on .NET Framework, in-frame lines as one subpath)
       ChartsReview224Tests.cs (round 224: MapFraction on coincident stops, FormatSeconds below 1 ps and just under 1e15 s, exact timing-axis offsets on a tiny window)
       ChartsReview245Tests.cs (fifteenth pass: exact range clipping of far segments, a limit at ±MaxValue, log-axis tick limits and the smallest double, band labels at the right edge, half-pixel line ends, single exact rounding of time labels)
+      ChartsReview252Tests.cs (sixteenth pass: FromHex and trailing NULs, HexBin and Waterfall limits at ±MaxValue, HexBin column ties, ScatterMatrix's r for columns a few ulps wide)
       DocsVizReviewRegressionTests.cs  (2026-10-05 review regressions: Documents and Visualization)
     Resilience/
       RetryTests.cs

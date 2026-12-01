@@ -73,6 +73,10 @@ namespace ToolBelt.Visualization
         {
             if (hex is null) throw new ArgumentNullException(nameof(hex));
             string h = hex.StartsWith("#", StringComparison.Ordinal) ? hex.Substring(1) : hex;
+            // Hex digits only: TryParse takes trailing NULs as padding, so "#12345\0" and "ab\0" parsed as colours.
+            foreach (char c in h)
+                if (!(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'))
+                    throw new FormatException($"'{hex}' is not a #RGB, #RRGGBB or #RRGGBBAA colour.");
             if (h.Length == 3) h = new string(new[] { h[0], h[0], h[1], h[1], h[2], h[2] });
             if ((h.Length != 6 && h.Length != 8) || !uint.TryParse(h, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out uint v))
                 throw new FormatException($"'{hex}' is not a #RGB, #RRGGBB or #RRGGBBAA colour.");

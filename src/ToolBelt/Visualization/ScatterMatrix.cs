@@ -235,8 +235,11 @@ namespace ToolBelt.Visualization
             if (Constant(xs) || Constant(ys)) return null;
             ScaleToUnit(xs);
             ScaleToUnit(ys);
-            double mx = 0, my = 0;
-            for (int i = 0; i < n; i++) { mx += xs[i] / n; my += ys[i] / n; }
+            // Means about the first value, as Correlation.Pearson's: summed as x / n their rounding was as large as the
+            // deviations of a column a few ulps wide, and 1e16, 1e16 + 2, 1e16 + 4, 1e16 + 6 against 1..4 gave r = 0.91.
+            double sx0 = 0, sy0 = 0;
+            for (int i = 0; i < n; i++) { sx0 += xs[i] - xs[0]; sy0 += ys[i] - ys[0]; }
+            double mx = xs[0] + sx0 / n, my = ys[0] + sy0 / n;
             double ax = 0, ay = 0;
             for (int i = 0; i < n; i++)
             {
@@ -244,12 +247,14 @@ namespace ToolBelt.Visualization
                 ay = Math.Max(ay, Math.Abs(ys[i] / 2 - my / 2));
             }
             if (!(ax > 0) || !(ay > 0)) return null;
-            double sxx = 0, syy = 0, sxy = 0;
+            // Corrected two-pass sums, as Correlation.Pearson's: the means are rounded, and about them alone r was off.
+            double sxx = 0, syy = 0, sxy = 0, sdx = 0, sdy = 0;
             for (int i = 0; i < n; i++)
             {
                 double dx = (xs[i] / 2 - mx / 2) / ax, dy = (ys[i] / 2 - my / 2) / ay;
-                sxx += dx * dx; syy += dy * dy; sxy += dx * dy;
+                sxx += dx * dx; syy += dy * dy; sxy += dx * dy; sdx += dx; sdy += dy;
             }
+            sxx -= sdx * sdx / n; syy -= sdy * sdy / n; sxy -= sdx * sdy / n;
             return sxx > 0 && syy > 0 ? Math.Max(-1, Math.Min(1, sxy / Math.Sqrt(sxx * syy))) : (double?)null;
         }
 

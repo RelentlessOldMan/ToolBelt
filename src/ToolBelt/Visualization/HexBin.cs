@@ -108,7 +108,7 @@ namespace ToolBelt.Visualization
 
         // The hexagon containing a point. Its centre is within one circumradius r of the point, i.e. within 2/3 of a row
         // spacing (1.5r) vertically, so it lies in row floor(fy) or floor(fy)+1: take the nearest column in each of those
-        // two rows and keep the closer centre. Exact (ties go to the lower row).
+        // two rows and keep the closer centre. Exact (ties go to the lower row, then the lower column).
         private static (int, int) Nearest(double px, double py, double dx, double dy)
         {
             int j0 = (int)Math.Floor(py / dy);
@@ -116,7 +116,9 @@ namespace ToolBelt.Visualization
             double bestD = double.PositiveInfinity;
             for (int j = j0; j <= j0 + 1; j++)
             {
-                int i = (int)Math.Round(px / dx - ((j & 1) != 0 ? 0.5 : 0));
+                // Half down: Math.Round's half-to-even sent a point midway between columns 0 and 1 left and one midway
+                // between 1 and 2 right.
+                int i = (int)Math.Ceiling(px / dx - ((j & 1) != 0 ? 0.5 : 0) - 0.5);
                 var (cx, cy) = Center(i, j, dx, dy);
                 double d = (px - cx) * (px - cx) + (py - cy) * (py - cy);
                 if (d < bestD) { bestD = d; best = (i, j); }
@@ -271,7 +273,12 @@ namespace ToolBelt.Visualization
             // Held at ±MaxValue: XMin = 1.7e308 opened to ∞ and failed in AxisTicks, naming "min".
             if (explicitMin) hi = Math.Min(double.MaxValue, lo + Math.Max(1, Math.Abs(lo) * 0.1));
             else lo = Math.Max(-double.MaxValue, hi - Math.Max(1, Math.Abs(hi) * 0.1));
+            // A limit at ±MaxValue cannot open past itself: XMin = MaxValue stayed a flat range, which AxisTicks opened
+            // around it, and data below the limit was drawn. It opens one step inside instead, as BoxPlot's does.
+            if (!(lo < hi)) { if (explicitMin) lo = BelowMax; else hi = -BelowMax; }
         }
+
+        private const double BelowMax = 1.7976931348623155E+308;   // the double just below MaxValue
 
         private static bool Finite(double? v) => v is not double d || !double.IsNaN(d) && !double.IsInfinity(d);
 
