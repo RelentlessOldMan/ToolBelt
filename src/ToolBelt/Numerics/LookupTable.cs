@@ -138,13 +138,17 @@ namespace ToolBelt.Numerics
                 // dy·dv can overflow when the result does not (a 1e300 rise over 1e10), or underflow (1e-200 over 2e-200):
                 // keep the exponents apart. Dividing first overflowed dv/dx over a subnormal span (y = x through 0 and
                 // 5e-324 gave ∞ at 1).
-                if (double.IsInfinity(p) || (Math.Abs(p) < 2.2250738585072014E-308 && dy != 0 && dv != 0))
-                    return y0 + MulDiv(dy, dv, dx);
-                return y0 + p / dx;
+                double v = double.IsInfinity(p) || (Math.Abs(p) < 2.2250738585072014E-308 && dy != 0 && dv != 0)
+                    ? y0 + MulDiv(dy, dv, dx) : y0 + p / dx;
+                // The step can overflow where y0 plus it does not, extrapolating ({0, 1} → {−1e308, −5e307} gave ∞ at 4,
+                // for 1e308): add half the step to half of y0 then, which overflows only where the result does.
+                if (double.IsInfinity(v)) v = 2 * (0.5 * y0 + MulDiv(dy, dv, dx, -1));
+                return v;
             }
-            // A span overflowed (points at ±1e308): interpolate the halves, which cannot. The y values are halved only
-            // when their own span overflows: halving an odd subnormal rounded it ({3ε, 7ε} over ±1e308 gave 7ε for 6ε).
-            double t = (0.5 * x - 0.5 * x0) / (0.5 * x1 - 0.5 * x0);
+            // A span overflowed (points at ±1e308): interpolate the halves, which cannot. Each pair is halved only when
+            // its own span overflows: halving an odd subnormal rounded it ({3ε, 7ε} over ±1e308 gave 7ε for 6ε, and
+            // ±1e308 over {0, 3ε} gave −1e308 at ε, for −1e308/3).
+            double t = double.IsInfinity(dx) || double.IsInfinity(dv) ? (0.5 * x - 0.5 * x0) / (0.5 * x1 - 0.5 * x0) : dv / dx;
             if (!double.IsInfinity(dy))
             {
                 double rise = dy * t;
@@ -153,12 +157,12 @@ namespace ToolBelt.Numerics
             return 2 * (0.5 * y0 + (0.5 * y1 - 0.5 * y0) * t);
         }
 
-        // x·y/z with the binary exponents kept apart: no step over- or underflows unless the result does (as Interpolation).
-        private static double MulDiv(double x, double y, double z)
+        // x·y/z·2^k with the binary exponents kept apart: no step over- or underflows unless the result does (as Interpolation).
+        private static double MulDiv(double x, double y, double z, int k = 0)
         {
             if (x == 0 || y == 0) return x * y / z;
             int ex = Exponent(x), ey = Exponent(y), ez = Exponent(z);
-            return ScaleB(ScaleB(x, -ex) * ScaleB(y, -ey) / ScaleB(z, -ez), ex + ey - ez);
+            return ScaleB(ScaleB(x, -ex) * ScaleB(y, -ey) / ScaleB(z, -ez), ex + ey - ez + k);
         }
 
         // floor(log2 |x|) for a finite x other than 0, subnormals included.

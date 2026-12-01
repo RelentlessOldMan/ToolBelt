@@ -56,20 +56,27 @@ namespace ToolBelt.Numerics
         public double Dot(Vector2 other)
         {
             double d = X * other.X + Y * other.Y;
-            return double.IsNaN(d) ? Rescaled(X, other.X, Y, other.Y) : d;
+            return NeedsRescale(d, other) ? Rescaled(X, other.X, Y, other.Y) : d;
         }
 
         /// <summary>The z-component of the 3D cross product — positive if <paramref name="other"/> is counter-clockwise.</summary>
         public double Cross(Vector2 other)
         {
             double c = X * other.Y - Y * other.X;
-            return double.IsNaN(c) ? Rescaled(X, other.Y, -Y, other.X) : c;
+            return NeedsRescale(c, other) ? Rescaled(X, other.Y, -Y, other.X) : c;
         }
 
-        // a·b + c·d when both products overflowed to opposite infinities (∞ − ∞ was NaN for (1e200, 1e200)·(1e200, −1e200),
-        // whose dot product is 0). Each factor of an overflowing product is at least 1, so at 2^-512 it is still normal and
-        // the scaling is exact. The products' rounding errors are carried: rounded alone, two products a few ulps apart
-        // cancelled to 0 for a difference still past the range. NaN inputs stay NaN.
+        // NaN, or ∞ from finite components: one product can overflow while the other, of opposite sign, brings the sum
+        // back in range ((1e200, −1e200)·(1.8e108, 1e107) gave ∞ for 1.7e308). An infinite component's ∞ stands.
+        private bool NeedsRescale(double r, Vector2 other) =>
+            double.IsNaN(r) || (double.IsInfinity(r) && !double.IsInfinity(X) && !double.IsInfinity(Y)
+                && !double.IsInfinity(other.X) && !double.IsInfinity(other.Y));
+
+        // a·b + c·d when a product overflowed (∞ − ∞ was NaN for (1e200, 1e200)·(1e200, −1e200), whose dot product is 0).
+        // Each factor of an overflowing product is at least 1, so at 2^-512 it is still normal and the scaling is exact; a
+        // product that brings the sum back in range is at least an ulp of double.MaxValue (2^971), so its factors are at
+        // least 2^-53 and stay normal too. The products' rounding errors are carried: rounded alone, two products a few
+        // ulps apart cancelled to 0 for a difference still past the range. NaN inputs stay NaN.
         private static double Rescaled(double a, double b, double c, double d)
         {
             const double Down = 7.458340731200207E-155, Up = 1.3407807929942597E+154;   // 2^-512, 2^512

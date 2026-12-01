@@ -21,7 +21,7 @@ namespace ToolBelt.Numerics
             if (values.Count == 0)
                 throw new ArgumentException("At least one value is required.", nameof(values));
 
-            double maxWeight = 0, r = double.NaN;
+            double maxWeight = 0, maxValue = 0, r = double.NaN;
             bool allFinite = true;
             for (int i = 0; i < values.Count; i++)
             {
@@ -31,7 +31,11 @@ namespace ToolBelt.Numerics
                 if (w == 0) continue; // 0·∞ was NaN
                 maxWeight = Math.Max(maxWeight, w);
                 if (double.IsNaN(values[i]) || double.IsInfinity(values[i])) allFinite = false;
-                else if (!(Math.Abs(values[i]) >= Math.Abs(r))) r = values[i]; // the value nearest 0
+                else
+                {
+                    if (!(Math.Abs(values[i]) >= Math.Abs(r))) r = values[i]; // the value nearest 0
+                    maxValue = Math.Max(maxValue, Math.Abs(values[i]));
+                }
             }
             if (maxWeight == 0)
                 throw new ArgumentException("Weights must sum to a positive value.", nameof(weights));
@@ -48,6 +52,11 @@ namespace ToolBelt.Numerics
                 // quotient: rounded, a mean small beside the values lost hundreds of ulps when r was added back
                 // ([-97.75, 79.625, 122, 30.875, -97.375, 47.625, -24.5] weighted [2, 1, 3, 3, 3, 1, 4] gave
                 // 0.014705882352942012 for 1/68).
+                // Values below 1 are scaled up (exactly) so the largest is in [0.5, 1): near the bottom of the range the
+                // products went subnormal and lost their rounding errors ({4.4447436475308053E-308, −9.9218603666966E-311}
+                // weighted {1, 1e-300} was an ulp below the first value).
+                int valueShift = maxValue != 0 && maxValue < 1 ? -1 - Exponent(maxValue) : 0;
+                double rs = ScaleB(r, valueShift);
                 double lo = double.PositiveInfinity, hi = double.NegativeInfinity;
                 double dev = 0, devErr = 0, total = 0, totalErr = 0;
                 for (int i = 0; i < values.Count; i++)
@@ -56,7 +65,7 @@ namespace ToolBelt.Numerics
                     double v = values[i];
                     if (v < lo) lo = v;
                     if (v > hi) hi = v;
-                    var (d, dErr) = TwoSum(v, -r);
+                    var (d, dErr) = TwoSum(ScaleB(v, valueShift), -rs);
                     var (p, pErr) = ProductWithError(d, weights[i], weightShift);
                     Accumulate(ref dev, ref devErr, p);
                     devErr += pErr + Product(dErr, weights[i], weightShift);
@@ -73,8 +82,8 @@ namespace ToolBelt.Numerics
                     var (qt, qtErr) = TwoProduct(qs, total);
                     qLo = ScaleB((((ScaleB(dev, s) - qt) - qtErr) + ScaleB(devErr, s) - qs * totalErr) / total, -s);
                 }
-                var (m, mErr) = TwoSum(r, qHi);
-                double mean = m + (mErr + qLo);
+                var (m, mErr) = TwoSum(rs, qHi);
+                double mean = ScaleB(m + (mErr + qLo), -valueShift);
                 if (!double.IsNaN(mean) && !double.IsInfinity(mean)) return Math.Max(lo, Math.Min(hi, mean));
             }
             double average = Sum(values, weights, weightShift, 0);

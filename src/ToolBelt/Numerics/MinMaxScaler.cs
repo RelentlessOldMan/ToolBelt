@@ -70,6 +70,10 @@ namespace ToolBelt.Numerics
             }
             double span = newMax - newMin;
             double r = double.IsInfinity(span) ? (1 - t) * newMin + t * newMax : newMin + t * span;
+            // t·span can overflow where the result does not, outside the data range (4 of [0, 1] onto [−1e308, −5e307]
+            // gave ∞ for 1e308): in halves then, as Interpolation.Lerp, which overflow only where the result does.
+            if (double.IsInfinity(r) && !double.IsInfinity(t))
+                r = 2 * (0.5 * newMin + (0.5 * newMax - 0.5 * newMin) * t);
             if (t >= 0 && t <= 1) r = Math.Min(Math.Max(r, Math.Min(newMin, newMax)), Math.Max(newMin, newMax));
             return r;
         }
