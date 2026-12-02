@@ -190,7 +190,8 @@ namespace ToolBelt.Numerics
                 }
             shift = new int[n];
             colShift = new int[n];
-            if (Balance(a, shift, colShift))
+            int[]? matched = null; // the column Balance matched to each row, followed through the swaps
+            if (Balance(a, shift, colShift, matched = new int[n]))
             {
                 for (int i = 0; i < n; i++)
                 {
@@ -204,6 +205,7 @@ namespace ToolBelt.Numerics
             }
             else
             {
+                matched = null;
                 // Every entry is within 2^52 of the largest, so one power of two for all rows puts the largest in [1, 2)
                 // with none subnormal; being common, it leaves the pivoting and the rounding as they were. Solve's bands
                 // assume pivots near 1: scaled only past 2^±960, diag(4e149, 1.3e154) kept pivots near 2^512, and a
@@ -244,6 +246,19 @@ namespace ToolBelt.Numerics
                 // ({{1e-20, 1e20}, {2e-20, 3e20}}, determinant 1) are not singular.
                 if (!(best > relative * rowMax[max]) && !(best > relative * colMax[col])) return false;
                 if (!exactZeroOnly && !(best > 8 * relative * mag[max, col])) return false;
+                // On a balanced matrix the row matched to this column, when within a factor of 10 of the largest (threshold
+                // pivoting toward the pairing the scaling was built for): an entry that elimination filled in could
+                // outweigh it, and the component that row settles then came out of a cancellation, so
+                // {{0.22, 1.4e-73, 0}, {0.32, 0, −2.4e-239}, {−0.52, 2.2e13, 0}} solved x1 to −0, not −5.2e50.
+                if (matched != null)
+                {
+                    int r = Array.IndexOf(matched, col, col);
+                    if (r >= col && r != max)
+                    {
+                        double v = Math.Abs(lu[r, col]);
+                        if (v >= 0.1 * best && (exactZeroOnly || v > 8 * relative * mag[r, col])) { max = r; best = v; }
+                    }
+                }
 
                 if (max != col)
                 {
@@ -251,6 +266,7 @@ namespace ToolBelt.Numerics
                     for (int j = 0; j < n; j++) (mag[col, j], mag[max, j]) = (mag[max, j], mag[col, j]);
                     (pivot[col], pivot[max]) = (pivot[max], pivot[col]);
                     (rowMax[col], rowMax[max]) = (rowMax[max], rowMax[col]);
+                    if (matched != null) (matched[col], matched[max]) = (matched[max], matched[col]);
                     sign = -sign;
                 }
 
@@ -277,7 +293,7 @@ namespace ToolBelt.Numerics
         // 2. Worked on exponents, so nothing overflows. Scaling to make each row's and column's largest entry about 1
         // (Ruiz) still let partial pivoting swamp the dominant product: ten of 15,000 random 3×3 and 4×4 determinants with
         // one term outweighing all the others came out wrong, some 0.
-        private static bool Balance(double[,] a, int[] shift, int[] colShift)
+        private static bool Balance(double[,] a, int[] shift, int[] colShift, int[] matched)
         {
             int n = a.GetLength(0);
             var e = new int[n, n];
@@ -332,6 +348,7 @@ namespace ToolBelt.Numerics
             for (int i = 0; i < n; i++)
             {
                 shift[i] = (int)-u[i + 1]; // e − shift − colShift = e + u + v ≤ 0
+                matched[p[i + 1] - 1] = i;  // the column matched to each row, to start with
                 colShift[i] = (int)-v[i + 1];
             }
             return true;

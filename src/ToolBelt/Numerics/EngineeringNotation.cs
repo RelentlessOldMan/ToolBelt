@@ -64,6 +64,11 @@ namespace ToolBelt.Numerics
             if (string.IsNullOrWhiteSpace(text)) return false;
 
             string s = text.Trim();
+            // The words by hand, any case and either sign, as .NET Core reads them: .NET Framework's parse took only "NaN",
+            // "Infinity" and "-Infinity", so "nan" or "+Infinity" parsed on one framework and not the other.
+            string word = s.Length > 0 && (s[0] == '+' || s[0] == '-') ? s.Substring(1) : s;
+            if (string.Equals(word, "NaN", StringComparison.OrdinalIgnoreCase)) { value = double.NaN; return true; }
+            if (string.Equals(word, "Infinity", StringComparison.OrdinalIgnoreCase)) { value = s[0] == '-' ? double.NegativeInfinity : double.PositiveInfinity; return true; }
             // A plain number first, so Format's "NaN" / "Infinity" round-trip (the 'y' of "Infinity" is yocto). A finite
             // text that overflows ("1e400") is not a value; .NET Core parses it as infinity.
             if (double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out value))
@@ -107,11 +112,23 @@ namespace ToolBelt.Numerics
             int i = 0, n = s.Length, fraction = 0;
             bool negative = false, any = false, point = false;
             if (i < n && (s[i] == '+' || s[i] == '-')) negative = s[i++] == '-';
+            // At most 800 significant digits and a sticky 1 for any non-zero digit past them, which rounds the same (a
+            // double's halfway points have at most 768): every digit went to BigInteger, quadratic in the text's length, so
+            // "0." and 300,000 digits took 15 s on .NET Framework.
+            const int Kept = 800;
+            int dropped = 0;
+            bool sticky = false;
             var digits = new System.Text.StringBuilder();
             for (; i < n; i++)
             {
                 char c = s[i];
-                if (c >= '0' && c <= '9') { any = true; if (digits.Length > 0 || c != '0') digits.Append(c); if (point) fraction++; }
+                if (c >= '0' && c <= '9')
+                {
+                    any = true;
+                    if (digits.Length >= Kept) { dropped++; sticky |= c != '0'; }
+                    else if (digits.Length > 0 || c != '0') digits.Append(c);
+                    if (point) fraction++;
+                }
                 else if (c == '.' && !point) point = true;
                 else break;
             }
@@ -128,7 +145,8 @@ namespace ToolBelt.Numerics
             }
             if (i != n) return false;
             if (digits.Length == 0) { value = negative ? -0.0 : 0.0; return true; }
-            long exponent = shift + own - fraction;   // of the last digit
+            long exponent = shift + own - fraction + dropped;   // of the last digit kept
+            if (sticky) { digits.Append('1'); exponent--; }
             double r;
             if (exponent + digits.Length > 400) r = double.PositiveInfinity;
             else if (exponent + digits.Length < -400) r = 0;
@@ -218,6 +236,13 @@ namespace ToolBelt.Numerics
                     : BigInteger.Pow(2, tight ? Math.Max(k - 2, 0) : Math.Max(k - 1, 1)) * ten;
                 BigInteger diff = BigInteger.Abs(lhs - xs);
                 if (diff < gap || (diff == gap && (m & 1) == 0)) return (digits, q);
+                // Just above a power of two the gap below is half the one above, so the nearest decimal can fall short
+                // below while the next one up reads back (−6.070840288205404e82 took 17 digits, not 16): try that one.
+                if (tight && lhs < xs)
+                {
+                    BigInteger up = lhs + tenUp * BigInteger.Pow(2, Math.Max(2 - k, 0)) - xs;
+                    if (up <= BigInteger.Pow(2, Math.Max(k - 1, 1)) * ten) return (digits + 1, q);   // m is even
+                }
             }
             throw new InvalidOperationException("Unreachable: 18 digits always read back.");
         }
