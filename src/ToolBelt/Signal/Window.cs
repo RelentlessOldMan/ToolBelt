@@ -200,7 +200,35 @@ namespace ToolBelt.Signal
             double scale = max > 3.1217485503159922e144 ? Math.Pow(2, -600) : max < 3.2033329522929615e-145 ? Math.Pow(2, 600) : 1;   // 2^±480
             double sum = Sum(window, scale), sumSq = SumOfSquares(window, scale);
             if (sum == 0) throw new ArgumentException("The window sums to zero.", nameof(window));
-            return window.Length * sumSq / (sum * sum);
+            // A cancelling window's sum can be tiny, and its square underflowed: [2^-30, −2^-30, 2^-540] gave ∞ for 6.7e307.
+            // The sum is taken as m·2^e with m in [1, 2) (exact), and 2^-2e applied last: the bandwidth is at least 1, so only
+            // an overflow to ∞ can round there.
+            int e = Exponent(sum);
+            double m = TimesPow2(sum, -e);
+            return TimesPow2(window.Length * sumSq / (m * m), -2 * e);
+        }
+
+        // x·2^k, in steps of at most 2^±1000 (each exact while the result stays normal; stops at ∞).
+        private static double TimesPow2(double x, int k)
+        {
+            while (k != 0 && !double.IsInfinity(x))
+            {
+                int step = Math.Max(-1000, Math.Min(1000, k));
+                x *= BitConverter.Int64BitsToDouble((long)(step + 1023) << 52);
+                k -= step;
+            }
+            return x;
+        }
+
+        // floor(log2 |x|) of a finite nonzero x, subnormals included.
+        private static int Exponent(double x)
+        {
+            long bits = BitConverter.DoubleToInt64Bits(x) & long.MaxValue;
+            int exp = (int)(bits >> 52);
+            if (exp != 0) return exp - 1023;
+            int e = -1024;
+            for (long man = bits & 0xFFFFFFFFFFFFFL; man != 0; man >>= 1) e++;
+            return e - 51;
         }
 
         // An entry of ∞ or NaN gave NaN, where every other unusable window is refused.

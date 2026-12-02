@@ -29,6 +29,15 @@ namespace ToolBelt.Signal
                 // Divided by N or N/2 (both exact), so the magnitude rounds once: multiplying by a rounded 1/N gave
                 // 0.30000000000000004 for |X| = 3 at N = 10, and an exact tie among subnormals rounded the wrong way.
                 double divisor = edge ? n : n * 0.5;
+                // A bin whose parts are both below 2^-900 rounded its magnitude on the subnormal grid and then again when
+                // divided ((ε, ε) at N = 4 gave 0 for 0.707ε, so ε): its magnitude is taken scaled by 2^600 (exact) and divided
+                // by divisor·2^600 (exact too), so the division is the one rounding onto the subnormal grid.
+                Complex z = fft[k];
+                if (Math.Abs(z.Real) < Tiny && Math.Abs(z.Imaginary) < Tiny)
+                {
+                    result[k] = new Complex(z.Real * Up, z.Imaginary * Up).Magnitude / (divisor * Up);
+                    continue;
+                }
                 double magnitude = Magnitude(fft[k]);
                 // A bin of (Max, Max) has a magnitude past double.MaxValue but an amplitude that fits: halve the parts first.
                 if (double.IsInfinity(magnitude) && !double.IsInfinity(fft[k].Real) && !double.IsInfinity(fft[k].Imaginary))
@@ -58,6 +67,8 @@ namespace ToolBelt.Signal
                 amp[i] = 20.0 * Math.Log10(Math.Max(amp[i], floor));
             return amp;
         }
+
+        private static readonly double Up = Math.Pow(2, 600), Tiny = Math.Pow(2, -900);
 
         // |z| with an infinite part is ∞: Complex.Magnitude of (∞, NaN) is NaN on .NET Core and ∞ on .NET Framework, so
         // the same spectrum read differently on the two.

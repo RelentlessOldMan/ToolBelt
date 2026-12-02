@@ -51,10 +51,20 @@ namespace ToolBelt.Signal
             bool raw;
             (lag, value, raw) = Refine(corr, reference, delayed, sa, sb, lag, value);
             if (raw) return (lag, value);
-            // The scales' product first: value·sa overflowed for a 1e308 reference against a 1e-300 copy (∞ for 1e9). Where the
-            // product itself overflows or goes subnormal, both scales are large or both small and the order doesn't matter.
-            double scale = sa * sb;
-            return (lag, !double.IsInfinity(scale) && scale >= 2.2250738585072014e-308 ? value * scale : value * sa * sb);
+            // value·sa·sb exactly (the scales are powers of two): value·sa overflowed for a 1e308 reference against a 1e-300 copy
+            // (∞ for 1e9). A subnormal result rounded the scaled sum and then again on the subnormal grid (([2ε], [1.5]) gave 4ε,
+            // where ([1.5], [2ε]) gave the exact 3ε), so it is the exact correlation at the lag, rounded once.
+            if (value == 0 || double.IsNaN(value) || double.IsInfinity(value)) return (lag, value * sa * sb);
+            var p = Decompose(new[] { value, sa, sb });
+            double result = ToDouble(new BigInteger(p[0].Mantissa) * p[1].Mantissa * p[2].Mantissa, p[0].Exponent + p[1].Exponent + p[2].Exponent);
+            if (Math.Abs(result) < 2.2250738585072014e-308)
+            {
+                var r = Decompose(reference);
+                var d = Decompose(delayed);
+                int e = MinExponent(r) + MinExponent(d);
+                result = ToDouble(ExactDot(r, d, lag, e), e);
+            }
+            return (lag, result);
         }
 
         /// <summary>

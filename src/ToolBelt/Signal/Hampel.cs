@@ -29,7 +29,6 @@ namespace ToolBelt.Signal
             return replaced;
         }
 
-        private static readonly double Up600 = Math.Pow(2, 600);
         private const double Tiny = 3.054936363499605e-151;   // 2^-500
 
         private static double[] Run(double[] samples, int halfWindow, double nSigmas, out int replaced)
@@ -65,8 +64,13 @@ namespace ToolBelt.Signal
                     // On the subnormal grid the medians and the threshold rounded (2.9652ε to 3ε), so [−2, −2, 0, 3, 0, 0, 2]·ε
                     // missed the outlier it has at scale 1. A window of tiny values is worked on scaled by 2^600 (exact). Decided
                     // per window: decided over the record, one ordinary sample anywhere put every tiny window back at scale 1.
+                    // Decided by the window's largest value alone, one ordinary sample among subnormal ones did the same
+                    // ([−4, 2^-400/ε, −4, 4, −2]·ε kept an outlier), so a window holding any value near the subnormal range is
+                    // scaled up too (its median or MAD can round there, even to 0), by as much as its largest value allows.
+                    // Otherwise every nonzero deviation is at least 2^-1021, so a threshold rounded below 2^-1022 cannot matter.
                     window.Scale = 1;
-                    double up = Scale(window, count);
+                    double largest = Largest(window, count);
+                    double up = largest > 0 && largest < Huge && (largest < Tiny || SmallestNonzero(window, count) < Near) ? UpFor(largest) : 1;
                     window.Scale = up;
 
                     int mid = count / 2;
@@ -86,8 +90,32 @@ namespace ToolBelt.Signal
             return result;
         }
 
-        // 2^600 for a window whose largest finite value is below 2^-500 (and not 0), else 1. The infinities sit at the ends.
-        private static double Scale(RankWindow sorted, int count)
+        // Within 53 bits of the subnormal range: below it the median of two values or a deviation can round.
+        private const double Near = 2.004168360008973e-292;   // 2^-969
+
+        // The smallest nonzero |value| in the window (∞ if none): the values nearest 0 sit either side of it.
+        private static double SmallestNonzero(RankWindow sorted, int count)
+        {
+            int lo = 0, hi = count;
+            while (lo < hi) { int m = lo + (hi - lo) / 2; if (sorted[m] < 0) lo = m + 1; else hi = m; }
+            double smallest = lo > 0 ? -sorted[lo - 1] : double.PositiveInfinity;
+            hi = count;
+            while (lo < hi) { int m = lo + (hi - lo) / 2; if (sorted[m] <= 0) lo = m + 1; else hi = m; }
+            return lo < count ? Math.Min(smallest, sorted[lo]) : smallest;
+        }
+
+        // 2^k with k = min(600, 999 − floor(log2 largest)), so the largest value stays below 2^1000 (largest < 2^999).
+        private static double UpFor(double largest)
+        {
+            int e = (int)((BitConverter.DoubleToInt64Bits(largest) >> 52) & 0x7FF) - 1023;   // subnormal: −1023, so k = 600
+            int k = Math.Min(600, 999 - e);
+            return BitConverter.Int64BitsToDouble((long)(k + 1023) << 52);
+        }
+
+        private static readonly double Huge = Math.Pow(2, 999);
+
+        // The largest finite |value| in the window (0 if none). The infinities sit at the ends.
+        private static double Largest(RankWindow sorted, int count)
         {
             int lo = 0, hi = count;
             while (lo < hi) { int m = lo + (hi - lo) / 2; if (double.IsNegativeInfinity(sorted[m])) lo = m + 1; else hi = m; }
@@ -95,9 +123,8 @@ namespace ToolBelt.Signal
             lo = bottom; hi = count;
             while (lo < hi) { int m = lo + (hi - lo) / 2; if (!double.IsPositiveInfinity(sorted[m])) lo = m + 1; else hi = m; }
             int top = lo - 1;
-            if (top < bottom) return 1;
-            double largest = Math.Max(Math.Abs(sorted[bottom]), Math.Abs(sorted[top]));
-            return largest > 0 && largest < Tiny ? Up600 : 1;
+            if (top < bottom) return 0;
+            return Math.Max(Math.Abs(sorted[bottom]), Math.Abs(sorted[top]));
         }
 
         // |x − median| > nσ·1.4826·MAD. Near double.MaxValue the threshold overflowed to ∞ (nothing flagged) or, with nσ = 0,

@@ -857,6 +857,7 @@ tests/
       SignalReview228Tests.cs (round 228: median and Hampel midpoints near 2^970, ToRate on input points, Decimate's constant and overflowing blocks, Convolution's cancelling rescue, exact Wrap, whole decades in FromDb)
       SignalReview241Tests.cs (fifteenth pass: bin and peak frequencies rounded once, pulse and cycle levels one ulp apart compared exactly, CoherentGain past overflow, compensated window sums, O(n log n) median and Hampel against naive windows)
       SignalReview249Tests.cs (sixteenth pass: exact rise/fall reference levels, Hampel's tiny-data scale-up per window, CoherentGain's exact mean past overflow, Quantizer's bin centre rounded once, EnvelopeFollower and ZeroCrossing past overflow)
+      SignalReview256Tests.cs (seventeenth pass: a cancelling window's bandwidth, Hampel with one ordinary sample among subnormal ones, subnormal spectrum bins and cross-correlation peaks rounded once, Decimate's cancelling blocks, ToRate's one-sample minimum)
       FiltersReview170Tests.cs (round 170: group delay at and near a notch's zeros against the poles' delay, NaN exactly on a zero for every order, elliptic and Chebyshev I designs holding −rp at the edge or refused)
       WindowTests.cs
       ZeroCrossingTests.cs

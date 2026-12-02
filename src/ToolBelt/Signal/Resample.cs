@@ -48,7 +48,8 @@ namespace ToolBelt.Signal
         /// <summary>
         /// Resamples from <paramref name="sourceRate"/> to <paramref name="targetRate"/> (Hz) by linear interpolation. Output
         /// sample k is at time k/<paramref name="targetRate"/>, the same start as the input; the output covers the input's
-        /// duration (length round(N·target/source), a half rounded up), and points past the last input sample hold its value.
+        /// duration (length round(N·target/source), a half rounded up, and at least 1), and points past the last input sample
+        /// hold its value.
         /// </summary>
         public static double[] ToRate(double[] samples, double sourceRate, double targetRate)
         {
@@ -117,12 +118,13 @@ namespace ToolBelt.Signal
             var result = new double[outLen];
             for (int i = 0; i < outLen; i++)
             {
-                double sum = 0;
+                double sum = 0, magnitude = 0;
                 bool finite = true;
                 for (int j = 0; j < factor; j++)
                 {
                     double x = samples[i * factor + j];
                     sum += x;
+                    magnitude += Math.Abs(x);
                     finite &= !double.IsInfinity(x) && !double.IsNaN(x);
                 }
                 // The sum overflowed for representable samples; ∞ then plus a −∞ sample is NaN, so NaN is retried too. Finite
@@ -136,6 +138,10 @@ namespace ToolBelt.Signal
                     for (int j = 0; j < factor; j++) sum += samples[i * factor + j] * Down32;
                     result[i] = sum / factor * Up32;
                 }
+                // Members that cancel left the small ones' sum to rounding ([1e16, 1e16, 1, −1e16, −1e16] by 5 gave 0 for
+                // 0.2, though the same block near the top of the range took the exact path and gave 0.2): a block whose sum
+                // is below 2^-20 of its magnitude is averaged exactly too.
+                else if (Math.Abs(sum) < magnitude * 9.5367431640625e-07) result[i] = ExactMean(samples, i * factor, factor);
                 else
                 {
                     // The sum and the division each rounded, so constant blocks drifted by an ulp ([0.1 ×3] by 3 gave
