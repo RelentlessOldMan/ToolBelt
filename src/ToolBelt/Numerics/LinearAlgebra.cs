@@ -1,5 +1,6 @@
 // ToolBelt drop-in — fully self-contained (BCL only).
 using System;
+using System.Numerics;
 
 namespace ToolBelt.Numerics
 {
@@ -71,7 +72,12 @@ namespace ToolBelt.Numerics
             return result;
         }
 
-        /// <summary>Solves A·x = b for a square, non-singular A. Throws if A is singular or an entry of A or b is not finite.</summary>
+        /// <summary>
+        /// Solves A·x = b for a square, non-singular A. Throws if A is singular or an entry of A or b is not finite.
+        /// Singular means a pivot within rounding of zero; a matrix that leaves one near that bound is settled exactly
+        /// when n² times its widest row's span in bits is at most 2^17 (about 46 × 46 full-precision doubles of one
+        /// magnitude, or 160 × 160 small integers), so an exactly singular one of that size is never solved.
+        /// </summary>
         public static double[] Solve(double[,] a, double[] b)
         {
             if (a is null) throw new ArgumentNullException(nameof(a));
@@ -138,6 +144,7 @@ namespace ToolBelt.Numerics
             return ScaleB(mantissa, exponent);
         }
 
+        /// <summary>The inverse of a square, non-singular A. Throws if A is singular, as <see cref="Solve"/> decides it.</summary>
         public static double[,] Inverse(double[,] a)
         {
             if (a is null) throw new ArgumentNullException(nameof(a));
@@ -232,6 +239,7 @@ namespace ToolBelt.Numerics
             var mag = new double[n, n];
             for (int i = 0; i < n; i++)
                 for (int j = 0; j < n; j++) mag[i, j] = Math.Abs(lu[i, j]);
+            double closest = double.PositiveInfinity; // the smallest pivot against its rounding bound
 
             for (int col = 0; col < n; col++)
             {
@@ -260,6 +268,8 @@ namespace ToolBelt.Numerics
                     }
                 }
 
+                if (!exactZeroOnly) closest = Math.Min(closest, best / (8 * relative * mag[max, col]));
+
                 if (max != col)
                 {
                     for (int j = 0; j < n; j++) (lu[col, j], lu[max, j]) = (lu[max, j], lu[col, j]);
@@ -275,14 +285,87 @@ namespace ToolBelt.Numerics
                     double factor = lu[row, col] / lu[col, col];
                     lu[row, col] = factor;
                     for (int j = col + 1; j < n; j++) lu[row, j] -= factor * lu[col, j];
+                    // |l|·|u| with u as computed (Wilkinson's |L̂|·|Û|): adding the pivot row's own bound compounded it, about
+                    // doubling per step, so 18 of 20 random 100 × 100 matrices were refused as singular.
                     double f = Math.Abs(factor);
-                    for (int j = col + 1; j < n; j++) mag[row, j] += f * mag[col, j];
+                    for (int j = col + 1; j < n; j++) mag[row, j] += f * Math.Abs(lu[col, j]);
                 }
             }
             foreach (double v in lu)
                 if (double.IsNaN(v) || double.IsInfinity(v))
                     throw new InvalidOperationException("The elimination overflowed: pivot growth took an entry beyond the double range.");
+            // A pivot within 2^20 of its rounding bound may be rounding alone: 4 of 15,000 random exactly singular matrices
+            // ({{4, −5, −2, −8}, {−6, −2, 1, 4}, {5, −4, −2, 8}, {0, −19, −4, −16}}, row 4 = 3·row 1 + 2·row 2) left a last
+            // pivot just past it and solved to x ≈ −1.4e15. Such a matrix is settled exactly, where that is affordable.
+            if (closest < 1048576 && ExactlySingular(a)) return false;
             return true;
+        }
+
+        // True when det A is exactly 0: fraction-free (Bareiss) elimination on the entries as integers, each row scaled by
+        // its own power of two (which leaves the rank alone). False when it is not, or when the integers would be too
+        // large to afford (n² times the widest row's bits past 2^17, a fifth of a second), and the rounding bound decides
+        // alone.
+        private static bool ExactlySingular(double[,] a)
+        {
+            int n = a.GetLength(0);
+            var low = new int[n];
+            long widest = 0;
+            for (int i = 0; i < n; i++)
+            {
+                int lo = int.MaxValue, hi = int.MinValue;
+                for (int j = 0; j < n; j++)
+                {
+                    if (a[i, j] == 0) continue;
+                    int e = Exponent(Math.Abs(a[i, j]));
+                    lo = Math.Min(lo, LowBit(a[i, j]));
+                    hi = Math.Max(hi, e);
+                }
+                if (lo == int.MaxValue) return true; // a zero row
+                low[i] = lo;
+                widest = Math.Max(widest, (long)hi - lo + 2);
+            }
+            if ((long)n * n * widest > 131072) return false;
+            var m = new BigInteger[n, n];
+            for (int i = 0; i < n; i++)
+                for (int j = 0; j < n; j++) m[i, j] = Integer(a[i, j], low[i]);
+            BigInteger previous = BigInteger.One;
+            for (int k = 0; k < n; k++)
+            {
+                int r = k;
+                while (r < n && m[r, k].IsZero) r++;
+                if (r == n) return true;
+                if (r != k)
+                    for (int j = k; j < n; j++) (m[k, j], m[r, j]) = (m[r, j], m[k, j]);
+                for (int i = k + 1; i < n; i++)
+                {
+                    for (int j = k + 1; j < n; j++) m[i, j] = (m[i, j] * m[k, k] - m[i, k] * m[k, j]) / previous;
+                    m[i, k] = BigInteger.Zero;
+                }
+                previous = m[k, k];
+            }
+            return false;
+        }
+
+        // The exponent of a non-zero double's lowest set mantissa bit.
+        private static int LowBit(double x)
+        {
+            long bits = BitConverter.DoubleToInt64Bits(x);
+            int biased = (int)((bits >> 52) & 0x7FF);
+            long mantissa = (bits & 0xFFFFFFFFFFFFFL) | (biased == 0 ? 0 : 1L << 52);
+            int e = Math.Max(1, biased) - 1075;
+            while ((mantissa & 1) == 0) { mantissa >>= 1; e++; }
+            return e;
+        }
+
+        // x / 2^low as an integer, for a finite x whose lowest set bit is at or above 2^low.
+        private static BigInteger Integer(double x, int low)
+        {
+            if (x == 0) return BigInteger.Zero;
+            long bits = BitConverter.DoubleToInt64Bits(x);
+            int biased = (int)((bits >> 52) & 0x7FF);
+            long mantissa = (bits & 0xFFFFFFFFFFFFFL) | (biased == 0 ? 0 : 1L << 52);
+            var v = new BigInteger(mantissa) << (Math.Max(1, biased) - 1075 - low);
+            return bits < 0 ? -v : v;
         }
 
         // Power-of-two row and column scalings (entry [i, j] times 2^−(shift[i] + colShift[j])) for a matrix whose

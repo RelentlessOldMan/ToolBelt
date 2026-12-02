@@ -20,7 +20,11 @@ namespace ToolBelt.Numerics
         private static readonly string[] NegativePrefixes = { "", "m", "µ", "n", "p", "f", "a", "z", "y" };
         private const int MaxExponent = 24;
 
-        /// <summary>Formats <paramref name="value"/> as a number with an SI prefix, e.g. 1500 -> "1.5 k".</summary>
+        /// <summary>
+        /// Formats <paramref name="value"/> as a number with an SI prefix, e.g. 1500 -> "1.5 k". Rounds half up on the
+        /// shortest decimal that reads back as the value, except where that would pass double.MaxValue: there the digits are cut, so the text still
+        /// parses (1.7e308 at 1 digit is "1E+308", not "2E+308").
+        /// </summary>
         public static string Format(double value, int significantDigits = 3)
         {
             if (significantDigits < 1) throw new ArgumentOutOfRangeException(nameof(significantDigits), significantDigits, "Must be at least 1.");
@@ -31,8 +35,12 @@ namespace ToolBelt.Numerics
 
             // Rounded on the decimal digits, not by scaling with powers of ten: scaling rounded twice, so 999.9999999999999
             // at 17 digits printed "1 k" and full-precision output did not round-trip.
-            Digits(Math.Abs(value), out string digits, out int decimalExponent);
-            digits = RoundDigits(digits, significantDigits, ref decimalExponent);
+            Digits(Math.Abs(value), out string exact, out int decimalExponent);
+            string digits = RoundDigits(exact, significantDigits, ref decimalExponent);
+            // Rounded past double.MaxValue (1.7e308 at 1 digit printed "2E+308", which Parse rejects), the digits are cut
+            // instead, so every output reads back: "1E+308". No rounding below MaxValue carries to 1e309.
+            if (decimalExponent == 308 && string.CompareOrdinal(digits.PadRight(17, '0'), "17976931348623157") > 0)
+                digits = exact.Substring(0, Math.Min(significantDigits, exact.Length)).TrimEnd('0');
             int exponent = FloorDiv(decimalExponent, 3) * 3;
             // Clamping to yocto/yotta printed "1E-06 y" and "1230000 Y"; out of range, plain E notation reads better.
             // From the digits rounded above: "G" rounded the binary value, so 1.25e27 at 2 digits was "1.2E+27" though
