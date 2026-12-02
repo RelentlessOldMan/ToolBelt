@@ -200,9 +200,11 @@ namespace ToolBelt.Signal
             }
             if (sum.IsZero) return 0;
             bool negative = sum.Sign < 0;
-            // 96 bits past the sum's, so the one rounding in ToDouble is right: a quotient by count < 2^31 that is not a
-            // tie is at least 2^-31·2^-k from one at bit k, so the bits dropped here cannot make a tie of it.
-            BigInteger q = (BigInteger.Abs(sum) << 96) / count;
+            // 96 bits past the sum's, with what the division drops folded into a sticky last bit, so ToDouble rounds once.
+            // Truncating alone could land exactly on a tie: a block cancelling to 2^-52 over 3,124,831 samples rounded to
+            // even, 1 ulp low.
+            BigInteger q = BigInteger.DivRem(BigInteger.Abs(sum) << 96, count, out BigInteger rem);
+            if (!rem.IsZero) q |= BigInteger.One;
             double r = ToDouble(q, e0 - 96);
             return negative ? -r : r;
         }
