@@ -162,9 +162,9 @@ namespace ToolBelt.Numerics
             double m = 0.5 * a + 0.5 * b;
             double fa = Eval(f, a), fb = Eval(f, b), fm = Eval(f, m);
             double whole = SimpsonPiece(a, b, fa, fb, fm);
-            double mass = 0;
-            double result = Recurse(f, a, b, fa, fb, fm, whole, tolerance, 50, ref budget, ref mass);
-            if (IsFinite(result)) return result;
+            double mass = 0, excess = 0;
+            double result = Recurse(f, a, b, fa, fb, fm, whole, tolerance, 50, tolerance / 2, ref budget, ref mass, ref excess);
+            if (IsFinite(result)) return Met(result, excess, tolerance, mass);
             // A piece past double range: ∞ − ∞ was NaN (x over ±1e200, integral 0), and an infinite half could not be
             // outweighed by a finite one. As Trapezoid does, integrate again scaled by 2⁻¹¹⁰⁰, with what is left of the
             // budget, and scale back: a signed ∞ past double range, the value if it cancels into range. When what is
@@ -178,9 +178,11 @@ namespace ToolBelt.Numerics
                 Func<double, double> g = pass == 1 ? x => f(x) * Tiny : (Func<double, double>)(x => f(x) * Tiny * Tiny);
                 double ga = Down(fa, pass), gb = Down(fb, pass), gm = Down(fm, pass);
                 mass = 0;
-                scaled = Recurse(g, a, b, ga, gb, gm, SimpsonPiece(a, b, ga, gb, gm), Down(tolerance, pass), 50, ref budget, ref mass);
+                excess = 0;
+                double down = Down(tolerance, pass);
+                scaled = Recurse(g, a, b, ga, gb, gm, SimpsonPiece(a, b, ga, gb, gm), down, 50, down / 2, ref budget, ref mass, ref excess);
                 back = pass == 1 ? scaled * Big : scaled * Big * Big;
-                if (IsFinite(scaled)) break;
+                if (IsFinite(scaled)) { Met(scaled, excess, down, mass); break; }
             }
             if (IsFinite(back) || Math.Abs(scaled) > 1e-12 * mass) return back;
             throw new InvalidOperationException(
@@ -188,6 +190,15 @@ namespace ToolBelt.Numerics
         }
 
         private static double Down(double v, int pass) => pass == 1 ? v * Tiny : v * Tiny * Tiny;
+
+        // The error left in pieces accepted unconverged must be within the tolerance (or the round-off of the pieces).
+        private static double Met(double result, double excess, double tolerance, double mass)
+        {
+            if (excess > tolerance && excess > 1e-14 * mass)
+                throw new InvalidOperationException(
+                    $"Adaptive Simpson did not reach the tolerance: pieces at the limit of subdivision leave an estimated error of {excess.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}.");
+            return result;
+        }
 
         // Splits forced before the first acceptance: five samples alone could agree by aliasing (sin²(πx) is 0 at all of
         // them on [0, 4], so the integral came out 3e-31, not 2), and were accepted as converged.
@@ -248,7 +259,8 @@ namespace ToolBelt.Numerics
         private static double Mean6(double fa, double fb, double fm) => fa / 6.0 + fm * (2.0 / 3.0) + fb / 6.0;
 
         private static double Recurse(Func<double, double> f, double a, double b,
-            double fa, double fb, double fm, double whole, double tol, int depth, ref int budget, ref double mass)
+            double fa, double fb, double fm, double whole, double tol, int depth, double spare, ref int budget, ref double mass,
+            ref double excess)
         {
             if ((budget -= 2) < 0)
                 throw new InvalidOperationException("Adaptive Simpson did not reach the tolerance within the evaluation budget.");
@@ -265,7 +277,16 @@ namespace ToolBelt.Numerics
             // so it split until the budget ran out).
             if (double.IsInfinity(combined) || double.IsNaN(combined)) return combined;
             double diff = Math.Abs(combined - whole);
-            if (depth <= 0 || depth <= MinimumSplits && (diff <= 15 * tol || diff <= 1e-14 * Math.Abs(combined)))
+            bool converged = depth <= MinimumSplits && (diff <= 15 * tol || diff <= 1e-14 * Math.Abs(combined));
+            // Past 50 levels a piece was accepted whatever its error (1/x on [1e-20, 1] came to 6944.95, not 46.05, with
+            // no exception). Such a piece (a jump) is accepted while the errors of those accepted so far fit in half the
+            // tolerance, or once its midpoints are no longer distinct doubles, and splits on otherwise; Met checks the sum.
+            if (!converged && depth <= 0 && (excess + diff / 15 <= spare || !(a < left && left < lm && lm < right && right < b)))
+            {
+                excess += diff / 15;
+                converged = true;
+            }
+            if (converged)
             {
                 double corrected = combined + (combined - whole) / 15.0; // Richardson correction
                 if (!IsFinite(corrected)) corrected = combined + (combined / 15.0 - whole / 15.0);
@@ -273,8 +294,8 @@ namespace ToolBelt.Numerics
                 return corrected;
             }
 
-            return Recurse(f, a, lm, fa, fm, fleft, leftArea, tol / 2, depth - 1, ref budget, ref mass)
-                 + Recurse(f, lm, b, fm, fb, fright, rightArea, tol / 2, depth - 1, ref budget, ref mass);
+            return Recurse(f, a, lm, fa, fm, fleft, leftArea, tol / 2, depth - 1, spare, ref budget, ref mass, ref excess)
+                 + Recurse(f, lm, b, fm, fb, fright, rightArea, tol / 2, depth - 1, spare, ref budget, ref mass, ref excess);
         }
 
         private static double Eval(Func<double, double> f, double x)

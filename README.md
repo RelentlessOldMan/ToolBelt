@@ -978,6 +978,7 @@ tests/
       NumericsCoreReview246Tests.cs (round 246: MovingAverage's exact mean rounded once, WeightedAverage's exact fallback, Solve with b across the whole range and a non-finite b, LookupTable and MinMaxScaler stepping from the nearer end)
       NumericsCoreReview253Tests.cs (round 253: Vector2.Dot and Cross near MaxValue and under cancellation, shortest-decimal ties to even in Rounding, EngineeringNotation and Uncertainty, Solve with pivots far from 1, WeightedAverage of −0)
       NumericsCoreReview260Tests.cs (round 260: EngineeringNotation's NaN and Infinity words on .NET Framework and long digit strings, the shortest decimal just above a power of two, Solve and Inverse keeping Balance's matched pivots)
+      NumericsCoreReview266Tests.cs (round 266: UnitConvert rounded once at extreme magnitudes and for temperatures with the scales' exact constants, Sample's halving past MaxValue / 2, RichardsonDerivative naming an overflowing step, AdaptiveSimpson past 50 levels)
       NumericsExtremeReview56Tests.cs (round 56, cross-cutting: values near MaxValue, subnormals, infinities, sizes past Array.MaxLength)
       NumericsReviewRegressionTests.cs  (2026-10-05 review regressions: Numerics and Signal)
       StreamingQuantileTests.cs

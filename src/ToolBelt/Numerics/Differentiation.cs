@@ -117,6 +117,8 @@ namespace ToolBelt.Numerics
             // spacing, and dividing by it reported 1.0000000000000002 for f(x) = x (and 0 at x = 1e8).
             double xp1 = x + h, xm1 = x - h, xp2 = x + h / 2, xm2 = x - h / 2;
             double w1 = xp1 - xm1, w2 = xp2 - xm2;
+            // A step over MaxValue / 2 overflowed the 2h width and returned NaN, where Derivative names the step.
+            if (double.IsInfinity(w1)) throw StepOverflows(x, h);
             if (w2 == 0 || w1 == w2) throw StepTooSmall(x, h);
             double d1 = (f(xp1) - f(xm1)) / w1;
             double d2 = (f(xp2) - f(xm2)) / w2;
@@ -138,8 +140,15 @@ namespace ToolBelt.Numerics
             return ratio == 2 ? 2 * d2 - d1 : d2 + (d2 - d1) / (ratio - 1);
         }
 
+        // difference / 2dx rounded once when 2dx overflows: halving the quotient rounded twice where it is subnormal
+        // (1E-323, not 5E-324). Halving the difference first is exact, unless it is below 2⁻¹⁰²¹, and then the
+        // quotient (over a dx of 2¹⁰²² or more) is below the subnormals either way.
         private static double Half(double difference, double dx, double w, bool wide)
-            => wide ? difference / dx * 0.5 : difference / w;
+        {
+            if (!wide) return difference / w;
+            double half = difference * 0.5;
+            return half * 2 == difference ? half / dx : difference / dx * 0.5;
+        }
 
         // A NaN or infinite x came back NaN, or (with a step given) threw blaming h for being below the spacing at ∞.
         private static void FiniteX(double x)

@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Numerics;
 
 namespace ToolBelt.Numerics
 {
@@ -54,12 +55,13 @@ namespace ToolBelt.Numerics
             if (from.Category == "temperature")
             {
                 // −500 °C came back as −226.85 K.
-                if (value < (fromUnit == "K" ? 0 : fromUnit == "C" ? -273.15 : -459.67))
+                double zero = AbsoluteZero(fromUnit);
+                if (value < zero)
                     throw new ArgumentOutOfRangeException(nameof(value), value, $"Below absolute zero in {fromUnit}.");
-                // Celsius ↔ Fahrenheit directly: via kelvin, 0.1 °C came back as 0.10000000000002274.
-                if (fromUnit == "C" && toUnit == "F") return Ratio(value, 9.0, 5.0) + 32;
-                if (fromUnit == "F" && toUnit == "C") return Ratio(value - 32, 5.0, 9.0);
-                return FromKelvin(ToKelvin(value, fromUnit), toUnit);
+                // The double nearest absolute zero stands for it: −459.67 °F is 1.6e-14 °F below it, and came back as
+                // a negative kelvin.
+                if (value == zero) return AbsoluteZero(toUnit);
+                return Temperature(value, fromUnit, toUnit);
             }
 
             // Ratio first: value · factor overflowed for 1e308 km. The table's factors are short decimals, so their ratio
@@ -71,11 +73,7 @@ namespace ToolBelt.Numerics
             if (from.Category == "angle") return value * (from.ToBase / to.ToBase);
             // And then value·num/den rounded once, for the ratio as a fraction of whole numbers: the ratio rounded to a
             // double and multiplied rounded twice, so 9 m was 0.009000000000000001 km.
-            if (WholeRatio(from.ToBase, to.ToBase, out double num, out double den))
-            {
-                double a = Math.Abs(value);
-                if (a > 1e-250 && a < 1e250) return ExactRatio(value, num, den);
-            }
+            if (WholeRatio(from.ToBase, to.ToBase, out double num, out double den)) return ExactRatio(value, num, den);
             return value * (double)((decimal)from.ToBase / (decimal)to.ToBase);
         }
 
@@ -122,26 +120,75 @@ namespace ToolBelt.Numerics
             return true;
         }
 
-        private static double ToKelvin(double value, string unit)
+        private static double AbsoluteZero(string unit) => unit == "K" ? 0 : unit == "C" ? -273.15 : -459.67;
+
+        // value·p/q + c rounded once, with the scales' constants exact (273.15 is a definition, not the double nearest
+        // it): in doubles 300 K was 26.850000000000023 °C, not 26.85, and 0.1 °C went via a rounded 0.18 to °F.
+        private static double Temperature(double value, string fromUnit, string toUnit)
         {
-            switch (unit)
+            int p = 1, q = 1;
+            long cn, cd;
+            switch (fromUnit + toUnit)
             {
-                case "K": return value;
-                case "C": return value + 273.15;
-                case "F": return Ratio(value - 32, 5.0, 9.0) + 273.15;
-                default: throw new ArgumentException($"Unknown temperature unit '{unit}'.", nameof(unit));
+                case "CK": cn = 27315; cd = 100; break;
+                case "KC": cn = -27315; cd = 100; break;
+                case "CF": p = 9; q = 5; cn = 32; cd = 1; break;
+                case "FC": p = 5; q = 9; cn = -160; cd = 9; break;      // (F − 32)·5/9
+                case "FK": p = 5; q = 9; cn = 229835; cd = 900; break;  // (F − 32)·5/9 + 273.15
+                default: p = 9; q = 5; cn = -229835; cd = 500; break;   // KF: (K − 273.15)·9/5 + 32
             }
+            if (double.IsNaN(value) || double.IsInfinity(value)) return value * p / q + (double)cn / cd;
+            Exact(value, out BigInteger vn, out BigInteger vd);
+            return Round(vn * p * cd + cn * q * vd, vd * q * cd);
         }
 
-        private static double FromKelvin(double kelvin, string unit)
+        // A finite double as vn / vd exactly, vd a power of two.
+        private static void Exact(double value, out BigInteger vn, out BigInteger vd)
         {
-            switch (unit)
-            {
-                case "K": return kelvin;
-                case "C": return kelvin - 273.15;
-                case "F": return Ratio(kelvin - 273.15, 9.0, 5.0) + 32;
-                default: throw new ArgumentException($"Unknown temperature unit '{unit}'.", nameof(unit));
-            }
+            long bits = BitConverter.DoubleToInt64Bits(value);
+            int exponent = (int)((bits >> 52) & 0x7FF);
+            long mantissa = bits & 0xFFFFFFFFFFFFFL;
+            if (exponent == 0) exponent = 1; else mantissa |= 1L << 52;
+            int e = exponent - 1075;
+            vn = new BigInteger(bits < 0 ? -mantissa : mantissa);
+            vd = BigInteger.One;
+            if (e >= 0) vn <<= e; else vd <<= -e;
+        }
+
+        // n / d (d > 0) rounded once to the nearest double, ties to even, through the subnormals and past MaxValue to ∞.
+        private static double Round(BigInteger n, BigInteger d)
+        {
+            if (n.IsZero) return 0;
+            bool negative = n.Sign < 0;
+            if (negative) n = -n;
+            int s = 53 - (BitLength(n) - BitLength(d));
+            BigInteger q = Quotient(n, d, s, out BigInteger r, out BigInteger den);
+            if (q >= Two53) { s--; q = Quotient(n, d, s, out r, out den); }
+            if (s > 1074) { s = 1074; q = Quotient(n, d, s, out r, out den); } // the subnormals' last bit is 2⁻¹⁰⁷⁴
+            int c = (r << 1).CompareTo(den);
+            if (c > 0 || (c == 0 && !q.IsEven)) q += 1;
+            double m = (double)q; // q ≤ 2⁵³, so exact
+            double v = m * Math.Pow(2, -s); // 2⁻ˢ is exact from 2⁻¹⁰⁷⁴ up, and the product overflows only to ∞
+            return negative ? -v : v;
+        }
+
+        private static readonly BigInteger Two53 = BigInteger.One << 53;
+
+        // ⌊n·2ˢ / d⌋ with its remainder over the denominator used.
+        private static BigInteger Quotient(BigInteger n, BigInteger d, int s, out BigInteger r, out BigInteger den)
+        {
+            if (s >= 0) n <<= s; else d <<= -s;
+            den = d;
+            return BigInteger.DivRem(n, d, out r);
+        }
+
+        private static int BitLength(BigInteger x)
+        {
+            byte[] bytes = x.ToByteArray(); // little-endian two's complement; x > 0, so a zero top byte (the sign) adds none
+            int top = bytes.Length - 1;
+            int bits = top * 8;
+            for (int b = bytes[top]; b != 0; b >>= 1) bits++;
+            return bits;
         }
 
         // value·num/den, multiplying first (as before, for ordinary values) unless that overflows: 9e307 °C is 1.62e308 °F,
@@ -150,11 +197,19 @@ namespace ToolBelt.Numerics
 
         // value·num/den rounded once (num and den small whole numbers): the product is kept exactly as a pair (Dekker's
         // two-product, so no FMA is needed on netstandard2.0) and the quotient corrected by its remainder. Outside the
-        // range where the split is exact it falls back to Ratio.
+        // range where the split is exact it rounds the fraction itself: Ratio rounded twice there (and Convert's
+        // decimal ratio did past 1e250, so 3.6995235694104446E+264 m was 3.699523569410445E+261 km, not …444E+261).
         private static double ExactRatio(double value, double num, double den)
         {
             double a = Math.Abs(value);
-            if (!(a > 1e-290 && a < 1e290)) return Ratio(value, num, den);
+            // The split overflows past 1e250 once num reaches 2⁵³ (1.75e286 wk came back NaN in ns), so the range is
+            // the one that leaves room for any whole ratio Convert passes.
+            if (!(a > 1e-250 && a < 1e250))
+            {
+                if (a == 0 || double.IsNaN(a) || double.IsInfinity(a)) return Ratio(value, num, den);
+                Exact(value, out BigInteger vn, out BigInteger vd);
+                return Round(vn * new BigInteger(num), vd * new BigInteger(den));
+            }
             var (p, pe) = TwoProduct(value, num);
             double q = p / den;
             var (t, te) = TwoProduct(q, den);
