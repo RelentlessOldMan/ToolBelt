@@ -89,7 +89,8 @@ namespace ToolBelt.Visualization
                 double px = MapX(x[i]);
                 if (px < left || px > right) continue; // outside an explicit x range
                 double py = MapY(y[i]);
-                int ix = (int)Math.Round(px);
+                // Halves away from zero, as the whisker and caps round: to even, a point at x 20.5 put its marker a column off.
+                int ix = (int)Math.Round(px, MidpointRounding.AwayFromZero);
                 if (IsFinite(error[i]))
                 {
                     double e = Math.Abs(error[i]);
@@ -105,7 +106,7 @@ namespace ToolBelt.Visualization
                     image.DrawLineClipped(px - cap, loY, px + cap, loY, options.Color, left, top, right, bottom);  // lower cap
                 }
                 if (py >= top && py <= bottom)
-                    Marker(image, ix, (int)Math.Round(py), options.Color, left, top, right, bottom);
+                    Marker(image, ix, (int)Math.Round(py, MidpointRounding.AwayFromZero), options.Color, left, top, right, bottom);
             }
             return image;
         }

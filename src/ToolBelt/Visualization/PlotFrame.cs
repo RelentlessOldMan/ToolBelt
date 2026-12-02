@@ -106,8 +106,12 @@ namespace ToolBelt.Visualization
             if (log)
             {
                 // As Map: on a range narrower than Log10 resolves, every pixel came back as min.
-                double e = t * LnRatio(max, min), r = min * Math.Exp(e);
-                return r >= 2.2250738585072014E-308 && !double.IsInfinity(r) ? r : Math.Exp(Math.Log(min) + e);
+                // A factor below the normal range lost digits though the product was normal (1e300 down to 1e-30, 1e-20
+                // came back 1.1e-5 off), so it is applied in two halves, each normal.
+                const double MinNormal = 2.2250738585072014E-308;
+                double e = t * LnRatio(max, min), f = Math.Exp(e);
+                double r = f >= MinNormal ? min * f : min * Math.Exp(e / 2) * Math.Exp(e - e / 2);
+                return r >= MinNormal && !double.IsInfinity(r) ? r : Math.Exp(Math.Log(min) + e);
             }
             return double.IsInfinity(max - min) ? 2 * (min / 2 + t * (max / 2 - min / 2)) : min + t * (max - min);
         }

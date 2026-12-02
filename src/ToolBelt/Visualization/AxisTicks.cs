@@ -76,11 +76,12 @@ namespace ToolBelt.Visualization
             // than the range can still put a grid line inside it.) Loose only: a tight axis drops −s and s once the step
             // passes the range, so Linear(−1, 1, 2, false) stopped at step 1 with three ticks where step 2 has one.
             double reach = Math.Max(Math.Abs(min), Math.Abs(max));
+            bool overflowed = false;
             for (int i = 0; ; i++)
             {
                 int d = NiceMultipliers[i % 3], e = exponent0 + i / 3;
                 double candidate = Decimal(d, e);
-                if (double.IsInfinity(candidate)) break; // only near double.MaxValue: keep the last finite step
+                if (double.IsInfinity(candidate)) { overflowed = true; break; } // only near double.MaxValue: keep the last finite step
                 step = candidate; digit = d; exponent = e;
                 // A tight axis keeps only the ticks inside the range, so only those count: counting the bracketing ones
                 // chose step 10 for Linear(3.4, 6.68, 2, false), which has no tick inside, over step 2 (4 and 6).
@@ -104,6 +105,12 @@ namespace ToolBelt.Visualization
                     values.Add(v);
                     multiples.Add(k * digit);
                 }
+            // The search ran out of finite steps with the tight count still over the bound (Linear(−1.5e308, 1.5e308, 2,
+            // false) kept −1e308, 0 and 1e308): only 0 is a finite multiple of the next step, so 0 alone is kept, and a
+            // range without it falls to its ends below.
+            if (overflowed && !loose && values.Count > maxTicks)
+                for (int i = values.Count - 1; i >= 0; i--)
+                    if (multiples[i] != 0) { values.RemoveAt(i); multiples.RemoveAt(i); }
             var labels = new List<string>(values.Count);
             // One format for the whole axis, from its largest magnitude: per tick, 0..1.2e7 read 0|5000000|1E+7|1.5E+7.
             double axisMag = values.Count == 0 ? 0 : Math.Max(Math.Abs(values[0]), Math.Abs(values[values.Count - 1]));

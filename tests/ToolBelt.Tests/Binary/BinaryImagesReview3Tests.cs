@@ -151,7 +151,7 @@ namespace ToolBelt.Tests.Binary
 
         // What the method documents, over exact rationals: the clipped part's major-axis ends rounded half away from zero
         // (half-to-even until round 245, when a line ended a column short of its marker), and
-        // each column (or row) between them at the line's exact value, rounded with a tie toward the far end, kept inside
+        // each column (or row) between them at the line's exact value, rounded with a tie toward the far end (away from zero on a flat line), kept inside
         // the rectangle. (Round 159: it drew Bresenham between the rounded ends, and the runs shifted.) False if it misses.
         private static bool ExpectClipped(ImageBuffer image, double x0, double y0, double x1, double y1, int left, int top, int right, int bottom)
         {
@@ -179,12 +179,12 @@ namespace ToolBelt.Tests.Binary
 
         private static System.Numerics.BigInteger RoundTie((System.Numerics.BigInteger N, System.Numerics.BigInteger D) v, int tie)
         {
-            if (tie == 0) return RoundHalfEven(v);
             var (n, d) = v.D.Sign < 0 ? (-v.N, -v.D) : (v.N, v.D);
             var q = System.Numerics.BigInteger.DivRem(n, d, out var r);
             if (r.Sign < 0) { q -= 1; r += d; }                                    // floor
             int c = (2 * r).CompareTo(d);
-            return c > 0 || (c == 0 && tie > 0) ? q + 1 : q;
+            // A flat line's half rounds away from zero, as its ends do (to even until round 270).
+            return c > 0 || (c == 0 && (tie == 0 ? q.Sign >= 0 : tie > 0)) ? q + 1 : q;
         }
 
         // Liang–Barsky over exact rationals (t = n / d), then each end rounded half away from zero.
@@ -247,15 +247,6 @@ namespace ToolBelt.Tests.Binary
             var q = System.Numerics.BigInteger.DivRem(System.Numerics.BigInteger.Abs(n), d, out var r);
             if (2 * r >= d) q += 1;
             return n.Sign < 0 ? -q : q;
-        }
-
-        private static System.Numerics.BigInteger RoundHalfEven((System.Numerics.BigInteger N, System.Numerics.BigInteger D) v)
-        {
-            var (n, d) = v.D.Sign < 0 ? (-v.N, -v.D) : (v.N, v.D);
-            var q = System.Numerics.BigInteger.DivRem(n, d, out var r);
-            if (r.Sign < 0) { q -= 1; r += d; }                                    // floor
-            int c = (2 * r).CompareTo(d);
-            return c > 0 || (c == 0 && !q.IsEven) ? q + 1 : q;
         }
 
         public void DrawLineClipped_AHorizontalLineAt1e200_LightsTheWholeRow()

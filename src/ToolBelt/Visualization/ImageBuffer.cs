@@ -129,7 +129,8 @@ namespace ToolBelt.Visualization
         /// empty (left &gt; right or top &gt; bottom). Along the major axis it covers the columns (or rows) from the rounded
         /// first to the rounded last point of the segment inside the rectangle (halves away from zero, as markers round),
         /// and each takes the line's own value there,
-        /// rounded (a tie toward the far end, as <see cref="DrawLine"/> breaks it) and kept inside the rectangle; so with
+        /// rounded (a tie toward the far end, as <see cref="DrawLine"/> breaks it, or away from zero on a horizontal or
+        /// vertical line, as its ends round) and kept inside the rectangle; so with
         /// integer endpoints the pixels in the rectangle's interior are DrawLine's.
         /// </summary>
         public void DrawLineClipped(double x0, double y0, double x1, double y1, Rgba color,
@@ -170,7 +171,9 @@ namespace ToolBelt.Visualization
         {
             int size = xMajor ? Width : Height, across = xMajor ? Height : Width;
             long from = Math.Max(0, ToEdge(Math.Min(aU, bU), uLo, uHi)), to = Math.Min(size - 1, ToEdge(Math.Max(aU, bU), uLo, uHi));
-            int tie = v1 > v0 ? 1 : v1 < v0 ? -1 : 0;
+            // A flat line has no far end, so its half rounds away from zero as its ends do: to even, a line on y = 46.5
+            // sat on row 46 with its ends on 47 (a box's sides overhung its edge, an error bar's cap left its whisker).
+            int tie = v1 > v0 ? 1 : v1 < v0 ? -1 : AwayFromZero;
             for (long u = from; u <= to; u++)
             {
                 double v = Math.Max(vLo, Math.Min(vHi, RoundedAlong(u, u0, v0, u1, v1, tie)));
