@@ -81,7 +81,9 @@ namespace ToolBelt.Tests.Visualization
                 }
             }
             var grey = new Colormap((1e16, Rgba.Black), (1e16 + 16, Rgba.White));
-            Check.Equal(new Rgba(0x4D, 0x4D, 0x4D), grey.MapFraction(0.3));
+            // 0x4C: the double 0.3 is just under 3/10, so 255 · 0.3 is just under 76.5 exactly (0x4D until round 272 came
+            // from the product rounding up to 76.5 before the half-up rounding).
+            Check.Equal(new Rgba(0x4C, 0x4C, 0x4C), grey.MapFraction(0.3));
         }
 
         // Every stop at one position: the first stop's colour short of 1, as Map gives at that position.

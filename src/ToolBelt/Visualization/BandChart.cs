@@ -83,12 +83,18 @@ namespace ToolBelt.Visualization
                 double yA = MapY(a), yB = MapY(b);
                 double lo = Math.Max(Math.Min(yA, yB), top), hi = Math.Min(Math.Max(yA, yB), bottom);
                 if (lo > hi) return;
-                for (int y = (int)Math.Round(lo); y <= (int)Math.Round(hi); y++) image.SetPixel(x, y, options.BandColor);
+                // Halves away from zero, as DrawLineClipped rounds the centre line: to even, a band and its centre at 3.5 on
+                // a 20-row range sat on rows 16 and 17, the line outside its own band.
+                for (int y = Round(lo); y <= Round(hi); y++) image.SetPixel(x, y, options.BandColor);
             }
             bool Finite(int i) => IsFinite(lower[i]) && IsFinite(upper[i]);
+            static int Round(double v) => (int)Math.Round(v, MidpointRounding.AwayFromZero);
+            // Equal ends interpolate to themselves: (1 − f)·6.5 + f·6.5 came an ulp off 6.5 between samples, so a flat band on
+            // a half row stepped between two rows from column to column, leaving its own centre line outside it.
+            static double Lerp(double a, double b, double f) => a == b ? a : (1 - f) * a + f * b;
             if (n == 1)
             {
-                if (Finite(0)) Fill((int)Math.Round(MapX(0)), lower[0], upper[0]);
+                if (Finite(0)) Fill(Round(MapX(0)), lower[0], upper[0]);
             }
             else
             {
@@ -101,13 +107,13 @@ namespace ToolBelt.Visualization
                     double lo = double.PositiveInfinity, hi = double.NegativeInfinity;
                     void Take(double a, double b) { lo = Math.Min(lo, Math.Min(a, b)); hi = Math.Max(hi, Math.Max(a, b)); have = true; }
                     if (Finite(i) && Finite(i + 1))
-                        Take((1 - f) * lower[i] + f * lower[i + 1], (1 - f) * upper[i] + f * upper[i + 1]);
+                        Take(Lerp(lower[i], lower[i + 1], f), Lerp(upper[i], upper[i + 1], f));
                     // Every sample drawn in this column widens it: sampled once per column, a spike between two column
                     // positions (more samples than columns) vanished from the envelope.
                     double perColumn = (double)(n - 1) / (right - left);
                     int k0 = Math.Max(0, (int)Math.Floor(u - perColumn)), k1 = Math.Min(n - 1, (int)Math.Ceiling(u + perColumn));
                     for (int k = k0; k <= k1; k++)
-                        if (Finite(k) && (int)Math.Round(MapX(k)) == x) Take(lower[k], upper[k]);
+                        if (Finite(k) && Round(MapX(k)) == x) Take(lower[k], upper[k]);
                     if (have) Fill(x, lo, hi);
                 }
             }

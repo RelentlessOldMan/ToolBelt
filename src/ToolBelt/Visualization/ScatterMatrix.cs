@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Numerics;
 using System.Text;
 
 namespace ToolBelt.Visualization
@@ -187,6 +188,33 @@ namespace ToolBelt.Visualization
         private static double Fraction(double v, double lo, double hi)
             => double.IsInfinity(hi - lo) ? (0.5 * v - 0.5 * lo) / (0.5 * hi - 0.5 * lo) : (v - lo) / (hi - lo);
 
+        // floor((v − lo)·bins / (hi − lo)), the bin a value belongs to. The quotient in doubles rounded up onto an edge (a
+        // fraction times 18 came to exactly 4 for −3012.777777777778, just under edge 4 of [−5247, 4807]), counting the value
+        // a bin high; within 1e-6 of an edge the bin is settled exactly on the values' binary expansions.
+        private static int Bin(double v, double lo, double hi, int bins)
+        {
+            double t = Fraction(v, lo, hi) * bins;
+            double k = Math.Round(t);
+            if (!(Math.Abs(t - k) <= 1e-6) || k <= 0 || k >= bins) return (int)Math.Floor(t);
+            var (mv, ev) = Dyadic(v);
+            var (ml, el) = Dyadic(lo);
+            var (mh, eh) = Dyadic(hi);
+            int e = Math.Min(ev, Math.Min(el, eh));
+            BigInteger V = mv << (ev - e), L = ml << (el - e), H = mh << (eh - e);
+            // v is in bin k or above exactly when (v − lo)·bins ≥ k·(hi − lo).
+            return (V - L) * bins >= (H - L) * (BigInteger)k ? (int)k : (int)k - 1;
+        }
+
+        // x = m·2^e exactly, for a finite x.
+        private static (BigInteger M, int E) Dyadic(double x)
+        {
+            long bits = BitConverter.DoubleToInt64Bits(x);
+            int biased = (int)((bits >> 52) & 0x7FF);
+            long mantissa = (bits & 0xFFFFFFFFFFFFFL) | (biased == 0 ? 0 : 1L << 52);
+            var m = new BigInteger(mantissa);
+            return (bits < 0 ? -m : m, Math.Max(1, biased) - 1075);
+        }
+
         private static void AppendHistogram(StringBuilder sb, IReadOnlyList<double> values, TickSet xt, double x0, double y0, double size, int bins)
         {
             var counts = new int[bins];
@@ -194,8 +222,7 @@ namespace ToolBelt.Visualization
             foreach (double v in values)
             {
                 if (!IsFinite(v)) continue;
-                int b = (int)(Fraction(v, lo, hi) * bins);
-                counts[Math.Max(0, Math.Min(bins - 1, b))]++;
+                counts[Math.Max(0, Math.Min(bins - 1, Bin(v, lo, hi, bins)))]++;
             }
             int max = Math.Max(1, counts.Max());
             // size − 18 went negative for a cell under 18 px and wrote negative heights (invalid SVG).

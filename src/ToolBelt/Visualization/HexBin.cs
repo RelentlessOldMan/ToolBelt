@@ -109,7 +109,9 @@ namespace ToolBelt.Visualization
 
         // The hexagon containing a point. Its centre is within one circumradius r of the point, i.e. within 2/3 of a row
         // spacing (1.5r) vertically, so it lies in row floor(fy) or floor(fy)+1: take the nearest column in each of those
-        // two rows and keep the closer centre. Exact (ties go to the lower row, then the lower column).
+        // two rows and keep the closer centre. Exact (ties go to the lower row, then, for a point in the plot, to a centre right
+        // of its left edge, then to the lower column). Lower column alone sent a point on the left edge of an odd row to column −1, whose
+        // hexagon lies wholly outside the plot and clips to nothing: data starting at XMin lost a third of its points.
         // px / dx rounds, so near a column midpoint the column could be the farther one, and the squared distances round
         // too: a point 2.8e-14 px nearer the right centre went left. The columns either side are candidates as well, and
         // distances within rounding of each other are compared exactly.
@@ -130,11 +132,19 @@ namespace ToolBelt.Visualization
                     bool nearer = bestD == double.PositiveInfinity
                         || (d < bestD * (1 - 1e-12) && d > 1e-280 ? true
                             : d > bestD * (1 + 1e-12) && bestD > 1e-280 ? false
-                            : ExactSquare(px, cx) + ExactSquare(py, cy) < ExactSquare(px, bestX) + ExactSquare(py, bestY));
+                            : Closer(px, py, cx, cy, bestX, bestY));
                     if (nearer) { bestD = d; best = (i, j); bestX = cx; bestY = cy; }
                 }
             }
             return best;
+        }
+
+        // Whether centre (cx, cy) is nearer (px, py) than (bx, by), exactly; on a tie for a point at x ≥ 0, whether it alone is
+        // right of x = 0 (a point left of the plot keeps the lower column).
+        private static bool Closer(double px, double py, double cx, double cy, double bx, double by)
+        {
+            int c = (ExactSquare(px, cx) + ExactSquare(py, cy)).CompareTo(ExactSquare(px, bx) + ExactSquare(py, by));
+            return c < 0 || (c == 0 && px >= 0 && cx >= 0 && bx < 0);
         }
 
         // (a − b)² · 2^2148, exactly: every double is an integer multiple of 2^-1074.

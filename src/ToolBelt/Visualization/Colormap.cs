@@ -1,5 +1,6 @@
 // ToolBelt drop-in — also copy Visualization/ImageBuffer.cs (for Rgba).
 using System;
+using System.Numerics;
 
 namespace ToolBelt.Visualization
 {
@@ -89,7 +90,25 @@ namespace ToolBelt.Visualization
         private static byte Channel(byte a, byte b, double f)
         {
             // Halves up, as the chart layers round: to even, the midpoint of 0..1 gave 0 and of 1..2 gave 2.
-            int v = (int)Math.Round(a + (b - a) * f, MidpointRounding.AwayFromZero);
+            double t = a + (b - a) * f;
+            int v = (int)Math.Round(t, MidpointRounding.AwayFromZero);
+            // The product and sum round before Math.Round does: 0 + 255·0.00196078431372549 came to exactly 0.5 and gave
+            // 1, though the exact value is under a half. Rounding is monotone and half − a is exact, so the sum can land on
+            // a half but never cross one: only then is the side settled exactly, on f's binary expansion.
+            double half = Math.Floor(t) + 0.5;
+            if (t == half)
+            {
+                long bits = BitConverter.DoubleToInt64Bits(f);
+                int biased = (int)((bits >> 52) & 0x7FF), e = Math.Max(1, biased) - 1075;
+                var m = new BigInteger((bits & 0xFFFFFFFFFFFFFL) | (biased == 0 ? 0 : 1L << 52));
+                if (bits < 0) m = -m;
+                // 2·(a + (b − a)·m·2^e) − 2·half, scaled by 2^−e (e < 0 for any |f| below 2^52).
+                BigInteger diff = e < 0
+                    ? (new BigInteger(2 * a) - new BigInteger(2 * half) << -e) + 2 * (b - a) * m
+                    : new BigInteger(2 * a) - new BigInteger(2 * half) + (2 * (b - a) * m << e);
+                int s = diff.Sign == 0 ? (half > 0 ? 1 : -1) : diff.Sign; // an exact half goes away from zero
+                v = (int)(s > 0 ? half + 0.5 : half - 0.5);
+            }
             return (byte)(v < 0 ? 0 : v > 255 ? 255 : v);
         }
 
