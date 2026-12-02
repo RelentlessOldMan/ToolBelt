@@ -204,13 +204,15 @@ namespace ToolBelt.Wpf
             string? extensions = GetExtensions(d);
             // DragOver fires continuously while hovering, and filtering touches the disk once per file (Directory.Exists):
             // a drag of thousands of files froze the UI for the whole drag. Filter once per drag — keyed on the data object
-            // and its paths, since a source may refill the same object with other files between drags.
+            // and its paths, since a source may refill the same object with other files between drags. The key is a copy
+            // (a source refilling its own array in place kept the old filter), and CanExecute gets a copy of the filtered
+            // paths (one that wrote to its argument changed what every later DragOver of the drag saw).
             string[] raw = RawFiles(e.Data) ?? Array.Empty<string>();
             DragCache? c = _drag;
             if (c is null || !c.Data.TryGetTarget(out IDataObject? cached) || !ReferenceEquals(cached, e.Data)
                 || c.Extensions != extensions || !SamePaths(c.Raw, raw))
-                _drag = c = new DragCache(e.Data, raw, extensions, Filter(raw, extensions));
-            e.Effects = command != null && c.Files.Length > 0 && command.CanExecute(c.Files) ? CopyIfAllowed(e) : DragDropEffects.None;
+                _drag = c = new DragCache(e.Data, (string[])raw.Clone(), extensions, Filter(raw, extensions));
+            e.Effects = command != null && c.Files.Length > 0 && command.CanExecute((string[])c.Files.Clone()) ? CopyIfAllowed(e) : DragDropEffects.None;
             e.Handled = true;
         }
 
@@ -234,7 +236,6 @@ namespace ToolBelt.Wpf
 
         private static bool SamePaths(string[] a, string[] b)
         {
-            if (ReferenceEquals(a, b)) return true;
             if (a.Length != b.Length) return false;
             for (int i = 0; i < a.Length; i++)
                 if (!string.Equals(a[i], b[i], StringComparison.Ordinal)) return false;

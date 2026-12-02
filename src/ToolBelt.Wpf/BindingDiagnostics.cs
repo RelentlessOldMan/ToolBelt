@@ -75,7 +75,10 @@ namespace ToolBelt.Wpf
             return stop < 0 ? null : s.Substring(start, stop - start);
         }
 
-        /// <summary>The WPF trace id (40 = path error, 4 = source not found, 23 = conversion failure, …).</summary>
+        /// <summary>
+        /// The WPF trace id (40 = path error, 4 = source not found, 23 = conversion failure, …); −1 for a line written
+        /// through <see cref="System.Diagnostics.TraceListener.WriteLine(string)"/> whose id is not an int.
+        /// </summary>
         public int Code { get; }
 
         public string Message { get; }
@@ -327,13 +330,17 @@ namespace ToolBelt.Wpf
                 line = _pending.ToString();
                 _pending.Clear();
             }
-            // Only "Error:" lines matched: a critical line was dropped, and a warning even with IncludeWarnings, as on the
-            // TraceData path before.
-            var m = Regex.Match(line, @"(Critical|Error|Warning): (\d+) : (.*)", RegexOptions.Singleline);
+            // The level is the trace header's, "<source> <level>: <id> : ", before the line's first ':' (an Information line
+            // whose text held "Error: 1 : " was raised as a failure, and a warning's text hid a later error). Critical and
+            // warning lines count too, as on the TraceData path. An id that is not an int (too long, or non-ASCII digits)
+            // is reported as −1: such a line was dropped.
+            var m = Header.Match(line);
             if (!m.Success || (m.Groups[1].Value == "Warning" && !IncludeWarnings)) return;
-            if (int.TryParse(m.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int id))   // int.Parse threw on a huge id
-                Report(id, m.Groups[3].Value);
+            Report(int.TryParse(m.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int id) ? id : -1, m.Groups[3].Value);
         }
+
+        private static readonly Regex Header = new Regex(@"^[^:]*?(?<![^ ])(Critical|Error|Warning): (\d+) : (.*)",
+            RegexOptions.Singleline | RegexOptions.CultureInvariant);
 
         private void Report(int id, string message)
         {

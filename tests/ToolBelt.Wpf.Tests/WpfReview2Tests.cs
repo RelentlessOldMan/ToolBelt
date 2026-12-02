@@ -290,8 +290,8 @@ namespace ToolBelt.Wpf.Tests
             using var listener = new BindingFailureListener();
             listener.WriteLine("System.Windows.Data Error: 99999999999 : boom");                   // OverflowException
             listener.WriteLine("System.Windows.Data Error: 40 : real");
-            Check.Equal(1, listener.Failures.Count);
-            Check.Equal(40, listener.Failures[0].Code);
+            // Since round 257 the huge id is reported as −1 rather than dropped.
+            Check.Equal("-1,40", string.Join(",", listener.Failures.Select(f => f.Code)));
         }
     }
 }
