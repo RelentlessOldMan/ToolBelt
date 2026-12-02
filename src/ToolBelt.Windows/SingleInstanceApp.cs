@@ -104,7 +104,8 @@ namespace ToolBelt.Windows
         /// waits without limit). The wait is at least 1 s, so a zero timeout reaches a primary that is running (it serves
         /// one launch at a time, and a 1 ms attempt between two of them lost the launch), and never longer than that. If the forward fails because the primary exited meanwhile, this launch becomes the
         /// primary instead (<see cref="IsPrimary"/> true), so it handles its own arguments. App ids compare without
-        /// regard to case ("Contoso.Viewer" and "contoso.viewer" are one instance).
+        /// regard to case ("Contoso.Viewer" and "contoso.viewer" are one instance), by Windows' invariant uppercase table, so
+        /// the same in every globalization mode (it keeps apart a few letters ICU folds, such as U+017F and "s").
         /// </summary>
         public static SingleInstanceApp Start(string appId, IReadOnlyList<string> args, TimeSpan? forwardTimeout = null)
         {
@@ -132,8 +133,10 @@ namespace ToolBelt.Windows
             // Pipe names ignore case but mutex names don't: "App" and "app" shared a pipe yet both became primary, and the
             // second's launches went to the first. Both names use one folded id: the kernel's case table is not
             // ToUpperInvariant's (it leaves U+017F and Georgian alone), so "...s" and "...ſ" shared a gate but not a pipe
-            // and the second launch was lost.
-            string folded = appId.ToUpperInvariant();
+            // and the second launch was lost. Not ToUpperInvariant either: under ICU (the default) it maps U+017F, U+01C5 and
+            // Georgian and under NLS it does not, so the same app run in the two modes became two primaries. Windows'
+            // invariant table (what NLS uses) is the same in every mode.
+            string folded = FoldCase(appId);
             string pipe = "ToolBelt.SingleInstance.2." + folded + "." + session + "." + user;
             string gateName = @"Local\ToolBelt.SingleInstance." + folded + "." + user;
             var gate = SingleInstance.TryAcquire(gateName);
@@ -407,5 +410,22 @@ namespace ToolBelt.Windows
         [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hwnd, int cmd);
         [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hwnd);
         [DllImport("kernel32.dll")] private static extern bool CancelIoEx(Microsoft.Win32.SafeHandles.SafePipeHandle handle, IntPtr overlapped);
+
+        private static string FoldCase(string id)
+        {
+            if (id.Length == 0) return id;
+            int n = LCMapStringEx("", LCMAP_UPPERCASE, id, id.Length, null, 0, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+            if (n <= 0) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+            var buffer = new char[n];
+            n = LCMapStringEx("", LCMAP_UPPERCASE, id, id.Length, buffer, n, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+            if (n <= 0) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+            return new string(buffer, 0, n);
+        }
+
+        private const uint LCMAP_UPPERCASE = 0x200;
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern int LCMapStringEx(string lpLocaleName, uint dwMapFlags, string lpSrcStr, int cchSrc,
+            [Out] char[]? lpDestStr, int cchDest, IntPtr lpVersionInformation, IntPtr lpReserved, IntPtr sortHandle);
     }
 }

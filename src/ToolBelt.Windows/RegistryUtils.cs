@@ -1,4 +1,4 @@
-// ToolBelt.Windows drop-in — Windows-only (net8.0-windows), self-contained (Microsoft.Win32 registry).
+// ToolBelt.Windows drop-in — Windows-only (net8.0-windows), self-contained (Microsoft.Win32 registry, advapi32).
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -75,6 +75,11 @@ namespace ToolBelt.Windows
                 // Text SetValue wrote: ChangeType can't make a Guid, TimeSpan, DateTimeOffset, Half, Int128, BigInteger or
                 // DateOnly at all (each read back as the default), and read a DateTime without its kind.
                 if (raw is string s && TryParseText(s, target, out object? parsed)) return (T)parsed!;
+                // A word read into a type that is not IConvertible (Int128, UInt128, BigInteger, nint, nuint, Half): ChangeType
+                // threw and it read as the default, though SetValue stores these by their bits. Its invariant text parses.
+                if ((raw is long || raw is ulong || raw is int) && !typeof(IConvertible).IsAssignableFrom(target)
+                    && TryParseText(((IFormattable)raw).ToString(null, CultureInfo.InvariantCulture), target, out object? wide))
+                    return (T)wide!;
                 // ChangeType rejects Nullable<T> targets, so convert to the underlying type (boxing it is a boxed T?).
                 return (T)System.Convert.ChangeType(raw, target, CultureInfo.InvariantCulture);
             }
@@ -165,8 +170,12 @@ namespace ToolBelt.Windows
             for (int i = 0; i < parts.Length; i += LevelsPerOpen)
             {
                 int n = Math.Min(LevelsPerOpen, parts.Length - i);
+                string path = string.Join("\\", parts, i, n);
                 RegistryKey? next;
-                try { next = (key ?? baseKey).OpenSubKey(string.Join("\\", parts, i, n), writable && i + n == parts.Length); }
+                // A key on the way is opened with whatever rights it grants, as one Win32 open of the whole path checks only
+                // the last key: opened for reading, a key that denied it made every key below read as absent (and a missing
+                // one as existing), though writes went through.
+                try { next = i + n == parts.Length ? (key ?? baseKey).OpenSubKey(path, writable) : OpenOnTheWay(key ?? baseKey, path); }
                 finally { key?.Dispose(); }
                 if (next is null) return null;
                 key = next;
@@ -480,5 +489,25 @@ namespace ToolBelt.Windows
             using RegistryKey? key = OpenForRead(baseKey, subKey, out _);
             return key is null ? Array.Empty<string>() : key.GetSubKeyNames();
         }
+
+        // Win32 refuses an open that asks for no rights; MAXIMUM_ALLOWED opens a key with whatever this account has on it.
+        // An error maps as OpenSubKey's does: access denied throws SecurityException, anything else reads as absent.
+        private static RegistryKey? OpenOnTheWay(RegistryKey parent, string path)
+        {
+            int view = parent.View == RegistryView.Registry64 ? KEY_WOW64_64KEY : parent.View == RegistryView.Registry32 ? KEY_WOW64_32KEY : 0;
+            int error = RegOpenKeyExW(parent.Handle, path, 0, MAXIMUM_ALLOWED | view, out Microsoft.Win32.SafeHandles.SafeRegistryHandle handle);
+            if (error == 0) return RegistryKey.FromHandle(handle, parent.View);
+            handle.Dispose();
+            if (error == ERROR_ACCESS_DENIED || error == ERROR_BAD_IMPERSONATION_LEVEL)
+                throw new System.Security.SecurityException("Requested registry access is not allowed.");
+            return null;
+        }
+
+        private const int MAXIMUM_ALLOWED = 0x02000000, KEY_WOW64_64KEY = 0x0100, KEY_WOW64_32KEY = 0x0200;
+        private const int ERROR_ACCESS_DENIED = 5, ERROR_BAD_IMPERSONATION_LEVEL = 1346;
+
+        [System.Runtime.InteropServices.DllImport("advapi32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        private static extern int RegOpenKeyExW(Microsoft.Win32.SafeHandles.SafeRegistryHandle hKey, string lpSubKey, int ulOptions,
+            int samDesired, out Microsoft.Win32.SafeHandles.SafeRegistryHandle phkResult);
     }
 }

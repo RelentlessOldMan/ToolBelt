@@ -84,32 +84,39 @@ namespace ToolBelt.Windows
         /// Returns a reading covering the span since the previous <see cref="Sample"/> (or construction) and
         /// resets the baseline. If no measurable time has elapsed, <see cref="ResourceSample.CpuPercent"/> is 0.
         /// Throws if the target process has exited (its processor-time/memory counters are no longer available), and
-        /// <see cref="ObjectDisposedException"/> after <see cref="Dispose"/>.
+        /// <see cref="ObjectDisposedException"/> after <see cref="Dispose"/>. Safe to call from several threads, and from
+        /// several samplers over one process object; it refreshes that object while holding a lock on it, so a caller that
+        /// reads it at the same time should lock it too.
         /// </summary>
         public ResourceSample Sample()
         {
             // After Dispose this threw the "process has exited" InvalidOperationException, or kept sampling a caller's process.
             if (_disposed) throw new ObjectDisposedException(nameof(ResourceSampler));
-            _process.Refresh();
-            long nowTicks = Stopwatch.GetTimestamp();
-            TimeSpan nowCpu = _process.TotalProcessorTime;
+            // Process is not thread-safe: two Samples (on one sampler, or on two over one process) refreshing it at once
+            // read half-cleared state and threw "the process has exited" or NullReferenceException for a live process.
+            lock (_process)
+            {
+                _process.Refresh();
+                long nowTicks = Stopwatch.GetTimestamp();
+                TimeSpan nowCpu = _process.TotalProcessorTime;
 
-            double elapsedSeconds = (nowTicks - _lastTicks) / (double)Stopwatch.Frequency;
-            double cpuSeconds = (nowCpu - _lastCpu).TotalSeconds;
-            double percent = elapsedSeconds > 0 ? cpuSeconds / (elapsedSeconds * _cores) * 100.0 : 0.0;
-            if (percent < 0) percent = 0; // guard against counter resets
-            // The processor-time counters tick coarsely (about 15.6 ms), so a short sample of a busy process overshot.
-            if (percent > 100) percent = 100;
+                double elapsedSeconds = (nowTicks - _lastTicks) / (double)Stopwatch.Frequency;
+                double cpuSeconds = (nowCpu - _lastCpu).TotalSeconds;
+                double percent = elapsedSeconds > 0 ? cpuSeconds / (elapsedSeconds * _cores) * 100.0 : 0.0;
+                if (percent < 0) percent = 0; // guard against counter resets
+                // The processor-time counters tick coarsely (about 15.6 ms), so a short sample of a busy process overshot.
+                if (percent > 100) percent = 100;
 
-            long workingSet = _process.WorkingSet64, privateBytes = _process.PrivateMemorySize64;
-            // After the reads, so an exit before any of them throws: a process that had exited still read 0% and a
-            // working set of tens of kilobytes.
-            if (_process.HasExited) throw new InvalidOperationException("The process has exited.");
+                long workingSet = _process.WorkingSet64, privateBytes = _process.PrivateMemorySize64;
+                // After the reads, so an exit before any of them throws: a process that had exited still read 0% and a
+                // working set of tens of kilobytes.
+                if (_process.HasExited) throw new InvalidOperationException("The process has exited.");
 
-            _lastCpu = nowCpu;
-            _lastTicks = nowTicks;
+                _lastCpu = nowCpu;
+                _lastTicks = nowTicks;
 
-            return new ResourceSample(percent, workingSet, privateBytes, TimeSpan.FromSeconds(elapsedSeconds));
+                return new ResourceSample(percent, workingSet, privateBytes, TimeSpan.FromSeconds(elapsedSeconds));
+            }
         }
 
         /// <summary>

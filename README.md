@@ -594,7 +594,7 @@ src/
   ToolBelt.Windows/         Windows platform satellite (net8.0-windows) — Win32 / registry utilities
     PowerStatus.cs          AC line / battery charge / saver mode via GetSystemPowerStatus (an unknown battery state is BatteryStateKnown = false)
     SingleInstance.cs       single-instance gate over a named mutex (abandoned-owner safe, not tied to the calling thread)
-    SingleInstanceApp.cs    second launch forwards args + cwd to the primary (per-user pipe) + foreground handoff; app ids ignore case; at most 100 launches wait
+    SingleInstanceApp.cs    second launch forwards args + cwd to the primary (per-user pipe) + foreground handoff; app ids ignore case (Windows' invariant table, the same in every globalization mode); at most 100 launches wait
     DriveAndVolumeInfo.cs   fixed-drive enumeration + free space for any path
     StorageDeviceInfo.cs    bus type (USB/NVMe/SATA/SD…), removable, SSD vs HDD, vendor/serial; mapped drive -> UNC path
     MonitorInfo.cs          attached monitors: bounds / work area / primary in physical pixels (EnumDisplayMonitors)
@@ -607,7 +607,7 @@ src/
     ShortcutUtils.cs        create & read .lnk shortcuts via COM IShellLink (fields up to the shell's limits: 1,023 chars of arguments, 260 of the rest; no NULs; a corrupt .lnk is InvalidDataException; a URL or shell target reads back as its parsing name)
     ClipboardUtils.cs       clipboard text, Explorer file lists (CF_HDROP) and images (CF_DIB) via raw Win32 on an STA thread; DecodeDropFiles/DecodeDib parse untrusted blocks within bounds
     ScreenCapture.cs        capture screen/region to a raw BGRA buffer via GDI BitBlt, physical pixels (no System.Drawing)
-    ResourceSampler.cs      per-process CPU% (core-normalised, at most 100) + working-set / private memory; IDisposable; Measure takes a CancellationToken
+    ResourceSampler.cs      per-process CPU% (core-normalised, at most 100) + working-set / private memory; IDisposable; Sample is thread-safe (locks the process object); Measure takes a CancellationToken
     RunElevated.cs          launch/relaunch a process elevated via ShellExecute "runas" (UAC); JoinArguments quotes args
     OsVersionInfo.cs        true OS version via RtlGetVersion (Win10/Win11 detection)
     MemoryStatus.cs         system physical / page-file memory + load % (GlobalMemoryStatusEx)
@@ -1221,6 +1221,7 @@ tests/
     WindowsReview221Tests.cs (fourteenth pass: arrays given a text kind, a NUL in a multi-string, every integer type as a DWORD or QWORD, the PerformanceData hive, a 1-pixel-wide capture 2^24 tall)
     WindowsReview244Tests.cs (fifteenth pass: a cut-short .lnk at every length, a device-prefixed target, a shortcut path with a character no file name holds, a NUL in clipboard text, a Uri as ExpandString, no keys left by a refused DWORD or QWORD)
     WindowsReview251Tests.cs (sixteenth pass: a resource-style or long stored description and arguments read back as stored, forward-slash device prefixes, an option value that is the app's path, CaptureRegion's ParamName)
+    WindowsReview258Tests.cs (seventeenth pass: a registry word read into Int128, BigInteger, nint or Half, a deep key under one that denies reading, SingleInstanceApp's fold the same in every globalization mode, ResourceSampler under concurrent samples)
     FlakeRootCauseTests.cs  (round 46: JobObject.Start keeps grandchildren in the job, refuses over the limit before running)
     DriveAndVolumeInfoTests.cs
     MonitorInfoTests.cs

@@ -78,10 +78,13 @@ namespace ToolBelt.Windows.Tests
         // ---------- SingleInstanceApp: case folding ----------
 
         // The gate folded the id with ToUpperInvariant but the pipe relied on the kernel's case table, which leaves U+017F
-        // (long s) and Georgian alone: "...s" and "...ſ" shared a gate but not a pipe, so the second launch was lost.
+        // (long s) and Georgian alone: "...s" and "...ſ" shared a gate but not a pipe, so the second launch was lost. Since
+        // round 258 ids fold by Windows' invariant table (one fold in every globalization mode), under which those pairs
+        // are two apps; WindowsReview258Tests checks they stay apart with no launch lost, and case pairs that table folds
+        // forward here.
         public void SingleInstanceApp_IdsThatFoldAlike_Forward()
         {
-            foreach (var (first, second) in new[] { ("s", "ſ"), ("ა", "Ა"), ("ǅx", "Ǆx") })
+            foreach (var (first, second) in new[] { ("s", "S"), ("é", "É"), ("я", "Я"), ("ω", "Ω") })
             {
                 string id = "TbR106." + Guid.NewGuid().ToString("N").Substring(0, 12) + ".";
                 using var primary = SingleInstanceApp.Start(id + first, Array.Empty<string>());
