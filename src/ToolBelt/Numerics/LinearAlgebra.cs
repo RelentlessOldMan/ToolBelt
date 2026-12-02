@@ -1,6 +1,5 @@
 // ToolBelt drop-in — fully self-contained (BCL only).
 using System;
-using System.Numerics;
 
 namespace ToolBelt.Numerics
 {
@@ -74,9 +73,10 @@ namespace ToolBelt.Numerics
 
         /// <summary>
         /// Solves A·x = b for a square, non-singular A. Throws if A is singular or an entry of A or b is not finite.
-        /// Singular means a pivot within rounding of zero; a matrix that leaves one near that bound is settled exactly
-        /// when n² times its widest row's span in bits is at most 2^17 (about 46 × 46 full-precision doubles of one
-        /// magnitude, or 160 × 160 small integers), so an exactly singular one of that size is never solved.
+        /// Singular means a pivot within rounding of zero, or a determinant exactly zero: a matrix up to 256 × 256 (and a
+        /// larger one that leaves a pivot near that bound) is settled exactly when n³ times its determinant's size in bits
+        /// is at most about 2^35 (150 × 150 full-precision doubles, or 256 × 256 small integers), so an exactly singular
+        /// one within that is never solved.
         /// </summary>
         public static double[] Solve(double[,] a, double[] b)
         {
@@ -294,56 +294,121 @@ namespace ToolBelt.Numerics
             foreach (double v in lu)
                 if (double.IsNaN(v) || double.IsInfinity(v))
                     throw new InvalidOperationException("The elimination overflowed: pivot growth took an entry beyond the double range.");
-            // A pivot within 2^20 of its rounding bound may be rounding alone: 4 of 15,000 random exactly singular matrices
-            // ({{4, −5, −2, −8}, {−6, −2, 1, 4}, {5, −4, −2, 8}, {0, −19, −4, −16}}, row 4 = 3·row 1 + 2·row 2) left a last
-            // pivot just past it and solved to x ≈ −1.4e15. Such a matrix is settled exactly, where that is affordable.
-            if (closest < 1048576 && ExactlySingular(a)) return false;
+            // The rounding bound does not bound how far an exactly singular matrix's last pivot can sit from zero (nor does it
+            // see entries that balancing took into subnormals): {{4, −5, −2, −8}, {−6, −2, 1, 4}, {5, −4, −2, 8}, {0, −19, −4,
+            // −16}} (row 4 = 3·row 1 + 2·row 2) left a last pivot just past it, and a 5 × 5 with rows and columns scaled by
+            // powers of two one 2^20 past it, and each solved to x ≈ 1e15 or more. So every matrix up to 256 × 256 is settled
+            // exactly, and a larger one when a pivot is within 2^20 of its bound, where that is affordable.
+            if (!exactZeroOnly && (n <= 256 || closest < 1048576) && ExactlySingular(a)) return false;
             return true;
         }
 
-        // True when det A is exactly 0: fraction-free (Bareiss) elimination on the entries as integers, each row scaled by
-        // its own power of two (which leaves the rank alone). False when it is not, or when the integers would be too
-        // large to afford (n² times the widest row's bits past 2^17, a fifth of a second), and the rounding bound decides
-        // alone.
+        // True when det A is exactly 0, by elimination modulo primes just under 2^31 on the entries as integers, each row
+        // scaled by its own power of two (which leaves the rank alone). A non-zero determinant modulo one prime proves A
+        // regular; zero modulo primes whose product passes Hadamard's bound on |det| proves it singular. False, and the
+        // rounding bound decides alone, when that proof costs more than about 2^29 multiplications (n³ times the bound's
+        // bits past about 2^35: 150 × 150 full-precision doubles, or 256 × 256 small integers). Bareiss elimination on
+        // BigIntegers took seconds at its size limit.
         private static bool ExactlySingular(double[,] a)
         {
             int n = a.GetLength(0);
             var low = new int[n];
-            long widest = 0;
+            double bound = 0; // log2 of Hadamard's bound: Σ over rows of log2 √n + the row's widest entry in bits
             for (int i = 0; i < n; i++)
             {
                 int lo = int.MaxValue, hi = int.MinValue;
                 for (int j = 0; j < n; j++)
                 {
                     if (a[i, j] == 0) continue;
-                    int e = Exponent(Math.Abs(a[i, j]));
                     lo = Math.Min(lo, LowBit(a[i, j]));
-                    hi = Math.Max(hi, e);
+                    hi = Math.Max(hi, Exponent(Math.Abs(a[i, j])));
                 }
                 if (lo == int.MaxValue) return true; // a zero row
                 low[i] = lo;
-                widest = Math.Max(widest, (long)hi - lo + 2);
+                bound += hi - lo + 1 + 0.5 * Math.Log(n, 2);
             }
-            if ((long)n * n * widest > 131072) return false;
-            var m = new BigInteger[n, n];
-            for (int i = 0; i < n; i++)
-                for (int j = 0; j < n; j++) m[i, j] = Integer(a[i, j], low[i]);
-            BigInteger previous = BigInteger.One;
+            double work = (double)n * n * n / 3;
+            int primes = (int)Math.Min(int.MaxValue, Math.Ceiling((bound + 1) / 30));
+            var m = new long[n, n];
+            long p = 2147483648;
+            for (int k = 0; k < primes; k++)
+            {
+                // Only a singular-looking matrix goes past the first prime.
+                if (k > 0 && (k + 1) * work > 536870912) return false;
+                do p--; while (!IsPrime(p));
+                for (int i = 0; i < n; i++)
+                    for (int j = 0; j < n; j++) m[i, j] = Residue(a[i, j], low[i], p);
+                if (!SingularModulo(m, p)) return false;
+            }
+            return true;
+        }
+
+        // Whether the matrix of residues is singular modulo the prime p (Gaussian elimination in the field; m is overwritten).
+        private static bool SingularModulo(long[,] m, long p)
+        {
+            int n = m.GetLength(0);
             for (int k = 0; k < n; k++)
             {
                 int r = k;
-                while (r < n && m[r, k].IsZero) r++;
+                while (r < n && m[r, k] == 0) r++;
                 if (r == n) return true;
                 if (r != k)
                     for (int j = k; j < n; j++) (m[k, j], m[r, j]) = (m[r, j], m[k, j]);
+                long inverse = PowMod(m[k, k], p - 2, p);
                 for (int i = k + 1; i < n; i++)
                 {
-                    for (int j = k + 1; j < n; j++) m[i, j] = (m[i, j] * m[k, k] - m[i, k] * m[k, j]) / previous;
-                    m[i, k] = BigInteger.Zero;
+                    if (m[i, k] == 0) continue;
+                    long f = m[i, k] * inverse % p;
+                    for (int j = k + 1; j < n; j++)
+                    {
+                        long v = (m[i, j] - f * m[k, j]) % p;
+                        m[i, j] = v < 0 ? v + p : v;
+                    }
                 }
-                previous = m[k, k];
             }
             return false;
+        }
+
+        // x / 2^low modulo p, in [0, p), for a finite x whose lowest set bit is at or above 2^low.
+        private static long Residue(double x, int low, long p)
+        {
+            if (x == 0) return 0;
+            long bits = BitConverter.DoubleToInt64Bits(x);
+            int biased = (int)((bits >> 52) & 0x7FF);
+            long mantissa = (bits & 0xFFFFFFFFFFFFFL) | (biased == 0 ? 0 : 1L << 52);
+            int e = Math.Max(1, biased) - 1075;
+            while ((mantissa & 1) == 0) { mantissa >>= 1; e++; }
+            long r = mantissa % p * PowMod(2, e - low, p) % p;
+            return bits < 0 && r != 0 ? p - r : r;
+        }
+
+        // b^e modulo p, for 0 ≤ b < p < 2^31 and e ≥ 0.
+        private static long PowMod(long b, long e, long p)
+        {
+            long r = 1;
+            b %= p;
+            for (; e > 0; e >>= 1, b = b * b % p)
+                if ((e & 1) != 0) r = r * b % p;
+            return r;
+        }
+
+        // Deterministic Miller–Rabin for n < 2^31 (bases 2, 3, 5, 7 suffice below 3,215,031,751).
+        private static bool IsPrime(long n)
+        {
+            if (n < 2) return false;
+            foreach (long q in new long[] { 2, 3, 5, 7 }) if (n % q == 0) return n == q;
+            long d = n - 1;
+            int s = 0;
+            while ((d & 1) == 0) { d >>= 1; s++; }
+            foreach (long q in new long[] { 2, 3, 5, 7 })
+            {
+                long x = PowMod(q, d, n);
+                if (x == 1 || x == n - 1) continue;
+                bool composite = true;
+                for (int i = 1; i < s && composite; i++) { x = x * x % n; if (x == n - 1) composite = false; }
+                if (composite) return false;
+            }
+            return true;
         }
 
         // The exponent of a non-zero double's lowest set mantissa bit.
@@ -355,17 +420,6 @@ namespace ToolBelt.Numerics
             int e = Math.Max(1, biased) - 1075;
             while ((mantissa & 1) == 0) { mantissa >>= 1; e++; }
             return e;
-        }
-
-        // x / 2^low as an integer, for a finite x whose lowest set bit is at or above 2^low.
-        private static BigInteger Integer(double x, int low)
-        {
-            if (x == 0) return BigInteger.Zero;
-            long bits = BitConverter.DoubleToInt64Bits(x);
-            int biased = (int)((bits >> 52) & 0x7FF);
-            long mantissa = (bits & 0xFFFFFFFFFFFFFL) | (biased == 0 ? 0 : 1L << 52);
-            var v = new BigInteger(mantissa) << (Math.Max(1, biased) - 1075 - low);
-            return bits < 0 ? -v : v;
         }
 
         // Power-of-two row and column scalings (entry [i, j] times 2^−(shift[i] + colShift[j])) for a matrix whose
