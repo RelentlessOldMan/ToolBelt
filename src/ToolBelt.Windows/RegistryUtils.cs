@@ -56,12 +56,29 @@ namespace ToolBelt.Windows
                 return defaultValue;
             }
 
+            // Exact case first, then case-insensitively, name by name: Enum.Parse ignoring case read "a" as A where the enum
+            // has both, and flags "X, x" as X alone. Text typed in another case still reads.
+            static object ParseEnum(Type target, string text)
+            {
+                if (Enum.TryParse(target, text, false, out object? exact)) return exact!;
+                if (text.IndexOf(',') < 0) return Enum.Parse(target, text, ignoreCase: true);
+                bool signed = Type.GetTypeCode(Enum.GetUnderlyingType(target)) is TypeCode.SByte or TypeCode.Int16 or TypeCode.Int32 or TypeCode.Int64;
+                ulong bits = 0;
+                foreach (string part in text.Split(','))
+                {
+                    string name = part.Trim();
+                    object one = Enum.TryParse(target, name, false, out object? e) ? e! : Enum.Parse(target, name, ignoreCase: true);
+                    bits |= signed ? unchecked((ulong)System.Convert.ToInt64(one, CultureInfo.InvariantCulture)) : System.Convert.ToUInt64(one, CultureInfo.InvariantCulture);
+                }
+                return Enum.ToObject(target, bits);
+            }
+
             T? ConvertTo(object raw)
             {
                 if (target.IsEnum)
                 {
                     object value = raw is string text
-                        ? Enum.Parse(target, text.Trim(), ignoreCase: true)
+                        ? ParseEnum(target, text.Trim())
                         : Enum.ToObject(target, System.Convert.ChangeType(raw, Enum.GetUnderlyingType(target), CultureInfo.InvariantCulture)!);
                     return (T)value;
                 }

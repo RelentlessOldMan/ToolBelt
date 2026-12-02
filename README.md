@@ -1234,6 +1234,7 @@ tests/
     WindowsReview258Tests.cs (seventeenth pass: a registry word read into Int128, BigInteger, nint or Half, a deep key under one that denies reading, SingleInstanceApp's fold the same in every globalization mode, ResourceSampler under concurrent samples)
     WindowsReview264Tests.cs (eighteenth pass: ShortcutUtils' long ID-list target and lone surrogate in a description, PowerStatus' undefined values, JobObject naming fileName, a registry word into Half or a non-number type, GetSpace's //./ device paths)
     WindowsReview269Tests.cs (nineteenth pass: GetSpace on a long file with a device prefix, BatteryLifeRemaining null on AC and without a battery, PowerScheme names keeping lone surrogates)
+    WindowsReview273Tests.cs (twentieth pass: shortcut fields starting with '@' read back as stored, registry enum names that differ only in case)
     FlakeRootCauseTests.cs  (round 46: JobObject.Start keeps grandchildren in the job, refuses over the limit before running)
     DriveAndVolumeInfoTests.cs
     MonitorInfoTests.cs

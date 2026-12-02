@@ -178,9 +178,9 @@ namespace ToolBelt.Windows
             // target, where text or random bytes are refused.
             var file = new System.IO.FileInfo(shortcutPath);
             if (file.Exists && file.Length < 0x4C) throw new System.IO.InvalidDataException("The file is not a readable shortcut.");
-            StoredString? name = null;
+            var stored = new StoredString?[5];
             int longest = 0;
-            if (file.Exists && !IsWhole(shortcutPath, out name, out longest)) throw new System.IO.InvalidDataException("The shortcut file is cut short.");
+            if (file.Exists && !IsWhole(shortcutPath, stored, out longest)) throw new System.IO.InvalidDataException("The shortcut file is cut short.");
             IShellLinkW link = NewShellLink();
             try
             {
@@ -205,31 +205,36 @@ namespace ToolBelt.Windows
                 else if (target.Length >= MaxPath - 1 && ParsingName(link) is string whole && whole.Length > target.Length
                     && whole.StartsWith(target, StringComparison.OrdinalIgnoreCase)) target = whole;
 
-                buffer = new StringBuilder(size);
-                link.GetArguments(buffer, buffer.Capacity);
-                string args = buffer.ToString();
+                // The shell resolves an "@file,-id" string in the arguments, working directory and icon location too:
+                // arguments "@response.rsp" threw a bare COMException (E_FAIL) out of Read, and such an icon path read back
+                // as "". A stored field starting with '@' is returned as stored, as the description is.
+                string? AsStored(int field) => stored[field] is StoredString f && f.Text.StartsWith('@') ? f.Text : null;
 
                 buffer = new StringBuilder(size);
-                link.GetWorkingDirectory(buffer, buffer.Capacity);
-                string workDir = buffer.ToString();
+                string args = AsStored(StoredArguments) ?? Get(() => link.GetArguments(buffer, buffer.Capacity));
+
+                buffer = new StringBuilder(size);
+                string workDir = AsStored(StoredWorkingDirectory) ?? Get(() => link.GetWorkingDirectory(buffer, buffer.Capacity));
+                string Get(Action read) { read(); return buffer.ToString(); }
 
                 // As stored: the shell resolves an "@file,-id" description, so a resource it could not load threw a bare
                 // COMException (E_FAIL) out of Read, and one it could came back as the resource's text, not what was set.
                 string description;
+                StoredString? name = stored[StoredName];
                 if (name is null) description = "";
                 // The stored code units as they are: Encoding.Unicode turned a lone surrogate into U+FFFD, where every
                 // other field kept it.
-                else if (name.Unicode) description = new string(MemoryMarshal.Cast<byte, char>(name.Bytes));
+                else if (name.Unicode) description = name.Text;
                 else
                 {
                     buffer = new StringBuilder(size);
                     try { link.GetDescription(buffer, buffer.Capacity); description = buffer.ToString(); }
-                    catch (COMException) { description = Encoding.Latin1.GetString(name.Bytes); }
+                    catch (COMException) { description = name.Text; }
                 }
 
                 buffer = new StringBuilder(size);
                 link.GetIconLocation(buffer, buffer.Capacity, out int iconIndex);
-                string iconPath = buffer.ToString();
+                string iconPath = AsStored(StoredIconLocation) ?? buffer.ToString();
 
                 return new ShortcutInfo(target, args, workDir, description, iconPath, iconIndex);
             }
@@ -245,13 +250,17 @@ namespace ToolBelt.Windows
             public StoredString(byte[] bytes, bool unicode) { Bytes = bytes; Unicode = unicode; }
             public byte[] Bytes { get; }
             public bool Unicode { get; }
+            // The stored code units as they are (Encoding.Unicode turned a lone surrogate into U+FFFD); ANSI text as Latin-1.
+            public string Text => Unicode ? new string(MemoryMarshal.Cast<byte, char>(Bytes)) : Encoding.Latin1.GetString(Bytes);
         }
 
-        // Also gives the stored description (NAME_STRING), or null when there is none or the header is not a link's.
-        // Also gives the longest string's length in characters.
-        private static bool IsWhole(string path, out StoredString? name, out int longest)
+        // StringData fields in file order ([MS-SHLLINK] 2.4), indexes into IsWhole's stored strings.
+        private const int StoredName = 0, StoredWorkingDirectory = 2, StoredArguments = 3, StoredIconLocation = 4;
+
+        // Also fills the stored strings (description, relative path, working directory, arguments, icon location; each null
+        // when absent or the header is not a link's) and gives the longest one's length in characters.
+        private static bool IsWhole(string path, StoredString?[] stored, out int longest)
         {
-            name = null;
             longest = 0;
             using var fs = new System.IO.FileStream(path, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite | System.IO.FileShare.Delete);
             long length = fs.Length;
@@ -281,19 +290,16 @@ namespace ToolBelt.Windows
                 at += n;
             }
             int unit = (flags & 0x80) != 0 ? 2 : 1;   // IsUnicode
-            for (uint bit = 0x4; bit <= 0x40; bit <<= 1)   // name, relative path, working directory, arguments, icon location
-                if ((flags & bit) != 0)
+            for (int field = 0; field < 5; field++)   // name, relative path, working directory, arguments, icon location
+                if ((flags & (0x4u << field)) != 0)
                 {
                     if (!Read(2, out uint n)) return false;
                     longest = Math.Max(longest, (int)n);
-                    if (bit == 0x4)
-                    {
-                        if (at + 2 + (long)n * unit > length) return false;
-                        var bytes = new byte[n * unit];
-                        fs.Position = at + 2;
-                        if (Fill(fs, bytes) < bytes.Length) return false;
-                        name = new StoredString(bytes, unit == 2);
-                    }
+                    if (at + 2 + (long)n * unit > length) return false;
+                    var bytes = new byte[n * unit];
+                    fs.Position = at + 2;
+                    if (Fill(fs, bytes) < bytes.Length) return false;
+                    stored[field] = new StoredString(bytes, unit == 2);
                     at += 2 + (long)n * unit;
                 }
             while (true)   // extra data blocks, each a 4-byte size that counts itself, ended by one under 4
