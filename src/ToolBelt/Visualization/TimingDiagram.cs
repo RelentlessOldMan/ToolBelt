@@ -58,8 +58,13 @@ namespace ToolBelt.Visualization
                 if (double.IsInfinity(fall)) throw new ArgumentException("A clock edge lies beyond double.MaxValue.", nameof(period));
                 // At a start far above the period the edges rounded onto each other (1e15 with period 0.01), and
                 // equal times kept only the last change, so the clock drew as a flat line.
-                if (!(fall > t) || !(Edge(start, k + 1, period) > fall))
-                    throw new ArgumentException("The period is too small to resolve at this start time.", nameof(period));
+                // Duty is named when a half-period phase would resolve: at start 1000, period 1 and duty 1 − 2^-53 the
+                // low phase rounded away, and the period was blamed.
+                double next = Edge(start, k + 1, period), mid = t + period / 2;
+                if (!(fall > t) || !(next > fall))
+                    throw mid > t && next > mid
+                        ? new ArgumentException("The duty leaves a phase too short to resolve at this start time.", nameof(duty))
+                        : new ArgumentException("The period is too small to resolve at this start time.", nameof(period));
                 c.Add((t, true));
                 c.Add((fall, false));
             }

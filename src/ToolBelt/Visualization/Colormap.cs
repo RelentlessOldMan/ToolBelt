@@ -44,8 +44,20 @@ namespace ToolBelt.Visualization
             // The stops' own colors: with every stop at one position, Map(e) gave the first stop's color for 1.
             if (!(fraction > 0)) return _stops[0].Color;
             if (fraction >= 1) return _stops[_stops.Length - 1].Color;
-            double span = e - s;
-            return Map(double.IsInfinity(span) ? 2 * (s / 2 + fraction * (e / 2 - s / 2)) : s + fraction * span);
+            if (s == e) return Map(s);
+            // In fraction space, the stops moved to [0, 1]: through s + fraction·span the fraction took the positions'
+            // resolution, so stops at 1e16 and 1e16 + 16 gave 9 colours for 1001 fractions, and on a ±MaxValue span a
+            // midpoint came out a hair low and rounded the wrong way.
+            double span = e - s, prev = 0;
+            for (int i = 1; i < _stops.Length; i++)
+            {
+                double p = _stops[i].Position;
+                double f = i == _stops.Length - 1 ? 1
+                    : double.IsInfinity(span) ? (p / 2 - s / 2) / (e / 2 - s / 2) : (p - s) / span;
+                if (fraction <= f) return Lerp(_stops[i - 1].Color, _stops[i].Color, (fraction - prev) / (f - prev));
+                prev = f;
+            }
+            return _stops[_stops.Length - 1].Color;
         }
 
         /// <summary>Maps <paramref name="t"/> (clamped to the stop range) to a color.</summary>

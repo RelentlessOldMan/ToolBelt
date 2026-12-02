@@ -1153,6 +1153,7 @@ tests/
       ChartsReview245Tests.cs (fifteenth pass: exact range clipping of far segments, a limit at ±MaxValue, log-axis tick limits and the smallest double, band labels at the right edge, half-pixel line ends, single exact rounding of time labels)
       ChartsReview252Tests.cs (sixteenth pass: FromHex and trailing NULs, HexBin and Waterfall limits at ±MaxValue, HexBin column ties, ScatterMatrix's r for columns a few ulps wide)
       ChartsReview259Tests.cs (seventeenth pass: Time ticks past a minute that collide or read alike, loose Time ticks within maxTicks, FromSamples intervals that collide inside the run, Clock over a window wider than MaxValue, correctly rounded BoxPlot quartiles, raster annotation lines kept in the plot area, a log axis topped at MaxValue)
+      ChartsReview265Tests.cs (eighteenth pass: log axes on ranges narrower than Log10 resolves, MapFraction in fraction space, HexBin's exactly nearest centre near an edge, Clock naming duty)
       DocsVizReviewRegressionTests.cs  (2026-10-05 review regressions: Documents and Visualization)
     Resilience/
       RetryTests.cs

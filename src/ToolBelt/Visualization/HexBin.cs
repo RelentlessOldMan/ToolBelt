@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Numerics;
 using System.Text;
 
 namespace ToolBelt.Visualization
@@ -109,21 +110,48 @@ namespace ToolBelt.Visualization
         // The hexagon containing a point. Its centre is within one circumradius r of the point, i.e. within 2/3 of a row
         // spacing (1.5r) vertically, so it lies in row floor(fy) or floor(fy)+1: take the nearest column in each of those
         // two rows and keep the closer centre. Exact (ties go to the lower row, then the lower column).
+        // px / dx rounds, so near a column midpoint the column could be the farther one, and the squared distances round
+        // too: a point 2.8e-14 px nearer the right centre went left. The columns either side are candidates as well, and
+        // distances within rounding of each other are compared exactly.
         private static (int, int) Nearest(double px, double py, double dx, double dy)
         {
             int j0 = (int)Math.Floor(py / dy);
             (int, int) best = (0, 0);
-            double bestD = double.PositiveInfinity;
+            double bestD = double.PositiveInfinity, bestX = 0, bestY = 0;
             for (int j = j0; j <= j0 + 1; j++)
             {
                 // Half down: Math.Round's half-to-even sent a point midway between columns 0 and 1 left and one midway
                 // between 1 and 2 right.
-                int i = (int)Math.Ceiling(px / dx - ((j & 1) != 0 ? 0.5 : 0) - 0.5);
-                var (cx, cy) = Center(i, j, dx, dy);
-                double d = (px - cx) * (px - cx) + (py - cy) * (py - cy);
-                if (d < bestD) { bestD = d; best = (i, j); }
+                int i0 = (int)Math.Ceiling(px / dx - ((j & 1) != 0 ? 0.5 : 0) - 0.5);
+                for (int i = i0 - 1; i <= i0 + 1; i++)
+                {
+                    var (cx, cy) = Center(i, j, dx, dy);
+                    double d = (px - cx) * (px - cx) + (py - cy) * (py - cy);
+                    bool nearer = bestD == double.PositiveInfinity
+                        || (d < bestD * (1 - 1e-12) && d > 1e-280 ? true
+                            : d > bestD * (1 + 1e-12) && bestD > 1e-280 ? false
+                            : ExactSquare(px, cx) + ExactSquare(py, cy) < ExactSquare(px, bestX) + ExactSquare(py, bestY));
+                    if (nearer) { bestD = d; best = (i, j); bestX = cx; bestY = cy; }
+                }
             }
             return best;
+        }
+
+        // (a − b)² · 2^2148, exactly: every double is an integer multiple of 2^-1074.
+        private static BigInteger ExactSquare(double a, double b)
+        {
+            var d = Scaled(a) - Scaled(b);
+            return d * d;
+        }
+
+        private static BigInteger Scaled(double v)
+        {
+            long bits = BitConverter.DoubleToInt64Bits(v);
+            int exp = (int)((bits >> 52) & 0x7FF);
+            long man = bits & 0xFFFFFFFFFFFFFL;
+            if (exp == 0) exp = 1; else man |= 1L << 52;
+            var m = (BigInteger)man << (exp - 1);
+            return bits < 0 ? -m : m;
         }
 
         /// <summary>A complete SVG: axes, hexagons coloured by count, and a count scale.</summary>

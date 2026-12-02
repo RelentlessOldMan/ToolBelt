@@ -85,8 +85,9 @@ namespace ToolBelt.Visualization
             if (log)
             {
                 if (!(v > 0)) return double.NaN;
-                double lmin = Math.Log10(min), lmax = Math.Log10(max);
-                t = lmax == lmin ? 0.5 : (Math.Log10(v) - lmin) / (lmax - lmin);
+                // Logs of ratios, not differences of logs: Log10 rounded both ends of [1e300, 1e300 + 1 ulp] to one value,
+                // so the range read as flat and every value, 1 and 1e-300 too, mapped to the centre.
+                t = max == min ? 0.5 : LnRatio(v, min) / LnRatio(max, min);
             }
             else
             {
@@ -104,10 +105,28 @@ namespace ToolBelt.Visualization
             double t = invert ? (origin + extent - p) / extent : (p - origin) / extent;
             if (log)
             {
-                double lmin = Math.Log10(min), lmax = Math.Log10(max);
-                return Math.Pow(10, lmin + t * (lmax - lmin));
+                // As Map: on a range narrower than Log10 resolves, every pixel came back as min.
+                double e = t * LnRatio(max, min), r = min * Math.Exp(e);
+                return r >= 2.2250738585072014E-308 && !double.IsInfinity(r) ? r : Math.Exp(Math.Log(min) + e);
             }
             return double.IsInfinity(max - min) ? 2 * (min / 2 + t * (max / 2 - min / 2)) : min + t * (max - min);
+        }
+
+        // ln(a / b) for positive a and b, accurate to a few ulps of the result. Within a factor of 2, a − b is exact
+        // (Sterbenz) and log1p keeps the small result's digits; otherwise the quotient rounds once, and where it overflows
+        // or is subnormal the logs differ by over 700, so their own rounding is negligible.
+        private static double LnRatio(double a, double b)
+        {
+            double r = a / b;
+            if (r > 0.5 && r < 2) return Log1p((a - b) / b);
+            return r >= 2.2250738585072014E-308 && !double.IsInfinity(r) ? Math.Log(r) : Math.Log(a) - Math.Log(b);
+        }
+
+        // log(1 + x) for x > −1 (netstandard2.0 has no Math.Log1p): the rounding of 1 + x is divided back out.
+        private static double Log1p(double x)
+        {
+            double u = 1 + x;
+            return u == 1 ? x : Math.Log(u) * x / (u - 1);
         }
 
         // A segment to a point whose pixel position overflows (1e300 on a 1e-10 range maps to ±∞) was dropped as a gap by
