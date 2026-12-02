@@ -82,7 +82,7 @@ namespace ToolBelt.Visualization
             var sorted = kept.ToArray();
             Array.Sort(sorted);
 
-            double q1 = Percentile(sorted, 25), median = Percentile(sorted, 50), q3 = Percentile(sorted, 75);
+            double q1 = Quartile(sorted, 25), median = Quartile(sorted, 50), q3 = Quartile(sorted, 75);
             double reach = Reach(whiskerReach, q1, q3);
             double lowerFence = q1 - reach, upperFence = q3 + reach;
 
@@ -153,6 +153,32 @@ namespace ToolBelt.Visualization
             BigInteger ax = Exact(a);
             q = 4 * ax + quarters * (Exact(b) - ax);
             return true;
+        }
+
+        // The R-7 quartile rounded once from its exact value: a + f·(b − a) rounds the difference and the product, so where
+        // they cancel it was far off (the median of {−6.97e307, −4.47e307, 4.73e307, 4.73e307} by about 40 ulps).
+        private static double Quartile(double[] sorted, double p)
+        {
+            double v = Percentile(sorted, p);
+            if (sorted.Length == 1 || !ExactQuartile(sorted, p, out BigInteger q)) return v;
+            return v == 0 && q.IsZero ? v : ToDouble(q);   // keeps a −0 that both ends share
+        }
+
+        // n / (4·2^1074), rounded to nearest, ties to even (finite: a quartile lies between two finite values).
+        private static double ToDouble(BigInteger n)
+        {
+            if (n.IsZero) return 0;
+            bool negative = n.Sign < 0;
+            BigInteger a = BigInteger.Abs(n);
+            int length = a.ToByteArray().Length * 8;           // an upper bound, brought down to the bit length
+            while (length > 0 && (BigInteger.One << (length - 1)) > a) length--;
+            int shift = Math.Max(length - 53, 2);          // 2^-1074, the least step, is 4 units
+            BigInteger m = a >> shift, rest = a - (m << shift), half = BigInteger.One << (shift - 1);
+            if (rest > half || (rest == half && !m.IsEven)) m++;
+            int e = shift - 1076;
+            double scale = e >= -1022 ? BitConverter.Int64BitsToDouble((long)(e + 1023) << 52) : BitConverter.Int64BitsToDouble(1L << (e + 1074));
+            double r = (double)(long)m * scale;
+            return negative ? -r : r;
         }
 
         // k·IQR. An IQR past double.MaxValue made the fences NaN at k = 0 (0·∞) and infinite at a tiny k, so nothing was

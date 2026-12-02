@@ -216,7 +216,10 @@ namespace ToolBelt.Visualization
             // No tick inside a range a few ulps wide: the linear ticks, which are then its ends (it was unlabelled). And
             // the day steps were counted in days, not as the seconds ticks round, so Time(−5.82926823563374e24,
             // −5.829268235633367e24, 4, false) had five: the linear ticks keep to maxTicks.
-            if (!loose && (values.Count == 0 || values.Count > maxTicks))
+            // Past a minute a sub-millisecond step's multiples need more digits than a double holds, and a loose set rounded
+            // so could come out past maxTicks where Linear's fit (Time(12697535.9837974, 12697535.983797422, 6) had 7): the
+            // linear ticks.
+            if ((!loose && values.Count == 0) || (values.Count > maxTicks && (!loose || linear.Count < values.Count)))
             {
                 var suffixed = new List<string>(linear.Labels.Count);
                 foreach (string l in linear.Labels) suffixed.Add(l + "s");
@@ -228,6 +231,15 @@ namespace ToolBelt.Visualization
                 span = Math.Max(span, Math.Max(Math.Abs(values[0]), Math.Abs(values[values.Count - 1])));
             var labels = new List<string>(values.Count);
             foreach (double v in values) labels.Add(Math.Abs(v) >= 9007199254740992.0 ? ExponentSeconds(v, step) : FormatTime(v, span, decimals));
+            // Ticks that read as one: Clean rounded two multiples onto one value (Time(430710.859603058, 430710.85960305826, 8)
+            // gave a tick twice), or distinct ones were labelled alike. The linear ticks label to the step's digits.
+            for (int i = 1; i < labels.Count; i++)
+                if (labels[i] == labels[i - 1])
+                {
+                    var suffixed = new List<string>(linear.Labels.Count);
+                    foreach (string l in linear.Labels) suffixed.Add(l + "s");
+                    return new TickSet(linear.Values, suffixed, linear.Step, linear.Min, linear.Max);
+                }
             return loose
                 // Clamped as Linear's: the 1e-9 slack dropped a bracketing tick (Time(−3.5e-8, 8054.7, 10) gave Min 0).
                 ? new TickSet(values, labels, step, Math.Min(values[0], minSeconds), Math.Max(values[values.Count - 1], maxSeconds))

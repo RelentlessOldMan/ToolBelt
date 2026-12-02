@@ -539,7 +539,7 @@ src/
       SvgUtils.cs           shared SVG primitives: escaping, numbers/colors, PathBuilder, transforms, text-width estimate and fit
       AxisTicks.cs          nice ticks + labels: linear (1-2-5, count-bounded, maxTicks ≤ 10,000), log decades, clock-friendly time; tight mode keeps the given bounds
       PlotFrame.cs          shared data<->pixel mapping (linear/log axes) for renderers and overlays
-      Annotations.cs        data-space ref lines / bands / callouts / arrows -> SVG (labelled) or raster
+      Annotations.cs        data-space ref lines / bands / callouts / arrows -> SVG (labelled) or raster (lines clipped to the plot area)
       SvgChart.cs           labelled SVG XY chart: line/scatter/bar, linear/log/time axes, grid, legend, annotations
       MultiPanel.cs         grid of SvgChart panels w/ common title + shared x/y (exactly aligned); raster tiling
       Waterfall.cs          time x frequency waterfall: SVG (embedded PNG cells, freq/time axes, color scale) or raster; ValueMin ≤ ValueMax
@@ -550,7 +550,7 @@ src/
       Colorbar.cs           render a colormap as a gradient legend strip (vertical/horizontal)
       HeatMap.cs            render a 2-D grid via a colormap (cell size, range, NaN color)
       Histogram.cs          bin 1-D data (exposed; decimal edges exact, rounded once) and render the counts as bars (at most one bin per pixel column; explicit min = max counts only that value)
-      BoxPlot.cs            five-number summary + Tukey whiskers/outliers; side-by-side boxes
+      BoxPlot.cs            five-number summary (R-7 quartiles, correctly rounded) + Tukey whiskers/outliers; side-by-side boxes
       ErrorBarChart.cs      points with symmetric vertical error bars (auto-scales to caps)
       BandChart.cs          shaded band between lower/upper curves + optional center line
       LinePlot.cs           line/scatter/bar series to an image (auto-scale, frame; no text)
@@ -1149,6 +1149,7 @@ tests/
       ChartsReview224Tests.cs (round 224: MapFraction on coincident stops, FormatSeconds below 1 ps and just under 1e15 s, exact timing-axis offsets on a tiny window)
       ChartsReview245Tests.cs (fifteenth pass: exact range clipping of far segments, a limit at ±MaxValue, log-axis tick limits and the smallest double, band labels at the right edge, half-pixel line ends, single exact rounding of time labels)
       ChartsReview252Tests.cs (sixteenth pass: FromHex and trailing NULs, HexBin and Waterfall limits at ±MaxValue, HexBin column ties, ScatterMatrix's r for columns a few ulps wide)
+      ChartsReview259Tests.cs (seventeenth pass: Time ticks past a minute that collide or read alike, loose Time ticks within maxTicks, FromSamples intervals that collide inside the run, Clock over a window wider than MaxValue, correctly rounded BoxPlot quartiles, raster annotation lines kept in the plot area, a log axis topped at MaxValue)
       DocsVizReviewRegressionTests.cs  (2026-10-05 review regressions: Documents and Visualization)
     Resilience/
       RetryTests.cs

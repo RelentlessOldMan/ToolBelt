@@ -43,25 +43,35 @@ namespace ToolBelt.Visualization
             if (double.IsNaN(start) || double.IsInfinity(start) || double.IsNaN(end) || double.IsInfinity(end)) throw new ArgumentException("Start and end must be finite.", double.IsNaN(start) || double.IsInfinity(start) ? nameof(start) : nameof(end));
             // A reversed window gave no cycles, so the lane drew as all unknown without a word.
             if (end < start) throw new ArgumentException("The clock's end is before its start.", nameof(end));
-            double cycles = Math.Ceiling((end - start) / period);
+            // Halved where the window overflows: [−1e308, 1e308] at period 1.5e308 is 1.33 cycles, but end − start was ∞ and
+            // the clock was refused as too many cycles.
+            double cycles = Math.Ceiling(double.IsInfinity(end - start) ? (end / 2 - start / 2) / period * 2 : (end - start) / period);
             if (cycles > 100_000) throw new ArgumentException("Too many clock cycles to draw.", nameof(period));
             var c = new List<(double, bool?)>();
             // Integer cycle index: `t += period` stops advancing when start is huge relative to period (epoch seconds, 100 MHz).
             for (int k = 0; k < cycles; k++)
             {
-                double t = start + k * period;
+                double t = Edge(start, k, period);
                 if (t >= end) break;
                 double fall = t + period * duty;
                 // Past double.MaxValue the edge failed in the constructor, naming "changes" (not a parameter here).
                 if (double.IsInfinity(fall)) throw new ArgumentException("A clock edge lies beyond double.MaxValue.", nameof(period));
                 // At a start far above the period the edges rounded onto each other (1e15 with period 0.01), and
                 // equal times kept only the last change, so the clock drew as a flat line.
-                if (!(fall > t) || !(start + (k + 1) * period > fall))
+                if (!(fall > t) || !(Edge(start, k + 1, period) > fall))
                     throw new ArgumentException("The period is too small to resolve at this start time.", nameof(period));
                 c.Add((t, true));
                 c.Add((fall, false));
             }
             return Digital(name, c);
+        }
+
+        // start + k·period, halved where k·period overflows though the edge does not: from −1.7e308 at period 1e308 the third
+        // edge (0.3e308) came out as ∞, past the end, and the clock stopped after two cycles.
+        private static double Edge(double start, int k, double period)
+        {
+            double t = start + k * period;
+            return double.IsInfinity(k * period) ? 2 * (start / 2 + k * (period / 2)) : t;
         }
 
         /// <summary>
@@ -84,7 +94,11 @@ namespace ToolBelt.Visualization
             if (samples.Count > 1 && double.IsInfinity(startTime + (samples.Count - 1) / sampleRate))
                 throw new ArgumentOutOfRangeException(nameof(sampleRate), sampleRate, "The sample times run beyond double.MaxValue.");
             // Sample times that round onto each other (startTime 1e300) collapsed the edges.
-            if (samples.Count > 1 && !(startTime + 1 / sampleRate > startTime && startTime + (samples.Count - 1) / sampleRate > startTime + (samples.Count - 2) / sampleRate))
+            // Every interval, not just the first and last: at startTime 2^52 + 1 and 2 samples a second, half-second steps
+            // round to even, so samples 1 to 3 all fell on 2^52 + 2 and a one-sample pulse vanished.
+            bool resolved = true;
+            for (int i = 1; i < samples.Count && resolved; i++) resolved = startTime + i / sampleRate > startTime + (i - 1) / sampleRate;
+            if (!resolved)
                 throw new ArgumentOutOfRangeException(nameof(sampleRate), sampleRate, "The sample interval is too small to resolve at this start time.");
             var c = new List<(double, bool?)>();
             bool? level = null;

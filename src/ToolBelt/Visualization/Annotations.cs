@@ -352,12 +352,12 @@ namespace ToolBelt.Visualization
                     case Kind.HLine:
                         if (!frame.ContainsY(it.A)) break;
                         double py = frame.MapY(it.A);
-                        StyledLine(image, frame.Left, py, frame.Right, py, it.Color, it.Dash, Thickness(it.Width));
+                        StyledLine(image, frame, frame.Left, py, frame.Right, py, it.Color, it.Dash, Thickness(it.Width));
                         break;
                     case Kind.VLine:
                         if (!frame.ContainsX(it.A)) break;
                         double px = frame.MapX(it.A);
-                        StyledLine(image, px, frame.Top, px, frame.Bottom, it.Color, it.Dash, Thickness(it.Width));
+                        StyledLine(image, frame, px, frame.Top, px, frame.Bottom, it.Color, it.Dash, Thickness(it.Width));
                         break;
                     case Kind.Callout:
                     {
@@ -426,16 +426,18 @@ namespace ToolBelt.Visualization
             if (!Clip(-dx, x0 - l, ref t0, ref t1) || !Clip(dx, r - x0, ref t0, ref t1)
                 || !Clip(-dy, y0 - t, ref t0, ref t1) || !Clip(dy, b - y0, ref t0, ref t1))
                 return;
-            StyledLine(image, t0 == 0 ? x0 : x0 + t0 * dx, t0 == 0 ? y0 : y0 + t0 * dy,
+            StyledLine(image, f, t0 == 0 ? x0 : x0 + t0 * dx, t0 == 0 ? y0 : y0 + t0 * dy,
                 t1 == 1 ? x1 : x0 + t1 * dx, t1 == 1 ? y1 : y0 + t1 * dy, color, LineDash.Solid, 1);
         }
 
         /// <summary>
         /// Bresenham with a dash pattern and square thickness, clipped to the image. The segment is first cut to the
         /// image (plus the pen) in doubles: a far off-image endpoint was stepped through pixel by pixel, or overflowed
-        /// the int cast, and a pen wider than the image cost thickness² per pixel for nothing.
+        /// the int cast, and a pen wider than the image cost thickness² per pixel for nothing. The pen paints only inside
+        /// the plot area: a line on the frame's edge spilled half its width into the margin (a width-6 HLine at YMin
+        /// painted 192 margin pixels), which the SVG layer clips.
         /// </summary>
-        private static void StyledLine(ImageBuffer image, double fx0, double fy0, double fx1, double fy1, Rgba color, LineDash dash, int thickness)
+        private static void StyledLine(ImageBuffer image, PlotFrame area, double fx0, double fy0, double fx1, double fy1, Rgba color, LineDash dash, int thickness)
         {
             if (double.IsNaN(fx0) || double.IsNaN(fy0) || double.IsNaN(fx1) || double.IsNaN(fy1)) return;
             thickness = Math.Min(thickness, image.Width + image.Height);
@@ -461,6 +463,8 @@ namespace ToolBelt.Visualization
             double cut = flip ? 1 - t1 : t0;
             int step = dash == LineDash.Solid ? 0 : (int)(Math.Round(cut * Math.Max(Math.Abs(ddx), Math.Abs(ddy))) % (on + off));
             int err = dx + dy, half = (thickness - 1) / 2;
+            int cl = Math.Max(0, Px(area.Left)), ct = Math.Max(0, Px(area.Top));
+            int cr = Math.Min(image.Width - 1, Px(area.Right)), cb = Math.Min(image.Height - 1, Px(area.Bottom));
             // The last square drawn is skipped across a gap too: it is already this colour, and re-stamping the whole
             // square at every dash start cost thickness² each (a dotted line 1e6 wide took 14 s on a 2000-px image).
             bool stamped = false;
@@ -469,7 +473,7 @@ namespace ToolBelt.Visualization
             {
                 if (dash == LineDash.Solid || step % (on + off) < on)
                 {
-                    Stamp(image, x0, y0, half, thickness, color, stamped, lastX, lastY);
+                    Stamp(image, cl, ct, cr, cb, x0, y0, half, thickness, color, stamped, lastX, lastY);
                     stamped = true; lastX = x0; lastY = y0;
                 }
                 if (x0 == x1 && y0 == y1) break;
@@ -563,13 +567,13 @@ namespace ToolBelt.Visualization
 
         /// <summary>
         /// The pen square at (<paramref name="cx"/>, <paramref name="cy"/>), clipped to the image. After a drawn step only
-        /// the part the previous square did not cover is painted: the whole square cost thickness² per step, so a
+        /// the part the previous square did not cover is painted (and only inside [cl, cr] × [ct, cb]): the whole square cost thickness² per step, so a
         /// 2000-px line on a 1000 × 1000 image ran for minutes.
         /// </summary>
-        private static void Stamp(ImageBuffer image, int cx, int cy, int half, int thickness, Rgba color, bool hasPrevious, int px, int py)
+        private static void Stamp(ImageBuffer image, int cl, int ct, int cr, int cb, int cx, int cy, int half, int thickness, Rgba color, bool hasPrevious, int px, int py)
         {
-            int xa = Math.Max(0, cx - half), xb = Math.Min(image.Width - 1, cx - half + thickness - 1);
-            int ya = Math.Max(0, cy - half), yb = Math.Min(image.Height - 1, cy - half + thickness - 1);
+            int xa = Math.Max(cl, cx - half), xb = Math.Min(cr, cx - half + thickness - 1);
+            int ya = Math.Max(ct, cy - half), yb = Math.Min(cb, cy - half + thickness - 1);
             int oxa = px - half, oxb = px - half + thickness - 1, oya = py - half, oyb = py - half + thickness - 1;
             for (int y = ya; y <= yb; y++)
             {

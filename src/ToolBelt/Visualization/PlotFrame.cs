@@ -140,9 +140,14 @@ namespace ToolBelt.Visualization
             // An end cut at an edge lies on it.
             Snap(e0, ref ux0, ref uy0, xlo, xhi, ylo, yhi);
             Snap(e1, ref ux1, ref uy1, xlo, xhi, ylo, yhi);
-            x0 = Data(ux0, LogX); y0 = Data(uy0, LogY); x1 = Data(ux1, LogX); y1 = Data(uy1, LogY);
+            // Held in the ranges: on a log axis 10^log10(MaxValue) is ∞, so a segment cut at a MaxValue top became an
+            // infinite pixel (SvgChart threw, naming "y").
+            x0 = Held(Data(ux0, LogX), XMin, XMax); y0 = Held(Data(uy0, LogY), YMin, YMax);
+            x1 = Held(Data(ux1, LogX), XMin, XMax); y1 = Held(Data(uy1, LogY), YMin, YMax);
             return true;
         }
+
+        private static double Held(double v, double a, double b) => Math.Max(Math.Min(a, b), Math.Min(Math.Max(a, b), v));
 
         private static double Axis(double v, bool log) => log ? (v > 0 ? Math.Log10(v) : double.NaN) : v;
 
