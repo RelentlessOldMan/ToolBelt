@@ -78,6 +78,9 @@ namespace ToolBelt.Signal
             double product = tau * fs;
             double x = double.IsInfinity(product) ? 1 / tau / fs : 1 / product;
             if (x >= 1) return 1 - Math.Exp(-x);
+            // 1 − e^(−x) = x(1 − x/2 + …) rounds to x itself below 2^-60, and x/2 below 2^-1022 dropped x's last bit
+            // (τ = 3.98e307 at 1 Hz gave 2.5126548745776643e-308 for 2.512654874577665e-308).
+            if (x < 8.673617379884035E-19) return x;
             double u = Math.Tanh(x / 2);
             return 2 * u / (1 + u);
         }

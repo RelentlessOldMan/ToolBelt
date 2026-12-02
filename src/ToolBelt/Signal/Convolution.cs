@@ -7,7 +7,10 @@ namespace ToolBelt.Signal
 {
     /// <summary>
     /// Direct (time-domain) convolution and cross-correlation. These are the O(n·m) reference
-    /// implementations — correct and simple; an FFT-based fast path would be graded against exactly these.
+    /// implementations — correct and simple; an FFT-based fast path would be graded against exactly these. An element whose
+    /// terms cancel (its magnitude under 2^-10 of the sum of their magnitudes), or that lands near the subnormal range, is
+    /// summed exactly and rounded once; any other carries only a plain sum's rounding, within about n·2^-42 of it relatively
+    /// for an overlap of n terms.
     /// </summary>
     public static class Convolution
     {
@@ -19,11 +22,16 @@ namespace ToolBelt.Signal
             if (a.Count == 0 || b.Count == 0) return Array.Empty<double>();
 
             var result = new double[ResultLength(a, b)];
+            var magnitude = new double[result.Length];                     // the sum of each element's |terms|
             for (int i = 0; i < a.Count; i++)
             {
                 double ai = a[i];
                 for (int j = 0; j < b.Count; j++)
-                    result[i + j] += ai * b[j];
+                {
+                    double p = ai * b[j];
+                    result[i + j] += p;
+                    magnitude[i + j] += Math.Abs(p);
+                }
             }
 
             // Products or partial sums overflowed where the true element is representable ([1e200, 1e200] ∗ [1e200, −1e200]
@@ -39,7 +47,15 @@ namespace ToolBelt.Signal
             {
                 double r = result[k];
                 bool nonFinite = double.IsInfinity(r) || double.IsNaN(r);
-                if (!nonFinite && Math.Abs(r) >= TinyResult) continue;
+                if (!nonFinite && Math.Abs(r) >= TinyResult)
+                {
+                    // Terms that cancel leave their rounding as the answer: [2^60, 1, −2^60] ∗ [1, 200, 1] gave 256 for 200.
+                    // r is finite, so every term is (a non-finite one makes it ∞ or NaN), and only the sum of their magnitudes
+                    // can have overflowed, which is cancellation too.
+                    if (magnitude[k] > 1024 * Math.Abs(r))
+                        result[k] = ExactSum(a, b, k, Math.Max(0, k - (b.Count - 1)), Math.Min(a.Count - 1, k));
+                    continue;
+                }
                 if (!checkedPeaks)
                 {
                     anyProduct = FinitePeak(a) != 0 && FinitePeak(b) != 0;
@@ -73,8 +89,12 @@ namespace ToolBelt.Signal
                 // A product far below the overlap's peaks flushed to 0 against them, and when the big ones cancelled it was the
                 // answer: [2^1000, 2^1000, 3·2^-1000] ∗ [2^1000, −2^1000, 2^1000] gave 0 for 3. A product or partial sum that
                 // rounded is lost the same way when the rest cancel: [2^500, 1, −2^500] ∗ [2^500, 1, 2^500] gave 0 for 1. Either
-                // way the element is summed exactly; a sum that rounded but did not cancel keeps its few ulps.
-                result[k] = lost || inexact && Math.Abs(sum) < 0.5 * peak ? ExactSum(a, b, k, from, to) : ScaleB(sum, ea + eb);
+                // way the element is summed exactly. So is a sum that rounded and lands below 2^-1022, where scaling it back
+                // rounds it again ([2.4215097428303153e-255] ∗ [6.184037203339179e-54] gave 1.497470633791096e-308 for
+                // 1.4974706337910956e-308). A sum that rounded but did not cancel and stays normal keeps its few ulps.
+                double back = ScaleB(sum, ea + eb);
+                result[k] = lost || inexact && (Math.Abs(sum) < 0.5 * peak || Math.Abs(back) < 2.2250738585072014E-308)
+                    ? ExactSum(a, b, k, from, to) : back;
             }
             return result;
         }

@@ -109,10 +109,16 @@ namespace ToolBelt.Signal
             return tau;
         }
 
-        // Weighted mean of the one-sided delays either side of i, each weighted by the other side's spacing.
+        // Weighted mean of the one-sided delays either side of i, each weighted by the other side's spacing. A one-sided delay
+        // that overflows on its own can still average to a finite one (phase [0, −5.6e306, −1.24e307] at f = [0, 0.01,
+        // 0.015] gave ∞ for 1.74e308): the mean is then taken of quarter delays (phases scaled by 2^-2) and scaled back.
         private static double Uneven(System.Collections.Generic.IReadOnlyList<double> phase, System.Collections.Generic.IReadOnlyList<double> f, int i)
+            => Uneven(phase, f, i, 1);
+
+        private static double Uneven(System.Collections.Generic.IReadOnlyList<double> phase, System.Collections.Generic.IReadOnlyList<double> f, int i, double scale)
         {
-            double left = Delay(phase, f, i - 1, i), right = Delay(phase, f, i, i + 1);
+            double left = Delay(phase, f, i - 1, i, scale), right = Delay(phase, f, i, i + 1, scale);
+            if (scale == 1 && (double.IsInfinity(left) || double.IsInfinity(right))) return 4 * Uneven(phase, f, i, 0.25);
             if (left == right) return left;                                     // a pure delay stays exact
             double a = f[i] - f[i - 1], b = f[i + 1] - f[i];
             if (double.IsInfinity(a) || double.IsInfinity(b) || double.IsInfinity(a + b))
@@ -129,16 +135,20 @@ namespace ToolBelt.Signal
             return left * (b / sum) + right * (a / sum);
         }
 
-        // −Δφ / (2π·Δf) between two points.
         private static double Delay(System.Collections.Generic.IReadOnlyList<double> unwrappedPhase, System.Collections.Generic.IReadOnlyList<double> frequencies, int lo, int hi)
+            => Delay(unwrappedPhase, frequencies, lo, hi, 1);
+
+        // −Δφ / (2π·Δf) between two points, of the phases times scale (a power of two).
+        private static double Delay(System.Collections.Generic.IReadOnlyList<double> unwrappedPhase, System.Collections.Generic.IReadOnlyList<double> frequencies, int lo, int hi, double scale)
         {
             {
-                double dp = unwrappedPhase[hi] - unwrappedPhase[lo], df = frequencies[hi] - frequencies[lo];
+                double p0 = unwrappedPhase[lo] * scale, p1 = unwrappedPhase[hi] * scale;
+                double dp = p1 - p0, df = frequencies[hi] - frequencies[lo];
                 // Frequencies spanning ±1e308 overflowed Δf or 2π·Δf and gave a delay of 0: the differences are halved
                 // where one overflowed, and 2π divided out last where 2π·Δf would.
                 if (double.IsInfinity(dp) || double.IsInfinity(df))
                 {
-                    dp = unwrappedPhase[hi] / 2 - unwrappedPhase[lo] / 2;
+                    dp = p1 / 2 - p0 / 2;
                     df = frequencies[hi] / 2 - frequencies[lo] / 2;
                 }
                 double omega = 2 * Math.PI * df;

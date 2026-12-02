@@ -240,10 +240,12 @@ namespace ToolBelt.Tests.Signal
         {
             Check.Equal(0.01, LevelConversions.DbToPower(-20));
             Check.Equal(0.01, LevelConversions.DbToAmplitude(-40));
+            // .NET Framework's double.Parse is not correctly rounded ("1e-163" is an ulp off), so it is no reference there;
+            // SignalReview262Tests grades every decade against exact arithmetic on both runtimes.
+            if (typeof(object).Assembly.GetName().Name == "mscorlib") return;
             for (int q = -307; q <= 308; q++)
             {
                 double expected = double.Parse("1e" + q.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
-                if (Math.Pow(10, q) != expected) continue;                      // the platform's own Pow is off there
                 Check.Equal(expected, LevelConversions.DbToPower(10.0 * q), $"{10 * q} dB of power");
                 Check.Equal(expected, LevelConversions.DbToAmplitude(20.0 * q), $"{20 * q} dB of amplitude");
             }
