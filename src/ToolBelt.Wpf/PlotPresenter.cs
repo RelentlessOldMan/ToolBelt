@@ -250,7 +250,8 @@ namespace ToolBelt.Wpf
 
         /// <summary>
         /// A frozen 32-bit bitmap from row-major RGBA bytes (4 per pixel, not premultiplied) — the layout portable
-        /// raster renderers produce. Alpha is premultiplied into the colour on the way, as WPF's Pbgra32 expects.
+        /// raster renderers produce. Alpha is premultiplied into the colour on the way, as WPF's Pbgra32 expects. A dpi WPF
+        /// would not keep (it turns a tiny one into 96 and gives a huge one a size of 0) throws ArgumentOutOfRangeException.
         /// </summary>
         public static BitmapSource BitmapFromRgba(int width, int height, byte[] rgba, double dpi = 96)
         {
@@ -270,9 +271,18 @@ namespace ToolBelt.Wpf
                 bgra[i + 3] = (byte)a;
             }
             BitmapSource bmp = BitmapSource.Create(width, height, dpi, dpi, PixelFormats.Pbgra32, null, bgra, width * 4);
+            // WPF quietly replaces a dpi it cannot use: 1e-300 came back as 96, and 1e300 made a bitmap of size 0 that
+            // showed nothing. Such a dpi is refused instead of giving a bitmap other than the one asked for.
+            if (!Sized(bmp.Width, width * 96.0 / dpi) || !Sized(bmp.Height, height * 96.0 / dpi))
+                throw new ArgumentOutOfRangeException(nameof(dpi), dpi, "DPI is outside the range WPF keeps for this bitmap.");
             bmp.Freeze();
             return bmp;
         }
+
+        // Whether WPF's size is the expected one, pixels·96/dpi, to within its own rounding (at 2^-149 it kept the dpi but
+        // sized the bitmap as at 96). A size of 0 or ∞ fails the comparison, and so does an expected size that overflowed.
+        private static bool Sized(double actual, double expected)
+            => !double.IsInfinity(expected) && Math.Abs(actual - expected) <= 1e-6 * expected;
 
         // ---------- rendering & input ----------
 

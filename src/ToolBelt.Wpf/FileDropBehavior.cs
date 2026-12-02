@@ -268,7 +268,8 @@ namespace ToolBelt.Wpf
             ICommand? command = GetCommand(d);
             string[] files = GetFiles(e.Data, GetExtensions(d));
             DragDropEffects effect = CopyIfAllowed(e);
-            if (command != null && files.Length > 0 && effect != DragDropEffects.None && command.CanExecute(files))
+            // CanExecute gets a copy: one that wrote to its argument changed the files Execute was then given.
+            if (command != null && files.Length > 0 && effect != DragDropEffects.None && command.CanExecute((string[])files.Clone()))
             {
                 e.Effects = effect;   // left as every allowed effect, Move included
                 e.Handled = true;

@@ -336,7 +336,16 @@ namespace ToolBelt.Wpf
             // is reported as −1: such a line was dropped.
             var m = Header.Match(line);
             if (!m.Success || (m.Groups[1].Value == "Warning" && !IncludeWarnings)) return;
-            Report(int.TryParse(m.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int id) ? id : -1, m.Groups[3].Value);
+            int id = int.TryParse(m.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int parsed) ? parsed : -1;
+            // Filter is asked here too, with the header's source, level and id: a filter that refused everything still
+            // recorded (and raised, and threw for) every failure written as a line.
+            if (Filter != null)
+            {
+                var type = m.Groups[1].Value == "Critical" ? TraceEventType.Critical
+                    : m.Groups[1].Value == "Error" ? TraceEventType.Error : TraceEventType.Warning;
+                if (!Filter.ShouldTrace(null, line.Substring(0, m.Groups[1].Index).Trim(), type, id, m.Groups[3].Value, null, null, null)) return;
+            }
+            Report(id, m.Groups[3].Value);
         }
 
         private static readonly Regex Header = new Regex(@"^[^:]*?(?<![^ ])(Critical|Error|Warning): (\d+) : (.*)",
