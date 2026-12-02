@@ -267,6 +267,10 @@ namespace ToolBelt.IO
             {
                 if (t.IsEnum)
                 {
+                    // The exact case first, as property names are matched: ignoring case takes the first member in value
+                    // order, so with members a = 0 and A = 1 the "A" that A writes read back as a.
+                    try { value = Enum.Parse(t, s, ignoreCase: false); return true; }
+                    catch (ArgumentException) { }
                     try { value = Enum.Parse(t, s, ignoreCase: true); return true; }
                     catch (ArgumentException) { return false; }
                 }

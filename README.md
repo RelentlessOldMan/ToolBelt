@@ -925,6 +925,7 @@ tests/
       IOReview240Tests.cs    (fifteenth pass: tar times before 1970, duplicate entry names in zip and tar extraction, zip link entries refused or skipped, TempDirectory's read-only root)
       IOReview248Tests.cs    (sixteenth pass: FileRetention's "." and "" patterns and supplementary-plane case, ByteSize parsing its own output at the ends of the range, zip times outside 1980-2107, null JSON records refused on write, DirectoryUtils' .NET Framework pattern matching)
       IOReview255Tests.cs    (seventeenth pass: pattern rules and .NET Core's case tables on .NET Framework in DirectoryUtils and FileRetention, FileWatcher's filter against the BCL, FileRetention refusing a directory part, values that serialize to JSON null)
+      IOReview261Tests.cs    (eighteenth pass: CsvBinder's enum members alike but for case, FixedWidth.Format refusing lone surrogate halves that meet at a boundary)
       CoverageGapTests.cs   (behaviour behind coverage holes found by a coverlet run)
     Numerics/
       AngleTests.cs

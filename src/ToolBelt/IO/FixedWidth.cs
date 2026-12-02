@@ -9,8 +9,9 @@ namespace ToolBelt.IO
     /// Fixed-width (column-position) record parsing and emission, for legacy instrument and mainframe-style
     /// output where the delimited case does not apply. Fields are laid out in consecutive columns of the
     /// given widths, counted in UTF-16 characters. A column boundary never splits a surrogate pair: <see cref="Format"/>
-    /// truncates before the pair, and <see cref="Parse"/> throws <see cref="FormatException"/> for a line whose boundary
-    /// falls inside one.
+    /// truncates before the pair (and throws <see cref="ArgumentException"/> when a field ending in a lone high surrogate
+    /// would meet one starting with a lone low surrogate), and <see cref="Parse"/> throws <see cref="FormatException"/>
+    /// for a line whose boundary falls inside one.
     /// </summary>
     public static class FixedWidth
     {
@@ -61,6 +62,11 @@ namespace ToolBelt.IO
                 int w = widths[i];
                 // Not through a surrogate pair: half of one is not a character, and broke the text when encoded.
                 if (f.Length > w) f = f.Substring(0, char.IsHighSurrogate(f[w - 1]) && char.IsLowSurrogate(f[w]) ? w - 1 : w);
+                // Two lone halves either side of a boundary make a pair it splits, which Parse then refused: ({"\uD83D",
+                // "\uDE00"}, {1, 1}) formatted to a line that did not parse back.
+                if (sb.Length > 0 && char.IsHighSurrogate(sb[sb.Length - 1]) && f.Length > 0 && char.IsLowSurrogate(f[0])
+                    && (leftAlign || f.Length == w))
+                    throw new ArgumentException($"Fields {i - 1} and {i} would join into a surrogate pair across the boundary.", nameof(fields));
                 sb.Append(leftAlign ? f.PadRight(w) : f.PadLeft(w));
             }
             return sb.ToString();
