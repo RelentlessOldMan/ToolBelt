@@ -19,7 +19,7 @@ namespace ToolBelt.Windows
             BatteryLifeRemaining = remaining;
         }
 
-        /// <summary>True if on AC power, false if on battery, null if the state is unknown.</summary>
+        /// <summary>True if on AC power, false if on battery, null if the state is unknown (or a value the API does not define).</summary>
         public bool? AcLineOnline { get; }
 
         /// <summary>
@@ -31,7 +31,7 @@ namespace ToolBelt.Windows
         /// <summary>False if Windows reports the battery state as unknown, so <see cref="BatteryPresent"/> says nothing.</summary>
         public bool BatteryStateKnown { get; }
 
-        /// <summary>Battery charge 0–100, or null if unknown / no battery.</summary>
+        /// <summary>Battery charge 0–100, or null if unknown / no battery (a reported value over 100 is unknown).</summary>
         public int? BatteryChargePercent { get; }
 
         /// <summary>True if Windows battery-saver mode is active.</summary>
@@ -68,9 +68,11 @@ namespace ToolBelt.Windows
 
         private static PowerStatusInfo FromRaw(SYSTEM_POWER_STATUS s)
         {
-            bool? ac = s.ACLineStatus == Unknown ? (bool?)null : s.ACLineStatus == 1;
+            // The API defines 0 (offline), 1 (online) and 255 (unknown) for the line, and 0–100 and 255 for the charge.
+            // Anything else is unknown: a driver's 2 read as "on battery", and its 150 to 254 as a charge over 100.
+            bool? ac = s.ACLineStatus > 1 ? (bool?)null : s.ACLineStatus == 1;
             bool batteryPresent = s.BatteryFlag != Unknown && (s.BatteryFlag & NoBatteryFlag) == 0;
-            int? charge = (!batteryPresent || s.BatteryLifePercent == Unknown) ? (int?)null : s.BatteryLifePercent;
+            int? charge = (!batteryPresent || s.BatteryLifePercent > 100) ? (int?)null : s.BatteryLifePercent;
             bool saver = (s.SystemStatusFlag & 0x01) != 0;
             TimeSpan? remaining = s.BatteryLifeTime == TimeUnknown ? (TimeSpan?)null : TimeSpan.FromSeconds(s.BatteryLifeTime);
             return new PowerStatusInfo(ac, batteryPresent, charge, saver, remaining, s.BatteryFlag != Unknown);

@@ -78,8 +78,10 @@ namespace ToolBelt.Windows
                 throw new System.IO.DirectoryNotFoundException($"The working directory '{workingDirectory}' does not exist.");
             ThrowIfDisposed();
             string commandLine = "\"" + fileName + "\"" + (string.IsNullOrEmpty(arguments) ? "" : " " + arguments);
+            // The file name is named when it is too long by itself: a 32,770-character one with no arguments blamed them.
             if (commandLine.Length > MaxCommandLine)
-                throw new ArgumentException($"The command line may be at most {MaxCommandLine} characters, the quoted file name included.", nameof(arguments));
+                throw new ArgumentException($"The command line may be at most {MaxCommandLine} characters, the quoted file name included.",
+                    fileName.Length + 2 > MaxCommandLine ? nameof(fileName) : nameof(arguments));
             var startup = new STARTUPINFO { cb = Marshal.SizeOf<STARTUPINFO>() };
             uint flags = CREATE_SUSPENDED | (createNoWindow ? CREATE_NO_WINDOW : 0);
             if (!CreateProcess(null, new System.Text.StringBuilder(commandLine), IntPtr.Zero, IntPtr.Zero, false, flags, IntPtr.Zero,

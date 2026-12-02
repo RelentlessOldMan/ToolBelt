@@ -200,6 +200,10 @@ namespace ToolBelt.Windows
                 string target = buffer.ToString();
                 // A URL or shell-namespace target is stored as an item ID list with no file path: https://x read back as "".
                 if (target.Length == 0) target = ParsingName(link) ?? "";
+                // The shell cuts a path it builds from an item ID list at 259 characters with no error, whatever the
+                // buffer: a 2,012-character target read back as its first 259. The list's parsing name is whole.
+                else if (target.Length >= MaxPath - 1 && ParsingName(link) is string whole && whole.Length > target.Length
+                    && whole.StartsWith(target, StringComparison.OrdinalIgnoreCase)) target = whole;
 
                 buffer = new StringBuilder(size);
                 link.GetArguments(buffer, buffer.Capacity);
@@ -213,7 +217,9 @@ namespace ToolBelt.Windows
                 // COMException (E_FAIL) out of Read, and one it could came back as the resource's text, not what was set.
                 string description;
                 if (name is null) description = "";
-                else if (name.Unicode) description = Encoding.Unicode.GetString(name.Bytes);
+                // The stored code units as they are: Encoding.Unicode turned a lone surrogate into U+FFFD, where every
+                // other field kept it.
+                else if (name.Unicode) description = new string(MemoryMarshal.Cast<byte, char>(name.Bytes));
                 else
                 {
                     buffer = new StringBuilder(size);

@@ -47,7 +47,9 @@ namespace ToolBelt.Windows.Tests
                     // A negative QWORD reads unchanged into a 64-bit signed type, as into long.
                     long asLong = RegistryUtils.GetValue<long>(Hive, sub, "w", 0);
                     Check.Equal((nint)asLong, RegistryUtils.GetValue<nint>(Hive, sub, "w", -99), at);
-                    Check.Equal((Half)(double)unsigned, RegistryUtils.GetValue<Half>(Hive, sub, "w", (Half)(-9)), at);
+                    // Past Half's range the stored signed number is read, as for the integers (round 264: this was +∞).
+                    Check.Equal(WindowsReview264Tests.HalfOf((ulong)unsigned, qword ? bits : unchecked((int)bits), (Half)(-9)),
+                        RegistryUtils.GetValue<Half>(Hive, sub, "w", (Half)(-9)), at);
                 }
             }
             finally { Cleanup(sub); }

@@ -75,15 +75,25 @@ namespace ToolBelt.Windows
                 // Text SetValue wrote: ChangeType can't make a Guid, TimeSpan, DateTimeOffset, Half, Int128, BigInteger or
                 // DateOnly at all (each read back as the default), and read a DateTime without its kind.
                 if (raw is string s && TryParseText(s, target, out object? parsed)) return (T)parsed!;
-                // A word read into a type that is not IConvertible (Int128, UInt128, BigInteger, nint, nuint, Half): ChangeType
-                // threw and it read as the default, though SetValue stores these by their bits. Its invariant text parses.
-                if ((raw is long || raw is ulong || raw is int) && !typeof(IConvertible).IsAssignableFrom(target)
+                // A word read into a number type that is not IConvertible (Int128, UInt128, BigInteger, nint, nuint, Half):
+                // ChangeType threw and it read as the default, though SetValue stores these by their bits. Its invariant
+                // text parses. Only those: any other type with a Parse read DWORD 5 as 5 days, or as IP address 0.0.0.5.
+                if ((raw is long || raw is ulong || raw is int) && IsWideNumber(target)
                     && TryParseText(((IFormattable)raw).ToString(null, CultureInfo.InvariantCulture), target, out object? wide))
+                {
+                    // Half.Parse gives ∞ for a number past its range where the others throw, so a negative word stored by
+                    // its bits read as +∞: that is the overflow that sends it to the signed reading.
+                    if (wide is Half h && Half.IsInfinity(h)) throw new OverflowException();
                     return (T)wide!;
+                }
                 // ChangeType rejects Nullable<T> targets, so convert to the underlying type (boxing it is a boxed T?).
                 return (T)System.Convert.ChangeType(raw, target, CultureInfo.InvariantCulture);
             }
         }
+
+        private static bool IsWideNumber(Type t)
+            => t == typeof(Int128) || t == typeof(UInt128) || t == typeof(System.Numerics.BigInteger)
+            || t == typeof(IntPtr) || t == typeof(UIntPtr) || t == typeof(Half);
 
         // A date keeps its kind or offset ("O" is how SetValue writes one); any other type that is not IConvertible but has
         // a Parse(string, IFormatProvider) (Guid, TimeSpan, Half, Int128, BigInteger, DateOnly, TimeOnly) parses

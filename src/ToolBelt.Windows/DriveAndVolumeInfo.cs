@@ -69,6 +69,11 @@ namespace ToolBelt.Windows
             if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException("Path is required.", nameof(path));
             if (path.IndexOf('\0') >= 0) throw new ArgumentException("Path must not contain a NUL character.", nameof(path));
             string query = path;
+            // Windows takes //./, //?/ and their mixes as the \\.\ device prefix (only \\?\ itself is the literal form), but
+            // the fix-ups below look for backslashes: //./C: and //?/C: threw where \\.\C: worked.
+            if (query.Length >= 4 && IsSeparator(query[0]) && IsSeparator(query[1]) && (query[2] == '.' || query[2] == '?')
+                && IsSeparator(query[3]) && !query.StartsWith(@"\\?\", StringComparison.Ordinal))
+                query = @"\\.\" + query.Substring(4);
             if (File.Exists(query)) query = Path.GetDirectoryName(Path.GetFullPath(query)) ?? query;   // the API wants a directory
             // \\?\C: names the volume device, which the API refuses; Describe takes it as the drive, and so does this.
             if (query.Length == 6 && (query.StartsWith(@"\\?\", StringComparison.Ordinal) || query.StartsWith(@"\\.\", StringComparison.Ordinal))
@@ -97,6 +102,8 @@ namespace ToolBelt.Windows
                 throw new Win32Exception(Marshal.GetLastWin32Error(), $"GetDiskFreeSpaceEx failed for '{path}'.");
             return new DiskSpace((long)total, (long)free, (long)available);
         }
+
+        private static bool IsSeparator(char c) => c == '\\' || c == '/';
 
         /// <summary>Lists the ready fixed drives with their labels, file systems, and free space.</summary>
         public static IReadOnlyList<FixedDrive> FixedDrives()
