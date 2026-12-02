@@ -118,7 +118,16 @@ namespace ToolBelt.Windows
             var buffer = new byte[size];
             uint err = PowerReadFriendlyName(IntPtr.Zero, ref id, IntPtr.Zero, IntPtr.Zero, buffer, ref size);
             if (err != 0) return id.ToString();
-            return System.Text.Encoding.Unicode.GetString(buffer).TrimEnd('\0');
+            return Name(buffer);
+        }
+
+        // The name's UTF-16 code units as stored, trailing nulls dropped: Encoding.Unicode turned a lone surrogate into
+        // U+FFFD, where the other readers in this assembly keep the code units as they are.
+        private static string Name(byte[] buffer)
+        {
+            var chars = new char[buffer.Length / 2];
+            for (int i = 0; i < chars.Length; i++) chars[i] = (char)(buffer[2 * i] | buffer[2 * i + 1] << 8);
+            return new string(chars).TrimEnd('\0');
         }
 
         private const uint ACCESS_SCHEME = 16, ERROR_NO_MORE_ITEMS = 259;

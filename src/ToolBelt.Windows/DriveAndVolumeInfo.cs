@@ -74,7 +74,7 @@ namespace ToolBelt.Windows
             if (query.Length >= 4 && IsSeparator(query[0]) && IsSeparator(query[1]) && (query[2] == '.' || query[2] == '?')
                 && IsSeparator(query[3]) && !query.StartsWith(@"\\?\", StringComparison.Ordinal))
                 query = @"\\.\" + query.Substring(4);
-            if (File.Exists(query)) query = Path.GetDirectoryName(Path.GetFullPath(query)) ?? query;   // the API wants a directory
+            if (IsFile(query)) query = Path.GetDirectoryName(Path.GetFullPath(query)) ?? query;   // the API wants a directory
             // \\?\C: names the volume device, which the API refuses; Describe takes it as the drive, and so does this.
             if (query.Length == 6 && (query.StartsWith(@"\\?\", StringComparison.Ordinal) || query.StartsWith(@"\\.\", StringComparison.Ordinal))
                 && query[5] == ':' && char.IsLetter(query[4]))
@@ -104,6 +104,16 @@ namespace ToolBelt.Windows
         }
 
         private static bool IsSeparator(char c) => c == '\\' || c == '/';
+
+        // .NET does not lengthen a \\.\ path, so File.Exists said no to a file past 260 characters written that way, and its
+        // name went to the API with a backslash added, which it refuses. Such a file is asked for in the \\?\ form too.
+        private static bool IsFile(string query)
+        {
+            if (File.Exists(query)) return true;
+            if (!query.StartsWith(@"\\.\", StringComparison.Ordinal)) return false;
+            try { return File.Exists(@"\\?\" + Path.GetFullPath(query).Substring(4)); }
+            catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is PathTooLongException) { return false; }
+        }
 
         /// <summary>Lists the ready fixed drives with their labels, file systems, and free space.</summary>
         public static IReadOnlyList<FixedDrive> FixedDrives()

@@ -37,7 +37,7 @@ namespace ToolBelt.Windows
         /// <summary>True if Windows battery-saver mode is active.</summary>
         public bool BatterySaverOn { get; }
 
-        /// <summary>Estimated battery time remaining, or null if unknown / on AC.</summary>
+        /// <summary>Estimated battery time remaining, or null if unknown, on AC or with no battery.</summary>
         public TimeSpan? BatteryLifeRemaining { get; }
 
         public override string ToString()
@@ -74,7 +74,9 @@ namespace ToolBelt.Windows
             bool batteryPresent = s.BatteryFlag != Unknown && (s.BatteryFlag & NoBatteryFlag) == 0;
             int? charge = (!batteryPresent || s.BatteryLifePercent > 100) ? (int?)null : s.BatteryLifePercent;
             bool saver = (s.SystemStatusFlag & 0x01) != 0;
-            TimeSpan? remaining = s.BatteryLifeTime == TimeUnknown ? (TimeSpan?)null : TimeSpan.FromSeconds(s.BatteryLifeTime);
+            // Null on AC and without a known battery, as documented: a driver reporting a time there was passed through.
+            TimeSpan? remaining = s.BatteryLifeTime == TimeUnknown || ac == true || !batteryPresent
+                ? (TimeSpan?)null : TimeSpan.FromSeconds(s.BatteryLifeTime);
             return new PowerStatusInfo(ac, batteryPresent, charge, saver, remaining, s.BatteryFlag != Unknown);
         }
 
