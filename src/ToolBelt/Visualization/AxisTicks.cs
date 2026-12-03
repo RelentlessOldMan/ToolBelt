@@ -245,7 +245,10 @@ namespace ToolBelt.Visualization
             if (values.Count > 0)
                 span = Math.Max(span, Math.Max(Math.Abs(values[0]), Math.Abs(values[values.Count - 1])));
             var labels = new List<string>(values.Count);
-            foreach (double v in values) labels.Add(Math.Abs(v) >= 9007199254740992.0 ? ExponentSeconds(v, step) : FormatTime(v, span, decimals));
+            // The whole axis in exponent form once its largest magnitude reaches 2^53 s: chosen per tick, ticks either side
+            // of it mixed the forms (Time(9.007e15, 9.0074e15) read "2501904000000:00:00 | … | 9.0072e+15s").
+            bool exponent = span >= 9007199254740992.0;
+            foreach (double v in values) labels.Add(exponent ? ExponentSeconds(v, step) : FormatTime(v, span, decimals));
             // Ticks that read as one: Clean rounded two multiples onto one value (Time(430710.859603058, 430710.85960305826, 8)
             // gave a tick twice), or distinct ones were labelled alike. The linear ticks label to the step's digits.
             for (int i = 1; i < labels.Count; i++)
@@ -294,6 +297,8 @@ namespace ToolBelt.Visualization
         // digits follow the step, one more than it needs, in FormatTime's form.
         private static string ExponentSeconds(double v, double step)
         {
+            // A zero tick on an axis past 2^53 s (its other ticks are whole numbers: the step is at least a second there).
+            if (v == 0) return "0s";
             int digits = (int)Math.Floor(Math.Log10(Math.Abs(v))) - (int)Math.Floor(Math.Log10(step)) + 2;
             digits = Math.Max(4, Math.Min(17, digits));
             // From v's exact digits (a whole number from 2^53), rounded once, halves away from zero: .NET Framework's

@@ -55,6 +55,8 @@ namespace ToolBelt.Visualization
             {
                 double t = Edge(start, k, period);
                 if (t >= end) break;
+                // The count above is rounded, so a window a hair over 100,000 periods drew 100,001 cycles: the cap holds here.
+                if (k == 100_000) throw new ArgumentException("Too many clock cycles to draw.", nameof(period));
                 double fall = t + period * duty;
                 // Past double.MaxValue the edge failed in the constructor, naming "changes" (not a parameter here).
                 if (double.IsInfinity(fall)) throw new ArgumentException("A clock edge lies beyond double.MaxValue.", nameof(period));
