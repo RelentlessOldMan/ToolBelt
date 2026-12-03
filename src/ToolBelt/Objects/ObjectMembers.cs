@@ -351,7 +351,7 @@ namespace ToolBelt.Objects
             }
         }
 
-        /// <summary>How a member's value relates to a second read of the same member (see <see cref="Read"/>).</summary>
+        /// <summary>How a member's value relates to a second read of the same member (see <see cref="Read(object, bool)"/>).</summary>
         public enum Origin
         {
             /// <summary>The same object again, a collection of the same items, a leaf or null: stored data.</summary>
@@ -477,9 +477,28 @@ namespace ToolBelt.Objects
         /// from an object it makes on every read (the <see cref="Origin"/>, which a walk feeds to its <see cref="Trail"/>).
         /// </summary>
         public static IEnumerable<(string Name, object? Value, Origin Origin)> Read(object obj, bool includeFields)
+            => Read(obj, includeFields, properties: true);
+
+        /// <summary>As <see cref="Read(object, bool)"/>, leaving out the properties when <paramref name="properties"/> is false.</summary>
+        public static IEnumerable<(string Name, object? Value, Origin Origin)> Read(object obj, bool includeFields, bool properties)
         {
             Type type = obj.GetType();
-            List<PropertyInfo> properties = Visible(type.GetProperties(BindingFlags.Public | BindingFlags.Instance));
+            List<PropertyInfo> props = properties ? Visible(type.GetProperties(BindingFlags.Public | BindingFlags.Instance)) : new List<PropertyInfo>();
+            foreach (var member in ReadMembers(obj, type, props, includeFields)) yield return member;
+        }
+
+        /// <summary>
+        /// True for the System.Numerics structs whose value is their public fields and whose properties are computed from
+        /// them (Matrix4x4's IsIdentity and Translation, Quaternion's IsIdentity): a comparison reads their fields only, so
+        /// a float tolerance on the fields is not undone by a computed property compared exactly. Named, not referenced:
+        /// on netstandard2.0 they come from a package, not the BCL.
+        /// </summary>
+        public static bool ValueIsFields(Type type)
+            => type.IsValueType && type.Namespace == "System.Numerics"
+            && (type.Name == "Matrix3x2" || type.Name == "Matrix4x4" || type.Name == "Quaternion");
+
+        private static IEnumerable<(string Name, object? Value, Origin Origin)> ReadMembers(object obj, Type type, List<PropertyInfo> properties, bool includeFields)
+        {
             List<FieldInfo> fields = includeFields ? VisibleFields(type.GetFields(BindingFlags.Public | BindingFlags.Instance)) : new List<FieldInfo>();
             if (fields.Count > 0)
             {

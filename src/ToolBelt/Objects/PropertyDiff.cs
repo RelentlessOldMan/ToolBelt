@@ -212,8 +212,11 @@ namespace ToolBelt.Objects
             }
             else
             {
-                var ma = new List<(string Name, object? Value, ObjectMembers.Origin Origin)>(ObjectMembers.Read(na, opt.IncludeFields || ta.IsValueType));
-                var mb = new List<(string Name, object? Value, ObjectMembers.Origin Origin)>(ObjectMembers.Read(nb, opt.IncludeFields || ta.IsValueType));
+                // Matrix4x4's IsIdentity and Translation are computed from its fields: a change showed up three times, and a
+                // tolerance on the fields was undone by them.
+                bool props = !ObjectMembers.ValueIsFields(ta);
+                var ma = new List<(string Name, object? Value, ObjectMembers.Origin Origin)>(ObjectMembers.Read(na, opt.IncludeFields || ta.IsValueType, props));
+                var mb = new List<(string Name, object? Value, ObjectMembers.Origin Origin)>(ObjectMembers.Read(nb, opt.IncludeFields || ta.IsValueType, props));
                 // A class with no readable members that overrides Equals (Money(1) and Money(2)) reported no difference.
                 if (ma.Count == 0 && (ta.IsValueType || ObjectMembers.OverridesEquals(ta)))
                 {

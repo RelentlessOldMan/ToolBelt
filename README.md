@@ -889,6 +889,7 @@ tests/
       ObjectsReview284Tests.cs (fixes from round 283: decimal to double, whole double to decimal, shortest text on every framework, Flatten separator, AttributeCache type filter)
       ObjectsReview285Tests.cs (fourteenth pass: text to double correctly rounded on every framework, date text must write its year, Flatten names running into the separator, Edge<T> equality)
       ObjectsReview286Tests.cs (fifteenth pass: RangeMap an AVL tree, O(log n) per change for any keys; NULs before trailing white space; a huge exponent after many zeros)
+      ObjectsReview287Tests.cs (sixteenth pass: FloatTolerance on System.Numerics values; object-keyed paths read back; Set through a held box)
       ObjectsGraphsReview179Tests.cs (round 179: infinite edges in breadth-first search against Dijkstra on unit weights, void and other instance-less types in ExpressionAccessor)
     Identifiers/
       NanoIdTests.cs

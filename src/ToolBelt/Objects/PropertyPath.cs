@@ -24,7 +24,11 @@ namespace ToolBelt.Objects
     /// only <c>IDictionary&lt;K, V&gt;</c> or <c>IReadOnlyDictionary&lt;K, V&gt;</c> (ExpandoObject) is indexed like any
     /// dictionary. A key converts to the dictionary's key type with the invariant culture and no thousands separators:
     /// numbers, enums, Guid, char, bool, DateTime and DateTimeOffset (any invariant form, including round-trip "O"),
-    /// TimeSpan, Version and Uri. An array whose lower bound is not 0 is indexed from its lower bound. A name that a
+    /// TimeSpan, Version and Uri. In a dictionary keyed by object, a token that is not a string key names the one key of
+    /// another type that reads back as it (an enum by its name), so a path PropertyDiff writes for the int key 1 ("[1]")
+    /// reads back; two such keys (an int 1 and a long 1) throw <see cref="ArgumentException"/>, and none means the string
+    /// key. A struct reached through an object- or interface-typed member that holds its box is changed in that box, with
+    /// nothing to write back. An array whose lower bound is not 0 is indexed from its lower bound. A name that a
     /// public field hides (a <c>new</c> field over a base property) is not a property. An empty segment ("A..B", ".A",
     /// "A.") is an error. An exception thrown by a list's or dictionary's own indexer propagates as itself, as a getter's
     /// does. A value that does not fit an array's element type throws <see cref="ArgumentException"/>, as does null for a
@@ -105,9 +109,14 @@ namespace ToolBelt.Objects
             targets[steps.Count - 1] = target;
             steps[steps.Count - 1].Write(target, value, path);
 
-            // A struct read along the way is a boxed copy: store each modified copy back into its parent.
+            // A struct read along the way is a boxed copy: store each modified copy back into its parent. A box the parent
+            // holds itself (an object property, an object[] element) was changed in place, and so was everything above it:
+            // writing it back failed on a get-only property, throwing after the change was made.
             for (int i = steps.Count - 2; i >= 0 && targets[i + 1].GetType().IsValueType; i--)
+            {
+                if (steps[i].Holds(targets[i], targets[i + 1], path)) break;
                 steps[i].Write(targets[i], targets[i + 1], path);
+            }
         }
 
         // ---- Path parsing ----
@@ -116,6 +125,9 @@ namespace ToolBelt.Objects
         {
             public abstract object? Read(object target, string fullPath);
             public abstract void Write(object target, object? value, string fullPath);
+
+            // Whether target holds the box this step read from it, rather than a copy: a second read returns the same box.
+            public virtual bool Holds(object target, object box, string fullPath) => ReferenceEquals(Read(target, fullPath), box);
         }
 
         private sealed class MemberStep : Step
@@ -136,6 +148,10 @@ namespace ToolBelt.Objects
                     throw new ArgumentException($"Segment '{_name}' is a {p.PropertyType.Name}, which reflection cannot read (path '{fullPath}').", "path");
                 return Call(getter, target, null);
             }
+
+            // A property of a struct type returns a new box on every read; only one of another type can return a held box.
+            public override bool Holds(object target, object box, string fullPath)
+                => !(FindProperty(target.GetType(), _name)?.PropertyType.IsValueType ?? true) && base.Holds(target, box, fullPath);
 
             public override void Write(object target, object? value, string fullPath)
             {
@@ -219,6 +235,8 @@ namespace ToolBelt.Objects
                 if (target is IDictionary dict)
                 {
                     object key = ConvertKey(KeyType(dict.GetType()), _token, fullPath);
+                    if (key is string && KeyType(dict.GetType()) == typeof(object) && !User(() => dict.Contains(key)))
+                        key = TypedKey(User(() => dict.Keys), _token, fullPath);
                     if (!User(() => dict.Contains(key)))
                         throw new KeyNotFoundException($"Key '[{_token}]' is not in the dictionary (path '{fullPath}').");
                     return User(() => dict[key]);
@@ -227,6 +245,8 @@ namespace ToolBelt.Objects
                 {
                     object key = ConvertKey(generic.GetGenericArguments()[0], _token, fullPath);
                     var args = new object?[] { key, null };
+                    if (generic.GetGenericArguments()[0] == typeof(object) && !(bool)Call(generic.GetMethod("TryGetValue")!, target, args)!)
+                        args[0] = TypedKey((IEnumerable)Call(generic.GetProperty("Keys")!.GetGetMethod()!, target, null)!, _token, fullPath);
                     if (!(bool)Call(generic.GetMethod("TryGetValue")!, target, args)!)
                         throw new KeyNotFoundException($"Key '[{_token}]' is not in the dictionary (path '{fullPath}').");
                     return args[1];
@@ -246,13 +266,22 @@ namespace ToolBelt.Objects
 
             public override void Write(object target, object? value, string fullPath)
             {
-                if (target is IDictionary dict) { dict[ConvertKey(KeyType(dict.GetType()), _token, fullPath)] = value; return; }
+                if (target is IDictionary dict)
+                {
+                    object key = ConvertKey(KeyType(dict.GetType()), _token, fullPath);
+                    if (key is string && KeyType(dict.GetType()) == typeof(object) && !User(() => dict.Contains(key)))
+                        key = TypedKey(User(() => dict.Keys), _token, fullPath);
+                    dict[key] = value;
+                    return;
+                }
                 if (GenericDictionary(target.GetType()) is Type generic)
                 {
                     if (generic.GetGenericTypeDefinition() != typeof(IDictionary<,>))
                         throw new ArgumentException($"Segment '[{_token}]' is a read-only dictionary (path '{fullPath}').", "path");
                     Type[] kv = generic.GetGenericArguments();
                     object key = ConvertKey(kv[0], _token, fullPath);
+                    if (kv[0] == typeof(object) && !(bool)Call(generic.GetMethod("ContainsKey")!, target, new[] { key })!)
+                        key = TypedKey((IEnumerable)Call(generic.GetProperty("Keys")!.GetGetMethod()!, target, null)!, _token, fullPath);
                     if (value is null ? kv[1].IsValueType && Nullable.GetUnderlyingType(kv[1]) == null : !kv[1].IsInstanceOfType(value))
                         throw new ArgumentException($"The value does not fit the values of {target.GetType().Name} (path '{fullPath}').", nameof(value));
                     Call(generic.GetProperty("Item")!.GetSetMethod()!, target, new[] { key, value });
@@ -316,6 +345,41 @@ namespace ToolBelt.Objects
                     if (d == typeof(IReadOnlyDictionary<,>) && readOnly is null) readOnly = i;
                 }
                 return readOnly;
+            }
+
+            // In a dictionary keyed by object, the key the token names when no string key is the token: the one key whose
+            // own type reads the token back as it (PropertyDiff writes an int key 1 as "[1]", which looked up the string "1"
+            // and never the int). The token is read once per key type; two keys it names (an int 1 and a long 1) are an
+            // error. With none, the token itself.
+            private static object TypedKey(IEnumerable keys, string token, string fullPath)
+            {
+                var read = new Dictionary<Type, object?>();
+                object? found = null;
+                IEnumerator e = User(() => keys.GetEnumerator());
+                try
+                {
+                    while (User(() => e.MoveNext()))
+                    {
+                        object? k = e.Current;
+                        if (k == null || k is string) continue;
+                        Type t = k.GetType();
+                        if (!read.TryGetValue(t, out object? parsed))
+                        {
+                            // An enum key is named by its name, as written: Enum.Parse also reads "1" as the value 1.
+                            if (t.IsEnum && token.Trim().Length > 0 && (char.IsDigit(token.Trim()[0]) || token.Trim()[0] == '-' || token.Trim()[0] == '+')) parsed = null;
+                            else
+                                try { parsed = ConvertKey(t, token, fullPath); }
+                                catch (ArgumentException) { parsed = null; }
+                            read[t] = parsed;
+                        }
+                        if (parsed == null || !User(() => parsed.Equals(k))) continue;
+                        if (found != null)
+                            throw new ArgumentException($"Key '[{token}]' names more than one key ({found.GetType().Name} and {t.Name}) (path '{fullPath}').", "path");
+                        found = k;
+                    }
+                }
+                finally { (e as IDisposable)?.Dispose(); }
+                return found ?? token;
             }
 
             private static object ConvertKey(Type keyType, string token, string fullPath)

@@ -2,14 +2,16 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Reflection;
 
 namespace ToolBelt.Objects
 {
     /// <summary>Options controlling structural equality and diffing.</summary>
     public sealed class ObjectComparisonOptions
     {
-        /// <summary>Absolute tolerance for comparing two <see cref="double"/> or two <see cref="float"/> values: the exact
-        /// difference must be at most this. Default 0 (exact); an infinity accepts any two values but NaN and a number.
+        /// <summary>Absolute tolerance for comparing two <see cref="double"/> or two <see cref="float"/> values, and the
+        /// components of two System.Numerics vectors or Complex values (Matrix4x4, Matrix3x2 and Quaternion compare by their
+        /// float fields, not their computed properties): the exact difference must be at most this. Default 0 (exact); an infinity accepts any two values but NaN and a number.
         /// Values of different types are never equal (a double and a float included), and decimals compare exactly.</summary>
         /// <exception cref="ArgumentOutOfRangeException">The value is negative or NaN.</exception>
         public double FloatTolerance
@@ -125,8 +127,10 @@ namespace ToolBelt.Objects
             // A struct's public fields are always read: Quaternion and Matrix4x4 keep their value there, and their
             // properties alone (IsIdentity) made every pair of quaternions equal.
 
-            var ma = new List<(string Name, object? Value, ObjectMembers.Origin Origin)>(ObjectMembers.Read(a, opt.IncludeFields || ta.IsValueType));
-            var mb = new List<(string Name, object? Value, ObjectMembers.Origin Origin)>(ObjectMembers.Read(b, opt.IncludeFields || ta.IsValueType));
+            // Matrix4x4's IsIdentity and Translation are computed from its fields; compared exactly, they undid the tolerance.
+            bool props = !ObjectMembers.ValueIsFields(ta);
+            var ma = new List<(string Name, object? Value, ObjectMembers.Origin Origin)>(ObjectMembers.Read(a, opt.IncludeFields || ta.IsValueType, props));
+            var mb = new List<(string Name, object? Value, ObjectMembers.Origin Origin)>(ObjectMembers.Read(b, opt.IncludeFields || ta.IsValueType, props));
             // A class with no readable members was always equal: Money(1) and Money(2), whose Equals says they differ.
             if (ma.Count == 0 && (ta.IsValueType || ObjectMembers.OverridesEquals(ta))) return ObjectMembers.ValueEquals(a, b);
             for (int i = ma.Count - 1; i >= 0; i--)
@@ -151,9 +155,26 @@ namespace ToolBelt.Objects
                 if (a is double da && b is double db) return da.Equals(db) || Within(da, db, opt.FloatTolerance);
                 // In double: float.MaxValue - -float.MaxValue overflows a float.
                 if (a is float fa && b is float fb) return fa.Equals(fb) || Within(fa, fb, opt.FloatTolerance);
+                // Leaves made of floats or doubles take the tolerance by component (they were compared exactly).
+                if (a.GetType() == b.GetType() && IsNumericsVector(a.GetType()))
+                {
+                    foreach (FieldInfo f in a.GetType().GetFields(BindingFlags.Public | BindingFlags.Instance))
+                        if (!Near((float)f.GetValue(a)!, (float)f.GetValue(b)!, opt)) return false;
+                    return true;
+                }
+                if (a is System.Numerics.Complex ca && b is System.Numerics.Complex cb)
+                    return Near(ca.Real, cb.Real, opt) && Near(ca.Imaginary, cb.Imaginary, opt);
             }
             return ObjectMembers.ValueEquals(a, b);
         }
+
+        private static bool Near(double a, double b, ObjectComparisonOptions opt) => a.Equals(b) || Within(a, b, opt.FloatTolerance);
+
+        // System.Numerics.Vector2, Vector3 and Vector4, whose public fields are floats. Named, not referenced: on
+        // netstandard2.0 they come from a package, not the BCL.
+        private static bool IsNumericsVector(Type type)
+            => type.IsValueType && type.Namespace == "System.Numerics" && !type.IsGenericType
+            && (type.Name == "Vector2" || type.Name == "Vector3" || type.Name == "Vector4");
 
         // Whether the exact |a - b| is at most tol. The rounded difference can land on the tolerance from above (1e17 and
         // -3 within 1e17), so a tie is settled by the rounding error, which TwoSum gives exactly.
