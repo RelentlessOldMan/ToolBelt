@@ -224,7 +224,9 @@ namespace ToolBelt.Windows
                 if (name is null) description = "";
                 // The stored code units as they are: Encoding.Unicode turned a lone surrogate into U+FFFD, where every
                 // other field kept it.
-                else if (name.Unicode) description = name.Text;
+                // And an ANSI one starting with '@' as the other fields: the shell resolved it there, so
+                // "@%SystemRoot%\system32\shell32.dll,-21769" read back as "Desktop" from an ANSI file only.
+                else if (name.Unicode || name.Text.StartsWith('@')) description = name.Text;
                 else
                 {
                     buffer = new StringBuilder(size);
@@ -252,7 +254,9 @@ namespace ToolBelt.Windows
             public bool Unicode { get; }
             // The stored code units as they are (Encoding.Unicode turned a lone surrogate into U+FFFD). ANSI text in the
             // ANSI code page, as the shell reads every other field: Latin-1 read byte 0x80 as U+0080 where the shell gives €.
-            public string Text => Unicode ? new string(MemoryMarshal.Cast<byte, char>(Bytes)) : Ansi(Bytes);
+            // Up to the first NUL, where the shell ends each field: the stored ones kept it ("Da\0b" beside arguments "Ar"
+            // from the same file), and Create refused what Read gave back.
+            public string Text { get { string t = Unicode ? new string(MemoryMarshal.Cast<byte, char>(Bytes)) : Ansi(Bytes); int nul = t.IndexOf('\0'); return nul < 0 ? t : t.Substring(0, nul); } }
         }
 
         // StringData fields in file order ([MS-SHLLINK] 2.4), indexes into IsWhole's stored strings.

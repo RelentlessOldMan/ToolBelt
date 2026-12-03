@@ -1239,6 +1239,7 @@ tests/
     WindowsReview269Tests.cs (nineteenth pass: GetSpace on a long file with a device prefix, BatteryLifeRemaining null on AC and without a battery, PowerScheme names keeping lone surrogates)
     WindowsReview273Tests.cs (twentieth pass: shortcut fields starting with '@' read back as stored, registry enum names that differ only in case)
     WindowsReview276Tests.cs (twenty-first pass: the event-log cut keeps a lone high surrogate, ANSI shortcut '@' fields in the ANSI code page, long BigInteger registry text parsed by halves)
+    WindowsReview278Tests.cs (twenty-second pass: ANSI '@' shortcut descriptions as stored, shortcut fields end at a NUL, floating registry text without group separators, Measure waits the whole interval, BigInteger text with trailing NULs)
     FlakeRootCauseTests.cs  (round 46: JobObject.Start keeps grandchildren in the job, refuses over the limit before running)
     DriveAndVolumeInfoTests.cs
     MonitorInfoTests.cs

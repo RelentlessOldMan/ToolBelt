@@ -92,6 +92,12 @@ namespace ToolBelt.Windows
                 // Text SetValue wrote: ChangeType can't make a Guid, TimeSpan, DateTimeOffset, Half, Int128, BigInteger or
                 // DateOnly at all (each read back as the default), and read a DateTime without its kind.
                 if (raw is string s && TryParseText(s, target, out object? parsed)) return (T)parsed!;
+                // Without group separators: ChangeType's float styles take a ',' anywhere, so "1,5" (1.5 as SetValue wrote it
+                // under de-DE before it wrote invariantly) read as 15, where an integer type refuses it.
+                if (raw is string f && (target == typeof(double) || target == typeof(float) || target == typeof(decimal)))
+                    return (T)(target == typeof(double) ? double.Parse(f, NumberStyles.Float, CultureInfo.InvariantCulture)
+                        : target == typeof(float) ? float.Parse(f, NumberStyles.Float, CultureInfo.InvariantCulture)
+                        : (object)decimal.Parse(f, NumberStyles.Float, CultureInfo.InvariantCulture));
                 // A word read into a number type that is not IConvertible (Int128, UInt128, BigInteger, nint, nuint, Half):
                 // ChangeType threw and it read as the default, though SetValue stores these by their bits. Its invariant
                 // text parses. Only those: any other type with a Parse read DWORD 5 as 5 days, or as IP address 0.0.0.5.
@@ -135,6 +141,8 @@ namespace ToolBelt.Windows
             }
             // BigInteger.Parse is quadratic: a 4-million-digit value (8 MB, which the registry holds) took 35 s to read.
             if (target == typeof(System.Numerics.BigInteger) && TryParseLongInteger(s, out System.Numerics.BigInteger big)) { value = big; return true; }
+            // Half.Parse with a provider allows group separators: "1,5" read as 15.
+            if (target == typeof(Half)) { value = Half.Parse(s, NumberStyles.Float, CultureInfo.InvariantCulture); return true; }
             // A Uri has no Parse at all, and read back as the default.
             if (target == typeof(Uri)) { value = Uri.TryCreate(s, UriKind.RelativeOrAbsolute, out Uri? uri) ? uri : throw new FormatException("Not a URI."); return true; }
             System.Reflection.MethodInfo? parse = target.GetMethod("Parse", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static,
@@ -164,6 +172,9 @@ namespace ToolBelt.Windows
             if (s.Length <= Short) return false;
             int start = 0, end = s.Length;
             static bool Space(char c) => c == ' ' || (c >= '\t' && c <= '\r');
+            // Trailing NULs first, as BigInteger.Parse takes them (registry text often ends in one): "digits\0" went to the
+            // quadratic Parse.
+            while (end > start && s[end - 1] == '\0') end--;
             while (start < end && Space(s[start])) start++;
             while (end > start && Space(s[end - 1])) end--;
             bool negative = start < end && s[start] == '-';

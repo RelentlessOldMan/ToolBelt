@@ -130,8 +130,11 @@ namespace ToolBelt.Windows
                 throw new ArgumentOutOfRangeException(nameof(interval), "Interval must be positive and at most about 24.8 days.");
             cancellationToken.ThrowIfCancellationRequested();
             var sampler = new ResourceSampler(process);
-            // On the token's handle, not Thread.Sleep, so a long interval can be cut short.
-            if (cancellationToken.WaitHandle.WaitOne(interval)) cancellationToken.ThrowIfCancellationRequested();
+            // On the token's handle, not Thread.Sleep, so a long interval can be cut short. In whole milliseconds rounded up,
+            // until the interval has passed: WaitOne(TimeSpan) cut it down, so 0.6 ms did not wait at all and 1.9 ms waited 1.
+            var clock = Stopwatch.StartNew();
+            for (TimeSpan left = interval; left > TimeSpan.Zero; left = interval - clock.Elapsed)
+                if (cancellationToken.WaitHandle.WaitOne((int)Math.Min(int.MaxValue, Math.Ceiling(left.TotalMilliseconds)))) cancellationToken.ThrowIfCancellationRequested();
             return sampler.Sample();
         }
 
