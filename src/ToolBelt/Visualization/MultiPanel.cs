@@ -131,7 +131,12 @@ namespace ToolBelt.Visualization
             // In long: the int sizes wrapped (a huge gap gave an 8 × 8 canvas).
             long w = (long)cols * cellW + (cols + 1L) * gap, h = (long)rows * cellH + (rows + 1L) * gap;
             // The byte-array cap too: past it ImageBuffer refused it, naming its own "width".
-            if (w > int.MaxValue || h > int.MaxValue || (double)w * h * 4 > 0x7FFFFFC7)
+            // The gap is named only when the gutters are what make it too large: panels too large together at gap 0 named
+            // "gap" too.
+            static bool TooLarge(long width, long height) => width > int.MaxValue || height > int.MaxValue || (double)width * height * 4 > 0x7FFFFFC7;
+            if (TooLarge((long)cols * cellW, (long)rows * cellH))
+                throw new ArgumentException("The composed image is too large.", nameof(panels));
+            if (TooLarge(w, h))
                 throw new ArgumentOutOfRangeException(nameof(gap), gap, "The composed image is too large.");
             var image = new ImageBuffer((int)w, (int)h, background ?? Rgba.White);
             for (int i = 0; i < panels.Count; i++)

@@ -267,6 +267,8 @@ namespace ToolBelt.Visualization
             if (decimals < 0 || decimals > 15) throw new ArgumentOutOfRangeException(nameof(decimals), decimals, "Decimals must be in [0, 15].");
             // NaN printed "NaNs" and ∞ "Infinitys".
             if (double.IsNaN(seconds) || double.IsInfinity(seconds)) throw new ArgumentOutOfRangeException(nameof(seconds), seconds, "Seconds must be finite.");
+            // A NaN span chose h:mm:ss without a word (it fails both span tests); an infinite one is a long span.
+            if (double.IsNaN(span)) throw new ArgumentOutOfRangeException(nameof(span), span, "Span must not be NaN.");
             // h:mm:ss ran to 300 digits for 1e300 s. From 2^53 s (285 million years) whole seconds are not exact, so the
             // digits after the hours were rounding noise: exponent-form seconds from there.
             if (Math.Abs(seconds) >= 9007199254740992.0) return ExponentForm(seconds) + "s";
@@ -294,12 +296,17 @@ namespace ToolBelt.Visualization
         {
             int digits = (int)Math.Floor(Math.Log10(Math.Abs(v))) - (int)Math.Floor(Math.Log10(step)) + 2;
             digits = Math.Max(4, Math.Min(17, digits));
-            string e = v.ToString("E" + (digits - 1).ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
-            int at = e.IndexOf('E');
-            string mantissa = e.Substring(0, at);
-            if (mantissa.IndexOf('.') >= 0) mantissa = mantissa.TrimEnd('0').TrimEnd('.');
-            int exponent = int.Parse(e.Substring(at + 1), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture);
-            return mantissa + "e" + (exponent < 0 ? "-" : "+") + Math.Abs(exponent).ToString(CultureInfo.InvariantCulture) + "s";
+            // From v's exact digits (a whole number from 2^53), rounded once, halves away from zero: .NET Framework's
+            // ToString("E16") gave 15 significant digits padded with zeros, so ticks 10 s apart near 1e17 read alike there.
+            string all = new BigInteger(Math.Abs(v)).ToString(CultureInfo.InvariantCulture);
+            int exponent = all.Length - 1;
+            all = all.PadRight(digits + 1, '0');
+            BigInteger kept = BigInteger.Parse(all.Substring(0, digits), CultureInfo.InvariantCulture);
+            if (all[digits] >= '5') kept += 1;
+            string d = kept.ToString(CultureInfo.InvariantCulture);
+            if (d.Length > digits) { exponent++; d = d.Substring(0, digits); }
+            string mantissa = (d.Substring(0, 1) + "." + d.Substring(1)).TrimEnd('0').TrimEnd('.');
+            return (v < 0 ? "-" : "") + mantissa + "e+" + exponent.ToString(CultureInfo.InvariantCulture) + "s";
         }
 
         private static readonly int[] NiceMultipliers = { 1, 2, 5 };

@@ -253,13 +253,16 @@ namespace ToolBelt.Visualization
             foreach (int c in counts) if (c > maxCount) maxCount = c;
 
             int plotWidth = right - left + 1, plotHeight = bottom - top + 1;
+            // n · size / d to the nearest pixel, halves up, in integers: Math.Round took halves to even (a 6.5-pixel bar
+            // drew 6 high) where the rest of the charts round them away from zero.
+            static int Scale(long n, long size, long d) => (int)((2 * n * size + d) / (2 * d));
             for (int b = 0; b < bins; b++)
             {
                 if (counts[b] <= 0) continue;
-                int bx0 = left + (int)Math.Round((double)b / bins * plotWidth);
-                int bx1 = left + (int)Math.Round((double)(b + 1) / bins * plotWidth);
+                int bx0 = left + Scale(b, plotWidth, bins);
+                int bx1 = left + Scale(b + 1, plotWidth, bins);
                 int bw = Math.Max(1, bx1 - bx0);
-                int barH = (int)Math.Round((double)counts[b] / maxCount * plotHeight);
+                int barH = Scale(counts[b], plotHeight, maxCount);
                 if (barH > 0) image.DrawRectangle(bx0, bottom - barH + 1, bw, barH, options.BarColor, filled: true);
             }
             return image;

@@ -132,7 +132,9 @@ namespace ToolBelt.Visualization
             if (!options.RasterColorbar) return cells;
             const int gutter = 4;
             // The image width overflowed int (ColorbarWidth = int.MaxValue failed as "width").
-            if (options.ColorbarWidth < 1 || options.ColorbarWidth > int.MaxValue - gutter - cells.Width)
+            // And past ImageBuffer's pixel cap, which named its own "width" (ColorbarWidth 536870900 on one row).
+            if (options.ColorbarWidth < 1 || options.ColorbarWidth > int.MaxValue - gutter - cells.Width
+                || ((long)cells.Width + gutter + options.ColorbarWidth) * cells.Height > 0x7FFFFFC7 / 4)
                 throw new ArgumentOutOfRangeException(nameof(options), "ColorbarWidth must be at least 1 and fit the image.");
 
             var image = new ImageBuffer(cells.Width + gutter + options.ColorbarWidth, cells.Height, options.Background);

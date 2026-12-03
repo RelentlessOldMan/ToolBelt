@@ -49,7 +49,9 @@ namespace ToolBelt.Visualization
             if (cycles > 100_000) throw new ArgumentException("Too many clock cycles to draw.", nameof(period));
             var c = new List<(double, bool?)>();
             // Integer cycle index: `t += period` stops advancing when start is huge relative to period (epoch seconds, 100 MHz).
-            for (int k = 0; k < cycles; k++)
+            // One past the count: (end − start) / period rounded down onto a whole number, and the last edge before the end
+            // was dropped (period 0.5 from −0.00474 to 0.49526000000000003 had one edge, not two). The end test stops it.
+            for (int k = 0; k <= cycles; k++)
             {
                 double t = Edge(start, k, period);
                 if (t >= end) break;

@@ -1161,6 +1161,7 @@ tests/
       ChartsReview270Tests.cs (nineteenth pass: the tight tick bound near double.MaxValue, log Unmap with a subnormal factor, axis-parallel lines and error-bar markers on half pixels, closed box-plot boxes)
       ChartsReview272Tests.cs (twentieth pass: exact scatter-matrix histogram bins, band fill and centre line on the same half rows, flat bands between samples, left-edge hexagons, colormap channels rounded once)
       ChartsReview275Tests.cs (twenty-first pass: bars spaced past MaxValue and past the top edge, tiny flat tick ranges opened, FormatTime rounded once, box-plot outliers on half rows)
+      ChartsReview277Tests.cs (twenty-second pass: the clock's last edge, colorbar and composed-image size errors, NaN time span, exact huge time labels on .NET Framework, histogram half pixels)
       DocsVizReviewRegressionTests.cs  (2026-10-05 review regressions: Documents and Visualization)
     Resilience/
       RetryTests.cs
