@@ -4,6 +4,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
@@ -157,6 +158,9 @@ namespace ToolBelt.Objects
                 case DateTime dt: return dt.ToString("O", CultureInfo.InvariantCulture);
                 case DateTimeOffset dto: return dto.ToString("O", CultureInfo.InvariantCulture);
                 case TimeSpan ts: return ts.ToString("c", CultureInfo.InvariantCulture);
+                // Complex printed "<1; 2>" on .NET Core and "(1, 2)" with 15 digits on .NET Framework, which could not
+                // be read back; its parts are written as doubles are.
+                case Complex c: return "<" + RawKeyText(c.Real) + "; " + RawKeyText(c.Imaginary) + ">";
                 // TimeOnly's default is the short pattern, so 03:04:05 and 03:04:06 spelled one key, "03:04".
                 case IFormattable t when t.GetType().FullName == "System.TimeOnly": return t.ToString("O", CultureInfo.InvariantCulture);
                 default:

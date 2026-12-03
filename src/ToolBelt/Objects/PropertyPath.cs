@@ -3,6 +3,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Numerics;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
 
@@ -24,7 +25,8 @@ namespace ToolBelt.Objects
     /// only <c>IDictionary&lt;K, V&gt;</c> or <c>IReadOnlyDictionary&lt;K, V&gt;</c> (ExpandoObject) is indexed like any
     /// dictionary. A key converts to the dictionary's key type with the invariant culture and no thousands separators:
     /// numbers, enums, Guid, char, bool, DateTime and DateTimeOffset (any invariant form, including round-trip "O"),
-    /// TimeSpan, Version and Uri. In a dictionary keyed by object, an interface or an abstract type, the token names the
+    /// TimeSpan, Version, Uri, Complex (written "&lt;re; im&gt;") and types with their own Parse (floating-point ones take
+    /// floating styles). Setting into a read-only dictionary or list throws <see cref="ArgumentException"/>. In a dictionary keyed by object, an interface or an abstract type, the token names the
     /// one key written as it, as PropertyDiff writes keys (the int 1 as "1", a string as itself), which costs a pass over
     /// the keys; two keys written alike (the int 1 and the string "1") throw <see cref="ArgumentException"/>, and none
     /// means a new string key. A struct reached through a get-only object- or interface-typed property that holds its box
@@ -280,7 +282,12 @@ namespace ToolBelt.Objects
                 if (target is IDictionary dict)
                 {
                     object key = Key(KeyType(dict.GetType()), () => User(() => dict.Keys), fullPath);
-                    dict[key] = value;
+                    // A ReadOnlyDictionary or an ImmutableDictionary threw a bare NotSupportedException that named no segment.
+                    try { dict[key] = value; }
+                    catch (NotSupportedException ex)
+                    {
+                        throw new ArgumentException($"Segment '[{_token}]' is a read-only dictionary (path '{fullPath}').", "path", ex);
+                    }
                     return;
                 }
                 if (GenericDictionary(target.GetType()) is Type generic)
@@ -407,6 +414,7 @@ namespace ToolBelt.Objects
                     case DateTime dt: return dt.ToString("O", CultureInfo.InvariantCulture);
                     case DateTimeOffset dto: return dto.ToString("O", CultureInfo.InvariantCulture);
                     case TimeSpan ts: return ts.ToString("c", CultureInfo.InvariantCulture);
+                    case Complex c: return "<" + KeyText(c.Real) + "; " + KeyText(c.Imaginary) + ">";
                     case IFormattable t when t.GetType().FullName == "System.TimeOnly": return t.ToString("O", CultureInfo.InvariantCulture);
                     default:
                         if (TupleItems(key) is object?[] items)
@@ -462,6 +470,9 @@ namespace ToolBelt.Objects
                     if (underlying == typeof(TimeSpan)) return TimeSpan.Parse(token, inv);
                     if (underlying == typeof(Version)) return Version.Parse(token);
                     if (underlying == typeof(Uri)) return new Uri(token, UriKind.RelativeOrAbsolute);
+                    // .NET 8's Complex.Parse reads none of its own text, and .NET Framework has none: "<re; im>" as KeyText
+                    // writes it, each part a double.
+                    if (underlying == typeof(Complex)) return ParseComplex(token, inv);
                     // ChangeType converts only IConvertible types, so a key KeyText printed of DateOnly, TimeOnly, Half,
                     // BigInteger, Int128, nint or a tuple could not be read back: such a type is read by its own Parse.
                     if (!typeof(IConvertible).IsAssignableFrom(underlying))
@@ -512,8 +523,26 @@ namespace ToolBelt.Objects
                 return true;
             }
 
-            // A public static Parse of the type: (string, NumberStyles, IFormatProvider) with integer or, for Half, floating
-            // styles (the bare form takes thousands separators), else (string, IFormatProvider), else (string).
+            private static Complex ParseComplex(string token, IFormatProvider inv)
+            {
+                int sep = token.IndexOf("; ", StringComparison.Ordinal);
+                if (token.Length < 2 || token[0] != '<' || token[token.Length - 1] != '>' || sep < 0)
+                    throw new FormatException("A Complex key is written \"<re; im>\".");
+                return new Complex(double.Parse(token.Substring(1, sep - 1), NumberStyles.Float, inv),
+                    double.Parse(token.Substring(sep + 2, token.Length - sep - 3), NumberStyles.Float, inv));
+            }
+
+            // A floating-point type (Half, NFloat) takes floating styles; NFloat took integer ones and "1.5" was refused.
+            private static bool IsFloatingPoint(Type type)
+            {
+                if (type.FullName == "System.Half") return true;
+                foreach (Type i in type.GetInterfaces())
+                    if (i.IsGenericType && i.GetGenericTypeDefinition().FullName == "System.Numerics.IFloatingPoint`1") return true;
+                return false;
+            }
+
+            // A public static Parse of the type: (string, NumberStyles, IFormatProvider) with integer or, for a floating-point
+            // type, floating styles (the bare form takes thousands separators), else (string, IFormatProvider), else (string).
             private static bool TryParseMethod(Type type, string token, out object? value)
             {
                 value = null;
@@ -522,7 +551,7 @@ namespace ToolBelt.Objects
                 object?[] args;
                 MethodInfo? parse = type.GetMethod("Parse", flags, null, new[] { typeof(string), typeof(NumberStyles), typeof(IFormatProvider) }, null);
                 if (parse != null)
-                    args = new object?[] { token, type.FullName == "System.Half" ? NumberStyles.Float : NumberStyles.Integer, inv };
+                    args = new object?[] { token, IsFloatingPoint(type) ? NumberStyles.Float : NumberStyles.Integer, inv };
                 else if ((parse = type.GetMethod("Parse", flags, null, new[] { typeof(string), typeof(IFormatProvider) }, null)) != null)
                     args = new object?[] { token, inv };
                 else if ((parse = type.GetMethod("Parse", flags, null, new[] { typeof(string) }, null)) != null)
