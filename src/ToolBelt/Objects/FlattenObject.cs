@@ -17,7 +17,8 @@ namespace ToolBelt.Objects
     /// chain is expanded again by a shorter path); a getter whose value is not a leaf is called twice, and a lazy sequence enumerated twice, to tell. An empty collection or dictionary, and an
     /// object with no readable members, is recorded as-is. Two values whose paths spell the same key (a member
     /// <c>A_B</c> beside <c>A.B</c> with separator "_", or dictionary keys 1 and "1") throw rather than one silently
-    /// replacing the other. A leaf or null root flattens to the single key "", which <c>UnflattenObject</c> refuses: it
+    /// replacing the other, as does a member name that runs into the separator (a member <c>a_</c> holding <c>b</c>
+    /// with separator "__" spells "a___b", which reads back as <c>a</c> holding <c>_b</c>). A leaf or null root flattens to the single key "", which <c>UnflattenObject</c> refuses: it
     /// rebuilds a tree of named members, and a root value has none. The walk uses an explicit stack, so a deep graph cannot overflow the call stack; a property
     /// getter that throws propagates its own exception. A dictionary that implements only the generic interfaces
     /// (ExpandoObject) flattens by key, a key prints as <c>PropertyPath</c> parses it back (shortest round-trip number,
@@ -31,6 +32,8 @@ namespace ToolBelt.Objects
         {
             if (obj is null) throw new ArgumentNullException(nameof(obj));
             if (string.IsNullOrEmpty(separator)) throw new ArgumentException("Separator must not be empty.", nameof(separator));
+            // A '[' in the separator reads as an index: Unflatten threw FormatException on Flatten's own output.
+            if (separator.IndexOf('[') >= 0) throw new ArgumentException("Separator must not contain '['.", nameof(separator));
 
             var result = new Dictionary<string, object?>();
             long keyChars = 0;
@@ -104,8 +107,14 @@ namespace ToolBelt.Objects
             }
             else
             {
+                // A name that runs into the separator reads back as another path: "a_" + "__" + "b" is read as "a" + "__" + "_b".
+                bool misread = sep.Length > 1 && path.Length > 0 && path[path.Length - 1] != ']'
+                    && (path + sep).IndexOf(sep, Math.Max(0, path.Length - sep.Length + 1), StringComparison.Ordinal) != path.Length;
                 foreach (var (name, memberValue, origin) in ObjectMembers.Read(value, includeFields))
+                {
+                    if (misread) throw new InvalidOperationException($"The path '{path}' runs into the separator '{sep}', so its members' paths would read back as others.");
                     children.Add((Counted(path.Length == 0 ? name : path + sep + name, ref keyChars), memberValue, trail.Step(memberValue, origin)));
+                }
             }
             // An empty collection, or an object with no members to descend into, is recorded as-is, so Unflatten keeps it.
             if (children.Count == before) Record(result, path, shown);

@@ -150,13 +150,17 @@ namespace ToolBelt.Objects
         /// <summary>
         /// Attempts to convert <paramref name="value"/> to <paramref name="targetType"/>, with no exception on failure. Text
         /// parses with the invariant culture, including to Guid, TimeSpan, DateTimeOffset (text with no offset is UTC), Version
-        /// and Uri, and those types (like any formattable value) convert to text. A number converts to an enum only if it fits the enum's underlying
+        /// and Uri, and those types (like any formattable value) convert to text. Text converts to DateTime or DateTimeOffset
+        /// only if it writes out its year in three or more digits ("12:00" and "3/4" do not take today's date or year, and
+        /// "3/4/26" is refused), and to double or float as the nearest value on every target framework. A number converts to an enum only if it fits the enum's underlying
         /// type, and text converts to a floating type only if it is in range (or is an infinity). Conversions do not lose
         /// information silently: a fractional number does not convert to an integer type (2.5 is not rounded to 2), a finite
         /// double beyond float's range does not become an infinity, a nonzero number (or text) does not underflow to zero,
-        /// an integer converts to a floating type only if it is exactly representable (2^53 + 1 is not a double), a double
-        /// or float converts to decimal only if decimal holds its value exactly as its shortest round-trip text spells it (and
-        /// a decimal to double or float only if that text spells the decimal),
+        /// an integer converts to a floating type only if it is exactly representable (2^53 + 1 is not a double), a whole
+        /// double or float converts to decimal as the integer it is exactly (1e23 is 99999999999999991611392, though its
+        /// text is "1E+23") and a fraction only if its shortest round-trip text spells a decimal, and a decimal converts to
+        /// double or float only if it converts back the same way (a whole decimal only if the floating value is exactly it,
+        /// so 1e23m is refused, and a fraction only if it is the floating value's shortest text),
         /// a double or float converts to its shortest round-trip text, and a DateTime or DateTimeOffset to its round-trip
         /// "O" text. Text "-0" is negative zero on every target framework. Half (.NET 5 and later) converts to the other
         /// numeric types through double.
@@ -211,13 +215,22 @@ namespace ToolBelt.Objects
                 if (underlying == typeof(decimal) && (value is double || value is float))
                 {
                     // Convert.ToDecimal(double) rounds to 15 significant digits (0.1 + 0.2 became 0.3) and underflows to 0.
-                    string r = value is double dd ? RoundTrip(dd) : RoundTrip((float)value);
-                    decimal m = decimal.Parse(r, NumberStyles.Float, CultureInfo.InvariantCulture);
-                    string back = m.ToString(CultureInfo.InvariantCulture);
-                    bool exact = value is double dv
-                        ? double.Parse(back, NumberStyles.Float, CultureInfo.InvariantCulture).Equals(dv)
-                        : float.Parse(back, NumberStyles.Float, CultureInfo.InvariantCulture).Equals((float)value);
-                    if (!exact && !(m == 0 && (value is double z ? z == 0 : (float)value == 0))) return Fail(targetType, out result);
+                    // A whole value is the integer it is exactly: its shortest text named another (2^31f became 2147483600m,
+                    // which is not 2^31f), as a whole decimal must be the double exactly to convert the other way.
+                    double xv = value is double dd ? dd : (float)value;
+                    if (double.IsNaN(xv) || double.IsInfinity(xv)) return Fail(targetType, out result);
+                    if (Math.Floor(xv) == xv && Math.Abs(xv) < 79228162514264337593543950336.0)
+                    {
+                        result = xv == 0 ? 0m : (decimal)new System.Numerics.BigInteger(xv);
+                        return true;
+                    }
+                    string r = value is double ? RoundTrip(xv) : RoundTrip((float)value);
+                    if (!decimal.TryParse(r, NumberStyles.Float, CultureInfo.InvariantCulture, out decimal m)) return Fail(targetType, out result);
+                    // Checked exactly: .NET Framework's parser can miss by an ulp.
+                    int[] mb = decimal.GetBits(m);
+                    var md = (new System.Numerics.BigInteger(unchecked((uint)mb[2])) << 64) | (new System.Numerics.BigInteger(unchecked((uint)mb[1])) << 32) | unchecked((uint)mb[0]);
+                    if (md.IsZero || !RoundsTo(md, -((mb[3] >> 16) & 0xFF), Math.Abs(xv), single: value is float))
+                        return Fail(targetType, out result);
                     result = m;
                     return true;
                 }
@@ -227,7 +240,7 @@ namespace ToolBelt.Objects
                     // to decimal, a fraction must be spelled exactly by the floating value's shortest round-trip text; a whole
                     // number must be the floating value exactly, as an integer must (the shortest text of a float near
                     // -538396200 is -5.383962E+08, and 2^56 + 8 is a double whose shortest text names another number).
-                    object f = underlying == typeof(double) ? (object)(double)dec : (float)dec;
+                    object f = underlying == typeof(double) ? (object)NearestDouble(dec) : (float)dec;
                     double fv = f is double fd ? fd : (float)f;
                     bool exact;
                     if (decimal.Truncate(dec) == dec)
@@ -271,6 +284,26 @@ namespace ToolBelt.Objects
                         result = underlying == typeof(double) ? (object)double.NaN : float.NaN;
                         return true;
                     }
+                    // .NET Framework read only "Infinity" spelled so, .NET any case: any case on both.
+                    if (underlying != typeof(decimal) && string.Equals(bare, "Infinity", StringComparison.OrdinalIgnoreCase))
+                    {
+                        bool minus = text.Trim().StartsWith("-", StringComparison.Ordinal);
+                        result = underlying == typeof(double) ? (object)(minus ? double.NegativeInfinity : double.PositiveInfinity)
+                            : minus ? float.NegativeInfinity : float.PositiveInfinity;
+                        return true;
+                    }
+                    // .NET Framework's parsers are not correctly rounded (a float went through double, and some text near
+                    // the range's ends overflowed or underflowed), so the same text gave other values there: the nearest
+                    // value is found exactly from the digits, on every framework.
+                    if (underlying != typeof(decimal) && Digits(text, out var sig, out long exp10, out bool negative))
+                    {
+                        double near = sig.IsZero ? 0 : Nearest(sig, exp10, underlying == typeof(float));
+                        // "1e400" is past the range and "1e-400" underflows to zero: neither is the number the text names.
+                        if (double.IsInfinity(near) || (near == 0 && !sig.IsZero)) return Fail(targetType, out result);
+                        if (negative) near = -near;
+                        result = underlying == typeof(double) ? (object)near : (float)near;
+                        return true;
+                    }
                     result = underlying == typeof(double) ? double.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture)
                         : underlying == typeof(float) ? float.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture)
                         : (object)decimal.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture);
@@ -301,6 +334,100 @@ namespace ToolBelt.Objects
             {
                 return Fail(targetType, out result);
             }
+        }
+
+        // Reads invariant NumberStyles.Float text ([white][sign]digits[.digits][e[sign]digits][white]) as sig·10^exp10,
+        // keeping 800 significant digits and a sticky 1 for any nonzero digit dropped (that decides a rounding as the
+        // whole would: a double's midpoint has fewer than 800). False for any other text, which the framework parses.
+        private static bool Digits(string text, out System.Numerics.BigInteger sig, out long exp10, out bool negative)
+        {
+            sig = System.Numerics.BigInteger.Zero;
+            exp10 = 0;
+            negative = false;
+            int i = 0, n = text.Length;
+            while (n > 0 && (text[n - 1] == '\0' || IsNumberWhite(text[n - 1]))) n--;
+            while (i < n && IsNumberWhite(text[i])) i++;
+            if (i < n && (text[i] == '+' || text[i] == '-')) negative = text[i++] == '-';
+            var kept = new StringBuilder();
+            bool any = false, point = false, sticky = false;
+            long shift = 0;
+            for (; i < n; i++)
+            {
+                char c = text[i];
+                if (c == '.' && !point) { point = true; continue; }
+                if (c < '0' || c > '9') break;
+                any = true;
+                if (kept.Length == 0 && c == '0') { if (point) shift--; continue; }
+                if (kept.Length < 800) { kept.Append(c); if (point) shift--; }
+                else { if (c != '0') sticky = true; if (!point) shift++; }
+            }
+            if (!any) return false;
+            if (i < n && (text[i] == 'e' || text[i] == 'E'))
+            {
+                i++;
+                bool minus = false;
+                if (i < n && (text[i] == '+' || text[i] == '-')) minus = text[i++] == '-';
+                int start = i;
+                long e = 0;
+                for (; i < n && text[i] >= '0' && text[i] <= '9'; i++)
+                    e = Math.Min(e * 10 + (text[i] - '0'), 1000000000L);   // past 1e9 it overflows or underflows alike
+                if (i == start) return false;
+                exp10 = minus ? -e : e;
+            }
+            if (i != n) return false;
+            if (sticky) { kept.Append('1'); shift--; }
+            if (kept.Length > 0) sig = System.Numerics.BigInteger.Parse(kept.ToString(), CultureInfo.InvariantCulture);
+            exp10 += shift;
+            return true;
+        }
+
+        // The white space NumberStyles.AllowLeadingWhite and AllowTrailingWhite take.
+        private static bool IsNumberWhite(char c) => c == ' ' || (c >= '\t' && c <= '\r');
+
+        // The double (or, if single, the float, held exactly as a double) nearest sig·10^exp10 (sig positive), ties to
+        // even, found exactly: infinity past the range and zero below half the smallest subnormal.
+        private static double Nearest(System.Numerics.BigInteger sig, long exp10, bool single)
+        {
+            int bits = single ? 24 : 53, minE = single ? -149 : -1074, maxBiased = single ? 255 : 2047;
+            long digits = sig.ToString(CultureInfo.InvariantCulture).Length;
+            if (exp10 + digits > 400) return double.PositiveInfinity;
+            if (exp10 + digits < -400) return 0;
+            System.Numerics.BigInteger num = sig, den = System.Numerics.BigInteger.One;
+            if (exp10 >= 0) num *= System.Numerics.BigInteger.Pow(10, (int)exp10); else den = System.Numerics.BigInteger.Pow(10, (int)-exp10);
+            // value = num/den = q·2^e with q of the given bits (fewer below the normal range), rounded half to even.
+            int e = Math.Max(BitLength(num) - BitLength(den) - bits, minE);
+            var q = Divide(num, den, e, out System.Numerics.BigInteger rem, out System.Numerics.BigInteger d);
+            if (q >= System.Numerics.BigInteger.One << bits) { e++; q = Divide(num, den, e, out rem, out d); }
+            else if (e > minE && q < System.Numerics.BigInteger.One << (bits - 1)) { e--; q = Divide(num, den, e, out rem, out d); }
+            int half = (rem * 2).CompareTo(d);
+            if (half > 0 || (half == 0 && !q.IsEven)) q++;
+            if (q == System.Numerics.BigInteger.One << bits) { q >>= 1; e++; }
+            long m = (long)q;
+            long biased = m < 1L << (bits - 1) ? 0 : e - minE + 1;
+            if (biased >= maxBiased) return double.PositiveInfinity;
+            if (single)
+                return BitConverter.ToSingle(BitConverter.GetBytes((int)((biased << 23) | (m & 0x7FFFFF))), 0);
+            return BitConverter.Int64BitsToDouble((biased << 52) | (m & 0xFFFFFFFFFFFFFL));
+        }
+
+        // floor(num / (den·2^e)), with its remainder and divisor.
+        private static System.Numerics.BigInteger Divide(System.Numerics.BigInteger num, System.Numerics.BigInteger den, int e,
+            out System.Numerics.BigInteger rem, out System.Numerics.BigInteger d)
+        {
+            if (e < 0) num <<= -e; else den <<= e;
+            d = den;
+            return System.Numerics.BigInteger.DivRem(num, den, out rem);
+        }
+
+        // The number of bits in a positive v.
+        private static int BitLength(System.Numerics.BigInteger v)
+        {
+            byte[] b = v.ToByteArray();
+            int top = b.Length - 1;
+            while (top > 0 && b[top] == 0) top--;
+            int n = top * 8;
+            for (int x = b[top]; x != 0; x >>= 1) n++;
+            return n;
         }
 
         // Whether the digits before any exponent include a nonzero one.
@@ -356,21 +483,81 @@ namespace ToolBelt.Objects
         }
 
         // .NET Framework's default and even "R" formats can drop a digit; fall back to all the digits when they do.
-        private static string RoundTrip(double d)
+        // The shortest text that reads back as the value, the nearest such on a tie of lengths, found exactly with
+        // BigInteger and spelled as .NET's "R" spells it. .NET Framework's "R" is not the shortest (double.Epsilon was
+        // "4.94065645841247E-324", float.MaxValue "3.40282347E+38"), so the same value converted to different text and
+        // different decimals there.
+        private static string RoundTrip(double d) => Shortest(d, single: false);
+
+        private static string RoundTrip(float f) => Shortest(f, single: true);
+
+        private static string Shortest(double x, bool single)
         {
-            // .NET Framework prints -0.0 as "0" (and 0.0 equals -0.0, so the check below cannot see it).
-            if (d == 0 && double.IsNegativeInfinity(1 / d)) return "-0";
-            string r = d.ToString("R", CultureInfo.InvariantCulture);
-            return double.IsNaN(d) || double.Parse(r, NumberStyles.Float, CultureInfo.InvariantCulture).Equals(d)
-                ? r : d.ToString("G17", CultureInfo.InvariantCulture);
+            var inv = CultureInfo.InvariantCulture;
+            if (double.IsNaN(x) || double.IsInfinity(x)) return x.ToString(inv);
+            if (x == 0) return double.IsNegativeInfinity(1 / x) ? "-0" : "0";
+            double ax = Math.Abs(x);
+            long bits = BitConverter.DoubleToInt64Bits(ax);
+            int be = (int)((bits >> 52) & 0x7FF);
+            var mant = new System.Numerics.BigInteger(be == 0 ? bits & 0xFFFFFFFFFFFFFL : (bits & 0xFFFFFFFFFFFFFL) | (1L << 52));
+            int e2 = be == 0 ? -1074 : be - 1075;
+            // ax = mant·2^e2 = num / den.
+            System.Numerics.BigInteger num = e2 >= 0 ? mant << e2 : mant, den = e2 >= 0 ? System.Numerics.BigInteger.One : System.Numerics.BigInteger.One << -e2;
+            int k = (int)Math.Floor(Math.Log10(ax));
+            if (Compare(num, den, k) < 0) k--;
+            else if (Compare(num, den, k + 1) >= 0) k++;
+            for (int p = 1; p <= (single ? 9 : 17); p++)
+            {
+                int exp = k - p + 1;
+                // q = ax / 10^exp, split into its floor and the remainder.
+                System.Numerics.BigInteger n = num, dd = den;
+                if (exp >= 0) dd *= System.Numerics.BigInteger.Pow(10, exp); else n *= System.Numerics.BigInteger.Pow(10, -exp);
+                var q = System.Numerics.BigInteger.DivRem(n, dd, out System.Numerics.BigInteger rem);
+                int half = (rem * 2).CompareTo(dd);
+                var lo = q; var hi = q + 1;
+                System.Numerics.BigInteger[] order = half > 0 ? new[] { hi, lo } : half < 0 ? new[] { lo, hi } : lo.IsEven ? new[] { lo, hi } : new[] { hi, lo };
+                foreach (var c in order)
+                    if (!c.IsZero && RoundsTo(c, exp, ax, single))
+                        return Spell(c, exp, x < 0, single);
+            }
+            return x.ToString(single ? "G9" : "G17", inv);
         }
 
-        private static string RoundTrip(float f)
+        // The sign of num/den − 10^k.
+        private static int Compare(System.Numerics.BigInteger num, System.Numerics.BigInteger den, int k) =>
+            k >= 0 ? num.CompareTo(den * System.Numerics.BigInteger.Pow(10, k)) : (num * System.Numerics.BigInteger.Pow(10, -k)).CompareTo(den);
+
+        // digits·10^exp as "R" spells it: plain from 0.0001 up to 17 places before the point for a double and 9 for a float (more if the digits fill them).
+        private static string Spell(System.Numerics.BigInteger digits, int exp, bool negative, bool single)
         {
-            if (f == 0 && float.IsNegativeInfinity(1 / f)) return "-0";
-            string r = f.ToString("R", CultureInfo.InvariantCulture);
-            return float.IsNaN(f) || float.Parse(r, NumberStyles.Float, CultureInfo.InvariantCulture).Equals(f)
-                ? r : f.ToString("G9", CultureInfo.InvariantCulture);
+            var inv = CultureInfo.InvariantCulture;
+            string s = digits.ToString(inv).TrimEnd('0');
+            exp += digits.ToString(inv).Length - s.Length;
+            int lead = exp + s.Length - 1;
+            string text;
+            if (lead >= Math.Max(s.Length, single ? 9 : 17) || lead < -4)
+                text = s.Substring(0, 1) + (s.Length > 1 ? "." + s.Substring(1) : "") + "E" + (lead < 0 ? "-" : "+") + Math.Abs(lead).ToString("00", inv);
+            else if (exp >= 0) text = s + new string('0', exp);
+            else if (lead >= 0) text = s.Substring(0, lead + 1) + "." + s.Substring(lead + 1);
+            else text = "0." + new string('0', -lead - 1) + s;
+            return negative ? "-" + text : text;
+        }
+
+        // The double nearest dec. The (double) cast is not correctly rounded (139017551150303m became 139017551150303.02),
+        // and .NET Framework's parser can miss by an ulp, so the parsed value is checked exactly and stepped if it misses.
+        private static double NearestDouble(decimal dec)
+        {
+            double d = double.Parse(dec.ToString(CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture);
+            if (dec == 0) return d;
+            int[] bits = decimal.GetBits(dec);
+            var digits = (new System.Numerics.BigInteger(unchecked((uint)bits[2])) << 64) | (new System.Numerics.BigInteger(unchecked((uint)bits[1])) << 32) | unchecked((uint)bits[0]);
+            int exp = -((bits[3] >> 16) & 0xFF);
+            long b = BitConverter.DoubleToInt64Bits(Math.Abs(d));
+            for (int step = 0; step <= 4; step++)
+                foreach (long c in new[] { b + step, b - step })
+                    if (c > 0 && RoundsTo(digits, exp, BitConverter.Int64BitsToDouble(c), single: false))
+                        return dec < 0 ? -BitConverter.Int64BitsToDouble(c) : BitConverter.Int64BitsToDouble(c);
+            return d;
         }
 
         // True if the shortest decimal that reads back as f also reads back as d. Found exactly with BigInteger, so every
@@ -472,13 +659,49 @@ namespace ToolBelt.Objects
             if (type == typeof(Guid)) result = Guid.Parse(text);
             // ChangeType parsed "...Z" and "+05:00" text as local time (Kind Local, shifted by the machine's zone), so a
             // DateTime's own "O" text did not convert back to it.
-            else if (type == typeof(DateTime)) result = DateTime.Parse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+            else if (type == typeof(DateTime))
+            {
+                var dt = DateTime.Parse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+                if (!WritesYear(text, dt)) throw new FormatException("The text does not write out its year.");
+                result = dt;
+            }
             else if (type == typeof(TimeSpan)) result = TimeSpan.Parse(text, CultureInfo.InvariantCulture);
             // Text with no offset took the machine's own, so the same text gave a different instant on each machine.
-            else if (type == typeof(DateTimeOffset)) result = DateTimeOffset.Parse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal);
+            else if (type == typeof(DateTimeOffset))
+            {
+                var dto = DateTimeOffset.Parse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal);
+                if (!WritesYear(text, dto.DateTime)) throw new FormatException("The text does not write out its year.");
+                result = dto;
+            }
             else if (type == typeof(Version)) result = Version.Parse(text);
             else if (type == typeof(Uri)) result = new Uri(text, UriKind.RelativeOrAbsolute);
             return result != null;
+        }
+
+        // Whether the text writes out the year it was read as (a run of digits of that value). The parsers fill a missing date or
+        // year from the machine's clock ("12:00" was today, "3/4" and "1.5" this year), so the same text named another
+        // day on each run; and "3/26" read as this year cannot be told from "3/4/26" by its digits, so a two-digit year is
+        // refused too. The year is the text's own clock time's (an offset's text read as a DateTime moved to local time);
+        // the digits of a fraction of a second ("10:00:00.2026") do not count.
+        private static bool WritesYear(string text, DateTime parsed)
+        {
+            int year = DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var own)
+                ? own.Year : parsed.Year;
+            for (int i = 0; i < text.Length;)
+            {
+                if (text[i] < '0' || text[i] > '9') { i++; continue; }
+                int start = i;
+                long value = 0;
+                for (; i < text.Length && text[i] >= '0' && text[i] <= '9'; i++)
+                    value = Math.Min(value * 10 + (text[i] - '0'), 100000);
+                if (value != year) continue;
+                // A fraction: digits after "ss." or "ss,", where ss follows a ':'.
+                int j = start - 2;
+                while (j >= 0 && text[j] >= '0' && text[j] <= '9') j--;
+                bool fraction = start >= 2 && (text[start - 1] == '.' || text[start - 1] == ',') && j < start - 2 && j >= 0 && text[j] == ':';
+                if (!fraction) return true;
+            }
+            return false;
         }
 
         // An exact name first, then ignoring case: with names A and a, ignoring case alone turned "a" into A.

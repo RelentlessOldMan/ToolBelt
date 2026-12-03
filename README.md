@@ -336,7 +336,7 @@ src/
       Option.cs             optional value (Some/None, Map / Bind / Where / Match)
       Result.cs             success/failure result type (Map / Bind / Match / Try)
     Graphs/
-      Graph.cs              adjacency-list graph (directed/undirected, weighted, BFS/DFS)
+      Graph.cs              adjacency-list graph (directed/undirected, weighted, BFS/DFS; Edge<T> is IEquatable)
       TopologicalSort.cs    Kahn's algorithm; returns a valid order or the actual cycle
       StronglyConnectedComponents.cs  Tarjan's SCC (iterative, reverse-topological order)
       ShortestPath.cs       BFS (unweighted) + Dijkstra (non-negative) over the shared binary heap
@@ -886,6 +886,8 @@ tests/
       ObjectsReview163Tests.cs (tenth pass: path keys of every key type read back (BigInteger, DateOnly, TimeOnly, Half, Int128, nint, tuples), keys holding both quotes, invariant tuple keys, double to float only when the float names the value, structs without Equals and signed NaN alike on .NET Framework)
       ObjectsReview282Tests.cs (confirmation pass: exact float tolerance, number to bool only from 0 and 1, null path)
       ObjectsReview283Tests.cs (thirteenth pass: dictionaries with different key comparers, DateTimeOffset text with no offset, read-only list)
+      ObjectsReview284Tests.cs (fixes from round 283: decimal to double, whole double to decimal, shortest text on every framework, Flatten separator, AttributeCache type filter)
+      ObjectsReview285Tests.cs (fourteenth pass: text to double correctly rounded on every framework, date text must write its year, Flatten names running into the separator, Edge<T> equality)
       ObjectsGraphsReview179Tests.cs (round 179: infinite edges in breadth-first search against Dijkstra on unit weights, void and other instance-less types in ExpressionAccessor)
     Identifiers/
       NanoIdTests.cs

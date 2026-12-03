@@ -5,8 +5,11 @@ using System.Globalization;
 
 namespace ToolBelt.Graphs
 {
-    /// <summary>A directed or undirected edge with a weight (default 1 for unweighted use).</summary>
-    public readonly struct Edge<T>
+    /// <summary>
+    /// A directed or undirected edge with a weight (default 1 for unweighted use). Two edges are equal if their endpoints
+    /// are (by the default comparer) and their weights are (-0.0 equals 0.0, and NaN equals NaN).
+    /// </summary>
+    public readonly struct Edge<T> : IEquatable<Edge<T>>
     {
         public T From { get; }
         public T To { get; }
@@ -21,6 +24,23 @@ namespace ToolBelt.Graphs
 
         /// <summary>"From -> To (weight)", in the invariant culture (the current one printed 1.5 as "1,5").</summary>
         public override string ToString() => string.Format(CultureInfo.InvariantCulture, "{0} -> {1} ({2})", From, To, Weight);
+
+        // Field by field, on every framework: .NET Framework compared an Edge<int>'s bits, so a weight of -0.0 did not
+        // equal 0.0 there (nor hash alike), though it did for an Edge<string> and on .NET.
+        public bool Equals(Edge<T> other) => EqualityComparer<T>.Default.Equals(From, other.From)
+            && EqualityComparer<T>.Default.Equals(To, other.To) && Weight.Equals(other.Weight);
+
+        public override bool Equals(object? obj) => obj is Edge<T> other && Equals(other);
+
+        public override int GetHashCode()
+        {
+            // Equal weights hash alike: .NET Framework hashed the bits of -0.0 and of each NaN.
+            double w = Weight == 0 || double.IsNaN(Weight) ? 0.0 : Weight;
+            unchecked
+            {
+                return ((EqualityComparer<T>.Default.GetHashCode(From!) * 31) + EqualityComparer<T>.Default.GetHashCode(To!)) * 31 + w.GetHashCode();
+            }
+        }
     }
 
     /// <summary>

@@ -34,6 +34,8 @@ namespace ToolBelt.Objects
         {
             if (flat is null) throw new ArgumentNullException(nameof(flat));
             if (string.IsNullOrEmpty(separator)) throw new ArgumentException("Separator must not be empty.", nameof(separator));
+            // A '[' in the separator reads as an index: Unflatten threw FormatException on Flatten's own output.
+            if (separator.IndexOf('[') >= 0) throw new ArgumentException("Separator must not contain '['.", nameof(separator));
             var root = new Node();
             foreach (var kv in flat)
             {

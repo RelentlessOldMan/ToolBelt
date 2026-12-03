@@ -450,17 +450,20 @@ namespace ToolBelt.Tests.Objects
 
         public void TryConvert_FloatingToTextRoundTrips()
         {
-            // .NET Framework's default format kept 15 digits: 0.1 + 0.2 came back as "0.3".
+            // .NET Framework's default format kept 15 digits: 0.1 + 0.2 came back as "0.3". The text is read back by
+            // TryConvert, since .NET Framework's own parser is not correctly rounded (3.626516949351588E-120 read as another).
             var rng = new Random(59);
             for (int i = 0; i < 2000; i++)
             {
                 double d = BitConverter.Int64BitsToDouble((long)(rng.NextDouble() * long.MaxValue));
                 if (double.IsNaN(d)) continue;
                 Check.True(TypeUtils.TryConvert(d, typeof(string), out object? s));
-                Check.Equal(d, double.Parse((string)s!, NumberStyles.Float, CultureInfo.InvariantCulture), (string)s!);
+                Check.True(TypeUtils.TryConvert(s, typeof(double), out object? back));
+                Check.Equal(d, back, (string)s!);
                 float f = (float)(rng.NextDouble() * 1e6);
                 Check.True(TypeUtils.TryConvert(f, typeof(string), out object? fs));
-                Check.Equal(f, float.Parse((string)fs!, NumberStyles.Float, CultureInfo.InvariantCulture), (string)fs!);
+                Check.True(TypeUtils.TryConvert(fs, typeof(float), out object? fback));
+                Check.Equal(f, fback, (string)fs!);
             }
             Check.True(TypeUtils.TryConvert(0.1 + 0.2, typeof(string), out object? sum));
             Check.Equal(0.1 + 0.2, double.Parse((string)sum!, CultureInfo.InvariantCulture));

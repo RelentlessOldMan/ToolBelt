@@ -59,7 +59,9 @@ namespace ToolBelt.Objects
             Attribute[]? found;
             try { found = Attribute.GetCustomAttributes(member, attribute, inherit); }
             catch (InvalidCastException) { found = null; }
-            return found ?? member.GetCustomAttributes(attribute, inherit).OfType<Attribute>().ToArray();
+            // Nor need it return only the type asked for: Has was true while Get and GetAll threw InvalidCastException.
+            return (found ?? member.GetCustomAttributes(attribute, inherit).OfType<Attribute>().ToArray())
+                .Where(attribute.IsInstanceOfType).ToArray();
         }
     }
 }
