@@ -210,7 +210,8 @@ namespace ToolBelt.Tests.Visualization
         // "R" printed double.Epsilon as "5E-324" on .NET Core and "4.94065645841247E-324" on .NET Framework.
         public void Within_Labels_AreShortestOnEveryFramework()
         {
-            Check.Equal("5E-324", string.Join("|", AxisTicks.Log10(double.Epsilon, double.Epsilon, loose: false).Labels), "epsilon");
+            // (A flat [ε, ε] is now opened, round 275, so the ends of a range too narrow to step carry the labels.)
+            Check.Equal("5E-324|1E-323", string.Join("|", AxisTicks.Linear(double.Epsilon, 2 * double.Epsilon, 6, loose: false).Labels), "epsilon");
         }
 
         // ---------- TimingSignal ----------

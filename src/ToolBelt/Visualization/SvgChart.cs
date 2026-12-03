@@ -317,6 +317,7 @@ namespace ToolBelt.Visualization
         private static double BarSpacing(IReadOnlyList<Series> series, AxisKind yAxis)
         {
             double best = double.PositiveInfinity;
+            bool found = false;
             foreach (Series s in series)
             {
                 if (s.Style != PlotStyle.Bar) continue;
@@ -330,10 +331,12 @@ namespace ToolBelt.Visualization
                     if (!double.IsNaN(x) && !double.IsInfinity(x)) xs.Add(x);
                 }
                 xs.Sort();
+                // A gap that overflows (bars at ±1e308) is still a gap: read as "no two bars", it padded the axis by
+                // half of 1, so the end bars were cut to half width. The caller holds the padded ends finite.
                 for (int i = 1; i < xs.Count; i++)
-                    if (xs[i] > xs[i - 1]) best = Math.Min(best, xs[i] - xs[i - 1]);
+                    if (xs[i] > xs[i - 1]) { best = Math.Min(best, xs[i] - xs[i - 1]); found = true; }
             }
-            return double.IsInfinity(best) ? 1 : best;
+            return found ? best : 1;
         }
 
         private static double BarWidth(IReadOnlyList<Series> series, PlotFrame f)
@@ -346,9 +349,11 @@ namespace ToolBelt.Visualization
                 for (int i = 0; i < s.Y.Count; i++)
                 {
                     // Only bars that are drawn (the drawing loop's test): a NaN-y sample 0.01 from a bar set the width of
-                    // every bar (1.57 px for bars 157 px apart). A bar past the x range is still drawn, clipped.
+                    // every bar (1.57 px for bars 157 px apart). A bar past the x range is still drawn, clipped, and so is a
+                    // finite value whose pixel overflows (1e300 on a 1e-10 range): left out here, it made every bar ten times
+                    // as wide as its spacing to its neighbour, overlapping it.
                     double px = f.MapX(s.X?[i] ?? i), py = f.MapY(s.Y[i]);
-                    if (!double.IsNaN(px) && !double.IsNaN(py) && !double.IsInfinity(py)) xs.Add(px);
+                    if (!double.IsNaN(px) && !double.IsNaN(py) && !double.IsInfinity(s.Y[i])) xs.Add(px);
                 }
                 xs.Sort();
                 for (int i = 1; i < xs.Count; i++)

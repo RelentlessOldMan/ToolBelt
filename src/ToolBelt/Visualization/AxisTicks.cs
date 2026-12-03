@@ -56,6 +56,9 @@ namespace ToolBelt.Visualization
         {
             double givenMin = Math.Min(min, max), givenMax = Math.Max(min, max);
             bool opened = Normalize(ref min, ref max, maxTicks);
+            // A flat range has no inside to keep: its ticks lie in the opened range, which is the tight range too
+            // (Linear(4e-300, 4e-300, 6, false), opened past the subnormal guard, came back flat with one tick).
+            if (givenMin == givenMax) { givenMin = min; givenMax = max; }
             // max − min overflowed for ±1e308, but dividing first lost a span of a few ulps at 1e15 (1e15 + 8.125 to
             // 1e15 + 8.25 gave 0): Log10(0) cast to int.MinValue and the search walked 2³¹ steps, then indexed out of range.
             double raw = double.IsInfinity(max - min) ? max / (maxTicks - 1) - min / (maxTicks - 1) : (max - min) / (maxTicks - 1);
@@ -158,7 +161,12 @@ namespace ToolBelt.Visualization
                     : "1e" + e.ToString(CultureInfo.InvariantCulture));
             }
             if (!loose && values.Count < 2)
-                return Linear(min, max, 6, loose: false); // no decade inside [2, 8] left the axis with no ticks
+            {
+                TickSet linear = Linear(min, max, 6, loose: false); // no decade inside [2, 8] left the axis with no ticks
+                // A flat range under ~1e-300 opens across or onto 0 ([ε, ε] became [0, 2e-300]), which no log axis can
+                // draw: it opens to its decades instead.
+                return linear.Min > 0 ? linear : Log10(min, max, loose: true);
+            }
             return loose
                 ? new TickSet(values, labels, 10, Math.Min(Decimal(1, lo), min), Math.Max(Decimal(1, hi), max))
                 : new TickSet(values, labels, 10, min, max);
@@ -263,17 +271,18 @@ namespace ToolBelt.Visualization
             // digits after the hours were rounding noise: exponent-form seconds from there.
             if (Math.Abs(seconds) >= 9007199254740992.0) return ExponentForm(seconds) + "s";
             // Rounded before splitting: the fraction rounded on its own carried into the seconds (65.9996 printed
-            // "1:051.000"), and a fraction just below zero printed "1:06-.000".
-            double a = RoundAt(Math.Abs(seconds), decimals, MidpointRounding.AwayFromZero);
-            string sign = seconds < 0 && a > 0 ? "-" : "";
+            // "1:051.000"), and a fraction just below zero printed "1:06-.000". Rounded once, exactly, in units of
+            // 10^−decimals: scaled by 10^decimals first, 23.6499999999999986 landed on 236.5 and printed "23.7s".
+            BigInteger units = Thousandths(seconds, decimals - 3);
+            BigInteger wholeUnits = BigInteger.DivRem(units, BigInteger.Pow(10, decimals), out BigInteger fracUnits);
+            string fraction = decimals == 0 ? "" : "." + fracUnits.ToString(CultureInfo.InvariantCulture).PadLeft(decimals, '0');
+            string sign = seconds < 0 && units > 0 ? "-" : "";
             if (span < 60)
-                return sign + a.ToString(decimals == 0 ? "0" : "0." + new string('0', decimals), CultureInfo.InvariantCulture) + "s";
+                return sign + wholeUnits.ToString(CultureInfo.InvariantCulture) + fraction + "s";
             // In doubles: a long wrapped past 9.2e18 s. The divisions are exact (multiples of 60 below 2^53).
-            double whole = Math.Floor(a), frac = a - whole;
+            double whole = (double)wholeUnits;
             double s = whole % 60, minutes = (whole - s) / 60, m = minutes % 60, h = (minutes - m) / 60;
-            string secs = s.ToString("00", CultureInfo.InvariantCulture);
-            if (decimals > 0)
-                secs += frac.ToString("." + new string('0', decimals), CultureInfo.InvariantCulture).TrimStart('0');
+            string secs = s.ToString("00", CultureInfo.InvariantCulture) + fraction;
             return span < 3600
                 ? sign + minutes.ToString("0", CultureInfo.InvariantCulture) + ":" + secs
                 : sign + h.ToString("0", CultureInfo.InvariantCulture) + ":" + m.ToString("00", CultureInfo.InvariantCulture) + ":" + secs;

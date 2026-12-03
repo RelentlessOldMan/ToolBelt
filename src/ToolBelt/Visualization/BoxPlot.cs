@@ -287,7 +287,10 @@ namespace ToolBelt.Visualization
                     {
                         // Cut to the plot area: an outlier on the edge painted a pixel into the margin.
                         int x0 = Math.Max(left, cx - 1), x1 = Math.Min(right, cx + 1);
-                        int y0 = Math.Max(top, (int)Math.Round(oy) - 1), y1 = Math.Min(bottom, (int)Math.Round(oy) + 1);
+                        // Half rows away from zero, as the box, median and caps (DrawLineClipped) are drawn: to even, an
+                        // outlier at 2.5 sat on row 2 and a cap at 2.5 on row 3.
+                        int oyRow = (int)Math.Round(oy, MidpointRounding.AwayFromZero);
+                        int y0 = Math.Max(top, oyRow - 1), y1 = Math.Min(bottom, oyRow + 1);
                         if (x0 <= x1 && y0 <= y1) image.DrawRectangle(x0, y0, x1 - x0 + 1, y1 - y0 + 1, options.OutlierColor, filled: true);
                     }
                 }

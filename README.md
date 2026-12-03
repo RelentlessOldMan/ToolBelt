@@ -1160,6 +1160,7 @@ tests/
       ChartsReview265Tests.cs (eighteenth pass: log axes on ranges narrower than Log10 resolves, MapFraction in fraction space, HexBin's exactly nearest centre near an edge, Clock naming duty)
       ChartsReview270Tests.cs (nineteenth pass: the tight tick bound near double.MaxValue, log Unmap with a subnormal factor, axis-parallel lines and error-bar markers on half pixels, closed box-plot boxes)
       ChartsReview272Tests.cs (twentieth pass: exact scatter-matrix histogram bins, band fill and centre line on the same half rows, flat bands between samples, left-edge hexagons, colormap channels rounded once)
+      ChartsReview275Tests.cs (twenty-first pass: bars spaced past MaxValue and past the top edge, tiny flat tick ranges opened, FormatTime rounded once, box-plot outliers on half rows)
       DocsVizReviewRegressionTests.cs  (2026-10-05 review regressions: Documents and Visualization)
     Resilience/
       RetryTests.cs
