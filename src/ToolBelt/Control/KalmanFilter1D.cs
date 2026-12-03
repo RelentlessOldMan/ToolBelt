@@ -41,31 +41,44 @@ namespace ToolBelt.Control
         public double Update(double measurement)
         {
             if (double.IsNaN(measurement) || double.IsInfinity(measurement)) throw new ArgumentOutOfRangeException(nameof(measurement), measurement, "Measurement must be finite.");
-            // Predict: covariance grows by the process noise.
-            double predictedCovariance = ErrorCovariance + _processNoise;
+            // Predict: covariance grows by the process noise. P + Q past double.MaxValue (P 1.5e308, Q 1e308) is carried
+            // halved, with R halved to match: it overflowed, and the gain came out exactly 1 where it is 0.75. The halves
+            // are exact wherever they matter, and only the ratio of P + Q to R is used below.
+            double predictedCovariance = ErrorCovariance + _processNoise, r = _measurementNoise;
+            bool halved = double.IsInfinity(predictedCovariance);
+            if (halved)
+            {
+                predictedCovariance = ErrorCovariance * 0.5 + _processNoise * 0.5;
+                r = _measurementNoise * 0.5;
+            }
 
             // Update: blend the prediction with the measurement by the Kalman gain.
             // Written so nothing overflows for finite inputs: P + Q, P + R and measurement − estimate each could, and an
             // infinite or NaN value then stayed in the state for good.
-            double gain = predictedCovariance >= _measurementNoise
-                ? 1 / (1 + _measurementNoise / predictedCovariance)
-                : predictedCovariance / _measurementNoise / (1 + predictedCovariance / _measurementNoise);
+            double gain = predictedCovariance >= r
+                ? 1 / (1 + r / predictedCovariance)
+                : predictedCovariance / r / (1 + predictedCovariance / r);
             // 1 − K = R/(P + R), formed directly: 1 − gain rounded to 0 once R/P fell below about 1e-16, dropping the
             // prior (estimate 1e8 with P 1e16 and R 1 updated to 0 for a measurement of 0, not 1e-8).
-            double keep = predictedCovariance >= _measurementNoise
-                ? _measurementNoise / predictedCovariance / (1 + _measurementNoise / predictedCovariance)
-                : 1 / (1 + predictedCovariance / _measurementNoise);
+            double keep = predictedCovariance >= r
+                ? r / predictedCovariance / (1 + r / predictedCovariance)
+                : 1 / (1 + predictedCovariance / r);
             // The weighted terms are formed as x·R/P (or x·P/R) in a safe order: the weight alone underflowed to 0 where
-            // the term did not (estimate 1e150 kept with weight 1e-400 is 1e-250, not 0).
-            double estimate = predictedCovariance >= _measurementNoise
-                ? MulDiv(Estimate, _measurementNoise, predictedCovariance) / (1 + _measurementNoise / predictedCovariance) + gain * measurement
-                : keep * Estimate + MulDiv(measurement, predictedCovariance, _measurementNoise) / (1 + predictedCovariance / _measurementNoise);
+            // the term did not (estimate 1e150 kept with weight 1e-400 is 1e-250, not 0). Halved, R/2 is inexact only
+            // when subnormal, and then the estimate is halved instead (inexact only where the term is 0 anyway).
+            double kept = !halved ? MulDiv(Estimate, r, predictedCovariance)
+                : _measurementNoise >= 4.4501477170144028e-308 ? MulDiv(Estimate, r, predictedCovariance)
+                : MulDiv(Estimate * 0.5, _measurementNoise, predictedCovariance);
+            double estimate = predictedCovariance >= r
+                ? kept / (1 + r / predictedCovariance) + gain * measurement
+                : keep * Estimate + MulDiv(measurement, predictedCovariance, r) / (1 + predictedCovariance / r);
             Estimate = Math.Max(Math.Min(Estimate, measurement), Math.Min(Math.Max(Estimate, measurement), estimate));
             // = (1 − K)·P = PR/(P + R), without 0·∞. For P < R it is formed from P: K·R lost P when P/R underflowed (P
-            // 1e-30, R 1e300 came out 0, so a filter with no process noise ignored every later measurement).
-            ErrorCovariance = predictedCovariance >= _measurementNoise
+            // 1e-30, R 1e300 came out 0, so a filter with no process noise ignored every later measurement). Halved, P + Q
+            // is at least R, so only the first form is used, and it is in R's own units.
+            ErrorCovariance = predictedCovariance >= r
                 ? gain * _measurementNoise
-                : predictedCovariance / (1 + predictedCovariance / _measurementNoise);
+                : predictedCovariance / (1 + predictedCovariance / r);
             LastGain = gain;
             return Estimate;
         }

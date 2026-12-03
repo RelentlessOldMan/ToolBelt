@@ -56,7 +56,13 @@ namespace ToolBelt.Control
                 double third = Math.Exp(-dt / TimeConstant / 3);
                 kept = Value * third * third * third;
             }
-            double next = kept + alpha * input;
+            // Where dt/τ is below the normal range, 1 − e^(−dt/τ) is dt/τ to far better than an ulp, but as a double it kept
+            // a few bits or none: τ 5.9e244 and dt 1.5e-182 left the output at -4.4e-180, not 2.4e-176. The input's share
+            // is then input·dt/τ, formed with the exponents apart.
+            double moved = alpha * input;
+            double ratio = dt / TimeConstant;
+            if (TimeConstant != 0 && dt != 0 && input != 0 && ratio < 2.2250738585072014e-308) moved = MulDiv(input, dt, TimeConstant);
+            double next = kept + moved;
             Value = Math.Max(Math.Min(Value, input), Math.Min(Math.Max(Value, input), next));
             return Value;
         }
@@ -73,6 +79,31 @@ namespace ToolBelt.Control
             Value = 0;
             HasValue = false;
         }
+
+        // a·b/c for finite nonzero a, b and c with b/c below the normal range, so |a·b/c| < 4: one rounding of the
+        // significands and one of the result.
+        private static double MulDiv(double a, double b, double c)
+        {
+            Split(a, out double ma, out int ea); Split(b, out double mb, out int eb); Split(c, out double mc, out int ec);
+            double m = ma * mb / mc;                                    // 0.25 < |m| < 2: never over- or underflows
+            int e = ea + eb - ec;
+            if (e < -1200) return m > 0 ? 0.0 : -0.0;                  // below 2^-1075 (the bound itself is loose)
+            if (e < -1000) { m *= Pow2(-600); e += 600; }              // exact; the last step rounds once
+            return m * Pow2(e);
+        }
+
+        // x = m·2^e with 0.5 ≤ |m| < 1, for a finite nonzero x.
+        private static void Split(double x, out double m, out int e)
+        {
+            int shift = 0;
+            if (Math.Abs(x) < 2.2250738585072014e-308) { x *= Pow2(600); shift = -600; }
+            long bits = BitConverter.DoubleToInt64Bits(x);
+            m = BitConverter.Int64BitsToDouble((bits & ~(0x7FFL << 52)) | (1022L << 52));
+            e = (int)((bits >> 52) & 0x7FF) - 1022 + shift;
+        }
+
+        // 2^k for -1022 ≤ k ≤ 1023.
+        private static double Pow2(int k) => BitConverter.Int64BitsToDouble((long)(k + 1023) << 52);
 
         // e^x − 1 without cancellation (Math has no expm1, on either target). Kahan's form is good to a few ulps at every
         // x; a series below 1e-5 and Exp(x) − 1 above lost about 2500 ulps just past the switch.

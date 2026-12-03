@@ -760,6 +760,7 @@ tests/
       FiltersControlReview200Tests.cs (round 200: PID derivative overflow and cancellation, the output held at the windup limit, Kalman weights and the lag decay that underflow)
       FiltersControlReview215Tests.cs (round 215: a slew gap that rounds to the step, narrow FIR band-pass taps and the band centre by Nyquist)
       FiltersControlReview292Tests.cs (round 292: PidController against an exact model at extreme magnitudes; the error's change summed exactly)
+      FiltersControlReview293Tests.cs (round 293: FirstOrderLag with dt/τ below the normal range; KalmanFilter1D with P + Q past double.MaxValue)
     Diagnostics/
       BenchmarkTests.cs
       MetricsRegistryTests.cs

@@ -872,7 +872,8 @@ namespace ToolBelt.Signal
         // One deliberate difference: for band-stop specs SciPy searches numerically (fminbound) for passband edges that
         // balance the two transitions. The optimum has a closed form — tighten whichever passband edge restores geometric
         // symmetry about the stop band, pass_low·pass_high = stop_low·stop_high — so we use it. Orders agree with SciPy
-        // for any sensible spec (the search's tolerance can cost it an order on very narrow ones); edges differ by ~1e-5.
+        // for any sensible spec (the search's tolerance can cost it an order on very narrow ones); edges differ by up to
+        // about 3e-4 relative (2.6e-4 seen over 3,000 random specs).
 
         /// <summary>
         /// Minimum Butterworth order for a low- or high-pass specification, and the −3 dB cutoff to design it with
