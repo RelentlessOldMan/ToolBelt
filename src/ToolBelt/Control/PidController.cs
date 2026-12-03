@@ -1,5 +1,6 @@
 // ToolBelt drop-in — fully self-contained (BCL only).
 using System;
+using System.Numerics;
 
 namespace ToolBelt.Control
 {
@@ -16,13 +17,10 @@ namespace ToolBelt.Control
     {
         private readonly double _kp, _ki, _kd, _min, _max;
         private readonly bool _derivativeOnMeasurement;
-        private double _integral, _lastError, _lastMeasurement;
-        // The integral is held in units of 2^1200 (it is _integral / Scale / Scale) once it outgrows double: with a small Ki
-        // and wide limits an integral past double.MaxValue was never taken, so the output stayed at 0 where it is 2e10.
-        // Units of 2^600 still ran out past about 4e488 (Ki 1e-300, error 1e300 over dt 1e200 stayed at 0, not 1e200);
-        // 2^1200 holds every integral whose term Ki·∫ is finite for a finite Ki.
-        private bool _big;
-        private double _lastSetpoint;   // the scaled retry rebuilds the last error from it: a stored error that overflowed stays ∞
+        // The integral keeps an unbounded exponent: past double.MaxValue (a small Ki with wide limits) or below the normal
+        // range (a large Ki) its term Ki·∫ is still exact to 53 bits.
+        private Ext _integral;
+        private double _lastMeasurement, _lastSetpoint;
         private bool _hasLast;
 
         public PidController(double kp, double ki, double kd,
@@ -60,94 +58,57 @@ namespace ToolBelt.Control
             if (!(dt > 0) || double.IsInfinity(dt)) throw new ArgumentOutOfRangeException(nameof(dt), dt, "Time step must be positive and finite.");
             CheckFinite(measurement, nameof(measurement));
 
-            double error = Setpoint - measurement;
-            // A zero gain contributes nothing: 0 · ∞ (an overflowed error or change) made the output NaN.
-            double proportional = _kp == 0 ? 0 : _kp * error;
+            // The terms and the integral are formed with an unbounded exponent (see Ext), so an error, product or integral
+            // past double.MaxValue or below the normal range keeps its sign and 53 bits.
+            Ext m = Ext.From(measurement), step = Ext.From(dt), ki = Ext.From(_ki);
+            Ext error = Ext.From(Setpoint) - m;
+            Ext proportional = Ext.From(_kp) * error;
 
-            double derivative = 0;
+            Ext derivative = default;
             if (_hasLast && _kd != 0)
-                derivative = _derivativeOnMeasurement
-                    ? -MulDiv(_kd, measurement - _lastMeasurement, dt)
-                    : MulDiv(_kd, ErrorChange(measurement), dt);
+            {
+                // With derivative on error, the error's change is summed exactly from the four values when the setpoint moved:
+                // the difference of the two rounded errors lost a small change next to a large error (setpoint 1e17,
+                // measurement 0 then 1 gave a derivative of 0, not −1), and so did the setpoint's change less the
+                // measurement's when both rounded alike (setpoint 9e295 to 2e-298 as the measurement went to 8e-78).
+                Ext change = _derivativeOnMeasurement || Setpoint == _lastSetpoint
+                    ? -(m - Ext.From(_lastMeasurement))
+                    : Ext.ExactSum(Setpoint, -_lastSetpoint, -measurement, _lastMeasurement);
+                derivative = Ext.From(_kd) * change / step;
+            }
 
             // Conditional integration: the integral step stops at the saturation limit. The direction is that of the
             // integral's contribution, ki·error, so reverse-acting (negative) gains unwind too. Skipping the whole step
             // instead stalled the loop short of the limit whenever one step would cross it (an I-only controller with
             // error·ki·dt past the limit never moved).
-            // An error past double.MaxValue (setpoint and measurement far apart) made error·dt ∞ even where the step fits,
-            // so the integral never moved: the step is formed from the halved difference.
-            double step = double.IsInfinity(error) ? (Setpoint * 0.5 - measurement * 0.5) * dt * 2 : error * dt;
-            double integral = _big ? double.PositiveInfinity : _integral + step;
-            bool big = false;
-            if (double.IsInfinity(integral) && _ki != 0)
-            {
-                // In units of 2^1200; for dt < 1 the product with dt comes first, which cannot overflow.
-                double e = Setpoint * Scale - measurement * Scale;
-                double stepBig = dt >= 1 ? e * (dt * Scale) : e * dt * Scale;
-                integral = Shrink((_big ? _integral : _integral * Scale * Scale) + stepBig, out big);
-            }
-            double tentative = proportional + Term(integral, big) + derivative;
-            // P and D overflowing with opposite signs made this NaN, so neither windup test fired and the integral took
-            // the whole step past the limit; an overflowed term made it ∞ where the true output is inside the limits.
-            if (double.IsNaN(tentative) || double.IsInfinity(tentative))
-            {
-                double scaled = ScaledOutput(measurement, dt, integral, big);
-                tentative = double.IsNaN(scaled) ? DominantOutput(measurement, dt, integral, big) : scaled;
-            }
+            Ext integral = _integral + error * step;
+            Ext tentative = proportional + ki * integral + derivative;
             // By signs: ki·error underflowed to 0 at tiny scales (ki 1e-200), so neither test fired and the integral wound up.
-            int push = Math.Sign(_ki) * Math.Sign(error);
-            bool windupHigh = tentative > _max && push > 0;
-            bool windupLow = tentative < _min && push < 0;
+            int push = Math.Sign(_ki) * error.Sign;
+            bool windupHigh = push > 0 && !double.IsPositiveInfinity(_max) && (tentative - Ext.From(_max)).Sign > 0;
+            bool windupLow = push < 0 && !double.IsNegativeInfinity(_min) && (tentative - Ext.From(_min)).Sign < 0;
             bool heldAtLimit = false;
-            // Finite inputs can still overflow error·dt or the sum; an infinite integral (or one with ki = 0, where it is
-            // unused, and 0·∞ made every later output NaN) was kept for good.
             if (windupHigh || windupLow)
             {
                 // The integral that puts the output exactly at the limit, taken only if it moves with the step (when the
-                // output was already past the limit, it stays). This also covers an error·dt that overflowed.
-                double limit = windupHigh ? _max : _min;
-                double atLimit = (limit - proportional - derivative) / _ki;
-                bool atBig = false;
-                // With P or D overflowed the difference is formed in units of 2^-600 (∞ there was always discarded); an
-                // integral past double.MaxValue is kept in units of 2^1200. The scaling comes before the division by a
-                // small Ki, where the quotient overflowed
-                // (a tiny Ki is scaled up instead, as gap·2^-600 underflowed).
-                if (double.IsNaN(atLimit) || double.IsInfinity(atLimit))
-                {
-                    double gap = limit * Scale - ScaledProportional(measurement) - ScaledDerivative(measurement, dt);
-                    atLimit = Shrink(Math.Abs(_ki) < 1e-100 ? gap / (_ki / Scale) : gap / _ki * Scale, out atBig);
-                }
-                // By signs: the product underflowed (5e-201 × 1e-200), so an I-only loop at tiny scales never moved.
-                double moved = atBig || _big
-                    ? (atBig ? atLimit : atLimit * Scale * Scale) - (_big ? _integral : _integral * Scale * Scale)
-                    : atLimit - _integral;
-                if (!double.IsNaN(atLimit) && !double.IsInfinity(atLimit) && Math.Sign(moved) * Math.Sign(error) > 0)
+                // output was already past the limit, it stays). A step whose proportional or derivative part alone passes
+                // the limit integrates only up to it, or not at all.
+                Ext atLimit = (Ext.From(windupHigh ? _max : _min) - proportional - derivative) / ki;
+                if ((atLimit - _integral).Sign * error.Sign > 0)
                 {
                     _integral = atLimit;
-                    _big = atBig;
                     heldAtLimit = true;
                 }
             }
-            else if (_ki != 0 && !double.IsInfinity(integral) && !double.IsNaN(integral))
+            else if (_ki != 0)
             {
                 _integral = integral;
-                _big = big;
-            }
-
-            double output = proportional + Term(_integral, _big) + derivative;
-            // A term that overflowed (an error past double.MaxValue times a tiny gain, or ∞ − ∞ between terms) is summed
-            // again in units of 2^-600, where finite inputs and gains below about 1e180 can't overflow.
-            if (double.IsNaN(output) || double.IsInfinity(output))
-            {
-                double scaled = ScaledOutput(measurement, dt, _integral, _big);
-                output = double.IsNaN(scaled) ? DominantOutput(measurement, dt, _integral, _big) : scaled;
             }
 
             // The integral was chosen to put the output at the limit, but that integral can round: P + D at 1e234 against
             // a limit of -1 needs -1 - 1e234, which is -1e234, and the sum then came out 0 where it is -1 by construction.
-            if (heldAtLimit) output = windupHigh ? _max : _min;
+            double output = heldAtLimit ? (windupHigh ? _max : _min) : (proportional + ki * _integral + derivative).ToDouble();
 
-            _lastError = error;
             _lastMeasurement = measurement;
             _lastSetpoint = Setpoint;
             _hasLast = true;
@@ -158,97 +119,10 @@ namespace ToolBelt.Control
         /// <summary>Clears the integral term and derivative history.</summary>
         public void Reset()
         {
-            _integral = 0;
-            _big = false;
-            _lastError = 0;
+            _integral = default;
             _lastMeasurement = 0;
             _lastSetpoint = 0;
             _hasLast = false;
-        }
-
-        private const double Scale = 2.4099198651028841e-181;                    // 2^-600
-
-        // An integral given in units of 2^1200 (big) back in ordinary units where it fits: the big form is kept only while
-        // it must be. The input is in units of 2^1200.
-        private static double Shrink(double integralBig, out bool big)
-        {
-            double plain = integralBig / Scale / Scale;
-            big = double.IsInfinity(plain) || Math.Abs(plain) > 1e300;
-            return big ? integralBig : plain;
-        }
-
-        // A tiny Ki is scaled up first: Ki·integral underflowed where the term is finite.
-        private double Term(double integral, bool big) =>
-            !big ? _ki * integral : Math.Abs(_ki) < 1e-100 ? _ki / Scale * integral / Scale : _ki * integral / Scale / Scale;
-
-        private double ScaledOutput(double measurement, double dt, double integral, bool big) =>
-            (ScaledProportional(measurement) + ScaledIntegral(integral, big) + ScaledDerivative(measurement, dt)) / Scale;
-
-        // Ki·integral in units of 2^-600.
-        private double ScaledIntegral(double integral, bool big) =>
-            !big ? _ki * Scale * integral : Math.Abs(_ki) < 1e-100 ? _ki / Scale * integral : _ki * integral / Scale;
-
-        // Terms that overflow with opposite signs even in units of 2^-600 (kp 1e200 against a derivative over a subnormal
-        // dt) summed to NaN, which the clamp passed through. Their magnitudes are compared as logarithms: the largest term
-        // decides the sign of the (overflowing) output. Exactly equal magnitudes give 0.
-        private double DominantOutput(double measurement, double dt, double integral, bool big)
-        {
-            const double Ln2 = 0.69314718055994531;
-            const double S = Scale;
-            double best = double.NegativeInfinity;
-            int sign = 0;
-            void Add(int s, double logMagnitude)
-            {
-                if (s == 0 || double.IsNaN(logMagnitude)) return;
-                if (logMagnitude > best) { best = logMagnitude; sign = s; }
-                else if (logMagnitude == best && s != sign) sign = 0;
-            }
-            double p = Setpoint * 0.5 - measurement * 0.5;
-            Add(Math.Sign(_kp) * Math.Sign(p), Math.Log(Math.Abs(_kp)) + Math.Log(Math.Abs(p)) + Ln2);
-            Add(Math.Sign(_ki) * Math.Sign(integral), Math.Log(Math.Abs(_ki)) + Math.Log(Math.Abs(integral)) - (big ? 2 * Math.Log(S) : 0));
-            if (_hasLast && _kd != 0)
-            {
-                double d = _derivativeOnMeasurement
-                    ? -(measurement * S - _lastMeasurement * S)
-                    : (Setpoint * S - measurement * S) - (_lastSetpoint * S - _lastMeasurement * S);
-                Add(Math.Sign(_kd) * Math.Sign(d), Math.Log(Math.Abs(_kd)) + Math.Log(Math.Abs(d)) - Math.Log(S) - Math.Log(dt));
-            }
-            return sign == 0 ? 0 : sign * double.PositiveInfinity;
-        }
-
-        private double ScaledProportional(double measurement) =>
-            _kp == 0 ? 0 : _kp * (Setpoint * Scale - measurement * Scale);
-
-        private double ScaledDerivative(double measurement, double dt)
-        {
-            const double S = Scale;
-            if (!_hasLast || _kd == 0) return 0;
-            return _derivativeOnMeasurement
-                ? -MulDiv(_kd, measurement * S - _lastMeasurement * S, dt)
-                : MulDiv(_kd, (Setpoint * S - _lastSetpoint * S) - (measurement * S - _lastMeasurement * S), dt);
-        }
-
-        // error − last error as the setpoint's change less the measurement's: the difference of the two rounded errors
-        // lost a small change next to a large error (setpoint 1e17, measurement 0 then 1 gave a derivative of 0, not −1).
-        // Where the changes overflow, the halves are taken; the 2^-600 path takes over if the doubled result is ∞.
-        private double ErrorChange(double measurement)
-        {
-            double d = (Setpoint - _lastSetpoint) - (measurement - _lastMeasurement);
-            if (double.IsInfinity(d) || double.IsNaN(d))
-                d = ((Setpoint * 0.5 - _lastSetpoint * 0.5) - (measurement * 0.5 - _lastMeasurement * 0.5)) * 2;
-            return d;
-        }
-
-        // a·b / c with the order chosen so no intermediate overflows or goes subnormal where the result is normal:
-        // kd·Δ overflowed (kd 1e245, Δ 1e278, dt 1e272 gave −∞, not −1e251).
-        private static double MulDiv(double a, double b, double c)
-        {
-            const double MinNormal = 2.2250738585072014e-308;
-            double p = a * b;
-            if (!double.IsInfinity(p) && (Math.Abs(p) >= MinNormal || a == 0 || b == 0)) return p / c;
-            double q = b / c;
-            if (!double.IsInfinity(q) && Math.Abs(q) >= MinNormal) return a * q;
-            return a / c * b;
         }
 
         private static void CheckFinite(double v, string name)
@@ -257,5 +131,116 @@ namespace ToolBelt.Control
         }
 
         private double Clamp(double v) => v < _min ? _min : (v > _max ? _max : v);
+
+        // A double with an unbounded exponent: M·2^E with 0.5 ≤ |M| < 1, or M = ±0 and E = 0 (the default is +0). Each
+        // operation rounds once to 53 bits, as a double does, so results agree with plain arithmetic wherever it neither
+        // overflows nor goes subnormal. It replaced fallbacks in units of 2^-600 and 2^1200 and a vote by logarithms, each
+        // losing something at an extreme: a measurement change of 1e-200 times 2^-600 underflowed, so kd·Δ/dt at -1e400 gave
+        // 0; with derivative on error two rounded errors cancelled and P set the sign of a D-dominated output; an integral
+        // of -1e-320 kept 13 bits, so Ki 1e300 gave -9.99989e-21, not -1e-20.
+        private readonly struct Ext
+        {
+            private readonly double _m;
+            private readonly int _e;
+
+            private Ext(double m, int e) { _m = m; _e = e; }
+
+            public int Sign => Math.Sign(_m);
+
+            public static Ext From(double x)
+            {
+                if (x == 0) return new Ext(x, 0);
+                // Scaled first if subnormal (or close), which is exact, so the bit pattern below is that of a normal double.
+                return Math.Abs(x) < 1e-290 ? Normal(x * Pow2(600), -600) : Normal(x, 0);
+            }
+
+            // A normal, nonzero x times 2^shift, with its exponent moved out of the double.
+            private static Ext Normal(double x, int shift)
+            {
+                long bits = BitConverter.DoubleToInt64Bits(x);
+                int biased = (int)((bits >> 52) & 0x7FF);
+                double m = BitConverter.Int64BitsToDouble((bits & ~(0x7FFL << 52)) | (1022L << 52));
+                return new Ext(m, biased - 1022 + shift);
+            }
+
+            public static Ext operator -(Ext a) => new Ext(-a._m, a._e);
+
+            public static Ext operator -(Ext a, Ext b) => a + -b;
+
+            public static Ext operator +(Ext a, Ext b)
+            {
+                if (a._m == 0) return b._m == 0 ? new Ext(a._m + b._m, 0) : b;
+                if (b._m == 0) return a;
+                if (a._e < b._e) { Ext t = a; a = b; b = t; }
+                int d = b._e - a._e;
+                // Below a quarter of an ulp of the larger: the sum rounds to it (no tie is possible).
+                if (d < -60) return a;
+                double r = a._m + b._m * Pow2(d);
+                return r == 0 ? default : Normal(r, a._e);
+            }
+
+            public static Ext operator *(Ext a, Ext b)
+            {
+                double r = a._m * b._m;
+                return r == 0 ? new Ext(r, 0) : Normal(r, a._e + b._e);
+            }
+
+            // b is never zero here (a time step, or a nonzero Ki).
+            public static Ext operator /(Ext a, Ext b)
+            {
+                double r = a._m / b._m;
+                return r == 0 ? new Ext(r, 0) : Normal(r, a._e - b._e);
+            }
+
+            // a + b + c + d rounded once: each is a whole number of 2^-1074, so they are summed as integers.
+            public static Ext ExactSum(double a, double b, double c, double d)
+            {
+                BigInteger sum = Units(a) + Units(b) + Units(c) + Units(d);
+                if (sum.IsZero) return default;
+                bool negative = sum.Sign < 0;
+                if (negative) sum = -sum;
+                int shift = Math.Max(0, BitLength(sum) - 53);
+                BigInteger kept = sum >> shift;
+                if (shift > 0)
+                {
+                    BigInteger rest = sum - (kept << shift), half = BigInteger.One << (shift - 1);
+                    if (rest > half || (rest == half && !kept.IsEven)) kept += 1;
+                }
+                Ext r = From((double)(long)kept);   // at most 2^53, so exact
+                return new Ext(negative ? -r._m : r._m, r._e + shift - 1074);
+            }
+
+            private static BigInteger Units(double x)
+            {
+                long bits = BitConverter.DoubleToInt64Bits(x);
+                int biased = (int)((bits >> 52) & 0x7FF);
+                long mantissa = biased == 0 ? bits & 0xFFFFFFFFFFFFFL : (bits & 0xFFFFFFFFFFFFFL) | (1L << 52);
+                BigInteger v = (BigInteger)mantissa << Math.Max(biased - 1, 0);
+                return bits < 0 ? -v : v;
+            }
+
+            private static int BitLength(BigInteger v)
+            {
+                byte[] bytes = v.ToByteArray();
+                int i = bytes.Length - 1;
+                while (i > 0 && bytes[i] == 0) i--;
+                int n = 8 * i;
+                for (int t = bytes[i]; t != 0; t >>= 1) n++;
+                return n;
+            }
+
+            // Rounded once to the nearest double: ±∞ past double.MaxValue, subnormal or ±0 below the normal range.
+            public double ToDouble()
+            {
+                if (_m == 0) return _m;
+                if (_e > 1024) return _m > 0 ? double.PositiveInfinity : double.NegativeInfinity;
+                if (_e >= -1021) return _m * 2 * Pow2(_e - 1);
+                if (_e < -1621) return _m > 0 ? 0.0 : -0.0;
+                return _m * Pow2(_e + 600) * Pow2(-600);
+            }
+
+            // 2^k for -1022 ≤ k ≤ 1023.
+            private static double Pow2(int k) => BitConverter.Int64BitsToDouble((long)(k + 1023) << 52);
+        }
     }
 }

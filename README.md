@@ -759,6 +759,7 @@ tests/
       FiltersControlReview190Tests.cs (round 190: the lag and Kalman blends over long steps, +0 gains, a PID integral past 4e488, FIR edges that underflow at the sample rate, Biquad text on every runtime, FitStep and Analyze ParamNames)
       FiltersControlReview200Tests.cs (round 200: PID derivative overflow and cancellation, the output held at the windup limit, Kalman weights and the lag decay that underflow)
       FiltersControlReview215Tests.cs (round 215: a slew gap that rounds to the step, narrow FIR band-pass taps and the band centre by Nyquist)
+      FiltersControlReview292Tests.cs (round 292: PidController against an exact model at extreme magnitudes; the error's change summed exactly)
     Diagnostics/
       BenchmarkTests.cs
       MetricsRegistryTests.cs
