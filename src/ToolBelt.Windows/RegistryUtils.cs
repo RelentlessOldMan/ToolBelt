@@ -133,6 +133,8 @@ namespace ToolBelt.Windows
                     double.Parse(t.Substring(semi + 1, t.Length - semi - 2), NumberStyles.Float, CultureInfo.InvariantCulture));
                 return true;
             }
+            // BigInteger.Parse is quadratic: a 4-million-digit value (8 MB, which the registry holds) took 35 s to read.
+            if (target == typeof(System.Numerics.BigInteger) && TryParseLongInteger(s, out System.Numerics.BigInteger big)) { value = big; return true; }
             // A Uri has no Parse at all, and read back as the default.
             if (target == typeof(Uri)) { value = Uri.TryCreate(s, UriKind.RelativeOrAbsolute, out Uri? uri) ? uri : throw new FormatException("Not a URI."); return true; }
             System.Reflection.MethodInfo? parse = target.GetMethod("Parse", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static,
@@ -149,6 +151,36 @@ namespace ToolBelt.Windows
                 System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex.InnerException).Throw();
                 throw;
             }
+        }
+
+        // Long plain decimal text (white space, a sign, digits: what BigInteger.Parse takes invariantly) by halves, so the
+        // multiplications do the work; anything shorter or else goes to BigInteger.Parse. 10^k is built as 5^k shifted, but
+        // multiplied whole: .NET's fast multiply needs operands of like size, and multiplying by 5^k then shifting was six
+        // times slower. 4 million digits: 31 s down to 5 s; the rest is .NET's multiply.
+        private static bool TryParseLongInteger(string s, out System.Numerics.BigInteger value)
+        {
+            value = default;
+            const int Short = 2000;
+            if (s.Length <= Short) return false;
+            int start = 0, end = s.Length;
+            static bool Space(char c) => c == ' ' || (c >= '\t' && c <= '\r');
+            while (start < end && Space(s[start])) start++;
+            while (end > start && Space(s[end - 1])) end--;
+            bool negative = start < end && s[start] == '-';
+            if (start < end && (s[start] == '-' || s[start] == '+')) start++;
+            if (end - start <= Short) return false;
+            for (int i = start; i < end; i++) if (s[i] < '0' || s[i] > '9') return false;
+            var powers = new Dictionary<int, System.Numerics.BigInteger>();
+            System.Numerics.BigInteger Digits(int from, int count)
+            {
+                if (count <= Short) return System.Numerics.BigInteger.Parse(s.AsSpan(from, count), NumberStyles.None, CultureInfo.InvariantCulture);
+                int low = count / 2;
+                if (!powers.TryGetValue(low, out System.Numerics.BigInteger p)) powers[low] = p = System.Numerics.BigInteger.Pow(5, low) << low;
+                return Digits(from, count - low) * p + Digits(from + count - low, low);
+            }
+            value = Digits(start, end - start);
+            if (negative) value = -value;
+            return true;
         }
 
         /// <summary>Reads a raw value, or <paramref name="defaultValue"/> if the key/value is absent or the key cannot be read.</summary>

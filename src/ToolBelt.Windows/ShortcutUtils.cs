@@ -250,8 +250,9 @@ namespace ToolBelt.Windows
             public StoredString(byte[] bytes, bool unicode) { Bytes = bytes; Unicode = unicode; }
             public byte[] Bytes { get; }
             public bool Unicode { get; }
-            // The stored code units as they are (Encoding.Unicode turned a lone surrogate into U+FFFD); ANSI text as Latin-1.
-            public string Text => Unicode ? new string(MemoryMarshal.Cast<byte, char>(Bytes)) : Encoding.Latin1.GetString(Bytes);
+            // The stored code units as they are (Encoding.Unicode turned a lone surrogate into U+FFFD). ANSI text in the
+            // ANSI code page, as the shell reads every other field: Latin-1 read byte 0x80 as U+0080 where the shell gives €.
+            public string Text => Unicode ? new string(MemoryMarshal.Cast<byte, char>(Bytes)) : Ansi(Bytes);
         }
 
         // StringData fields in file order ([MS-SHLLINK] 2.4), indexes into IsWhole's stored strings.
@@ -344,6 +345,20 @@ namespace ToolBelt.Windows
         }
 
         private const uint SigdnDesktopAbsoluteParsing = 0x80028000;
+
+        // ANSI bytes as the shell decodes them (CP_ACP).
+        private static string Ansi(byte[] bytes)
+        {
+            if (bytes.Length == 0) return "";
+            int n = MultiByteToWideChar(0, 0, bytes, bytes.Length, null, 0);
+            if (n <= 0) return Encoding.Latin1.GetString(bytes);
+            var chars = new char[n];
+            n = MultiByteToWideChar(0, 0, bytes, bytes.Length, chars, n);
+            return n <= 0 ? Encoding.Latin1.GetString(bytes) : new string(chars, 0, n);
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]   // the chars are UTF-16 (the default marshals them as ANSI)
+        private static extern int MultiByteToWideChar(uint codePage, uint flags, byte[] multiByte, int count, [Out] char[]? wide, int wideCount);
 
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
         private static extern int SHGetNameFromIDList(IntPtr pidl, uint sigdnName, out IntPtr ppszName);

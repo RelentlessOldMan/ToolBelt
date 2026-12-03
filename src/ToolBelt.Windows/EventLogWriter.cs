@@ -75,7 +75,7 @@ namespace ToolBelt.Windows
             {
                 const string marker = " …[truncated]";
                 int cut = MaxMessageLength - marker.Length;                       // a hand count of 14 lost a character
-                if (char.IsHighSurrogate(text[cut - 1])) cut--;                  // don't split a surrogate pair
+                if (char.IsHighSurrogate(text[cut - 1]) && char.IsLowSurrogate(text[cut])) cut--;   // don't split a surrogate pair (a lone high one is kept)
                 text = text.Substring(0, cut) + marker;
             }
             return text;
