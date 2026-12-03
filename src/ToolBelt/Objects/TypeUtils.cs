@@ -345,7 +345,9 @@ namespace ToolBelt.Objects
             exp10 = 0;
             negative = false;
             int i = 0, n = text.Length;
-            while (n > 0 && (text[n - 1] == '\0' || IsNumberWhite(text[n - 1]))) n--;
+            // Trailing NULs, then white space: the framework takes NULs only after everything else ("1 \0", not "1\0 ").
+            while (n > 0 && text[n - 1] == '\0') n--;
+            while (n > 0 && IsNumberWhite(text[n - 1])) n--;
             while (i < n && IsNumberWhite(text[i])) i++;
             if (i < n && (text[i] == '+' || text[i] == '-')) negative = text[i++] == '-';
             var kept = new StringBuilder();
@@ -370,7 +372,8 @@ namespace ToolBelt.Objects
                 int start = i;
                 long e = 0;
                 for (; i < n && text[i] >= '0' && text[i] <= '9'; i++)
-                    e = Math.Min(e * 10 + (text[i] - '0'), 1000000000L);   // past 1e9 it overflows or underflows alike
+                    e = Math.Min(e * 10 + (text[i] - '0'), 1000000000000L);   // past 1e12 it overflows or underflows alike: the
+                                                                              // digits' shift is under 2^31 (a 1e9 cap was not)
                 if (i == start) return false;
                 exp10 = minus ? -e : e;
             }

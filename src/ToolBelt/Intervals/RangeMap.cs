@@ -10,14 +10,15 @@ namespace ToolBelt.Intervals
     /// equal value. After any sequence of assignments the map is always a minimal, non-overlapping,
     /// coalesced cover — the invariant that hand-rolled "sorted list of bands" code usually gets wrong at
     /// the seams. Ideal for calibration bands, tier tables and piecewise-constant settings. Set and Remove find
-    /// the affected segments by binary search and touch only those and their neighbors; the segments are kept in blocks,
-    /// so a Set or Remove anywhere costs a binary search and a shift within one block, not a shift of every later segment (assigning
-    /// ranges in descending order was quadratic). If the key comparison or the value comparer throws, the map is left as
-    /// it was. Changing the map while enumerating <see cref="Segments"/> throws InvalidOperationException.
+    /// the affected segments by binary search and touch only those and their neighbors; the segments are kept in a
+    /// balanced tree by position, so a Set, Remove or TryGet costs O(log n) expected plus the segments it removes,
+    /// whatever the order of assignments (a shifted list, then blocks renumbered on every change, were quadratic). If the
+    /// key comparison or the value comparer throws, the map is left as it was. Changing the map while enumerating
+    /// <see cref="Segments"/> throws InvalidOperationException.
     /// </summary>
     public sealed class RangeMap<TKey, TValue> where TKey : IComparable<TKey>
     {
-        private readonly BlockList _entries = new BlockList(); // sorted by Start, disjoint, coalesced
+        private readonly EntryTree _entries = new EntryTree(); // sorted by Start, disjoint, coalesced
         private readonly IEqualityComparer<TValue> _valueComparer;
 
         private struct Entry
@@ -100,20 +101,8 @@ namespace ToolBelt.Intervals
         private int Replace(TKey start, TKey end, Entry? inserted, out int first, out List<Entry> removed, out int added)
         {
             // i: first segment ending after start; j: first segment starting at or after end. [i, j) overlap.
-            int lo = 0, hi = _entries.Count;
-            while (lo < hi)
-            {
-                int mid = lo + (hi - lo) / 2;
-                if (Cmp(_entries[mid].End, start) <= 0) lo = mid + 1; else hi = mid;
-            }
-            int i = lo;
-            hi = _entries.Count;
-            while (lo < hi)
-            {
-                int mid = lo + (hi - lo) / 2;
-                if (Cmp(_entries[mid].Start, end) < 0) lo = mid + 1; else hi = mid;
-            }
-            int j = lo;
+            int i = _entries.CountWhile(e => Cmp(e.End, start) <= 0);
+            int j = _entries.CountWhile(e => Cmp(e.Start, end) < 0);
 
             var pieces = new List<Entry>(3);
             if (i < j && Cmp(_entries[i].Start, start) < 0)
@@ -134,14 +123,8 @@ namespace ToolBelt.Intervals
         /// <summary>Gets the value assigned at <paramref name="key"/>, if any.</summary>
         public bool TryGet(TKey key, out TValue value)
         {
-            // Binary search for the segment whose Start <= key.
-            int lo = 0, hi = _entries.Count - 1, found = -1;
-            while (lo <= hi)
-            {
-                int mid = lo + (hi - lo) / 2;
-                if (Cmp(_entries[mid].Start, key) <= 0) { found = mid; lo = mid + 1; }
-                else hi = mid - 1;
-            }
+            // The last segment whose Start <= key.
+            int found = _entries.CountWhile(e => Cmp(e.Start, key) <= 0) - 1;
             if (found >= 0 && Cmp(key, _entries[found].End) < 0)
             {
                 value = _entries[found].Value;
@@ -153,61 +136,83 @@ namespace ToolBelt.Intervals
 
         public bool ContainsKey(TKey key) => TryGet(key, out _);
 
-        // An indexed list stored as blocks of at most 2 * Block entries, with each block's first index: an insert or
-        // remove shifts one block and renumbers the blocks, rather than shifting every later entry.
-        private sealed class BlockList : IEnumerable<Entry>
+        // An indexed list kept as an AVL tree ordered by position, each node holding its subtree's size and height, so
+        // reading, inserting or removing at an index costs O(log n) whatever the keys: the height stays below 1.45 log2 n,
+        // so the recursion in Split and Join stays shallow. Blocks of 256 entries renumbered on every change made n changes
+        // cost O(n^2 / 256), and a treap whose priorities came from a fixed sequence could be chained n deep by keys chosen
+        // to follow that sequence (quadratic, then a stack overflow).
+        private sealed class EntryTree : IEnumerable<Entry>
         {
-            private const int Block = 256;
-            private readonly List<List<Entry>> _blocks = new List<List<Entry>>();
-            private readonly List<int> _starts = new List<int>();
+            private sealed class Node
+            {
+                public Entry Value;
+                public int Size = 1, Height = 1;
+                public Node? Left, Right;
+
+                public Node(Entry value) => Value = value;
+            }
+
+            private Node? _root;
             private int _version; // bumped by every change so an enumerator can detect one (wraps: a checked build threw at 2^31)
 
-            public int Count { get; private set; }
+            public int Count => Size(_root);
 
             public Entry this[int index]
             {
-                get { int b = Locate(index); return _blocks[b][index - _starts[b]]; }
-                set { int b = Locate(index); _blocks[b][index - _starts[b]] = value; unchecked { _version++; } }
+                get => Find(index).Value;
+                set { Find(index).Value = value; unchecked { _version++; } }
             }
 
-            // The block holding index (index == Count: the last block).
-            private int Locate(int index)
+            private Node Find(int index)
             {
-                if ((uint)index > (uint)Count || (index == Count && Count == 0)) throw new ArgumentOutOfRangeException(nameof(index));
-                int lo = 0, hi = _blocks.Count - 1;
-                while (lo < hi)
+                if ((uint)index >= (uint)Count) throw new ArgumentOutOfRangeException(nameof(index));
+                Node n = _root!;
+                while (true)
                 {
-                    int mid = lo + (hi - lo + 1) / 2;
-                    if (_starts[mid] <= index) lo = mid; else hi = mid - 1;
+                    int left = Size(n.Left);
+                    if (index < left) n = n.Left!;
+                    else if (index == left) return n;
+                    else
+                    {
+                        index -= left + 1;
+                        n = n.Right!;
+                    }
                 }
-                return lo;
+            }
+
+            // The number of leading entries before holds for, found down one path of the tree: before must hold for a
+            // prefix of the entries and not after it (a binary search by index read O(log n) nodes per step).
+            public int CountWhile(Func<Entry, bool> before)
+            {
+                int count = 0;
+                for (Node? n = _root; n != null;)
+                {
+                    if (before(n.Value))
+                    {
+                        count += Size(n.Left) + 1;
+                        n = n.Right;
+                    }
+                    else n = n.Left;
+                }
+                return count;
             }
 
             public List<Entry> GetRange(int index, int count)
             {
+                if (index < 0 || count < 0 || count > Count - index) throw new ArgumentOutOfRangeException(nameof(index));
                 var result = new List<Entry>(count);
-                for (int k = 0; k < count; k++) result.Add(this[index + k]);
+                for (int k = 0; k < count; k++) result.Add(Find(index + k).Value);
                 return result;
             }
 
             public void InsertRange(int index, List<Entry> items)
             {
                 if (items.Count == 0) return;
-                if (_blocks.Count == 0) _blocks.Add(new List<Entry>());
-                int b = index == Count ? _blocks.Count - 1 : Locate(index);
-                int start = index == Count ? Count - _blocks[b].Count : _starts[b];
-                List<Entry> block = _blocks[b];
-                block.InsertRange(index - start, items);
-                if (block.Count > 2 * Block)
-                {
-                    // Split into blocks of Block entries.
-                    var parts = new List<List<Entry>>();
-                    for (int k = 0; k < block.Count; k += Block) parts.Add(block.GetRange(k, Math.Min(Block, block.Count - k)));
-                    _blocks.RemoveAt(b);
-                    _blocks.InsertRange(b, parts);
-                }
-                Count += items.Count;
-                Renumber();
+                if ((uint)index > (uint)Count) throw new ArgumentOutOfRangeException(nameof(index));
+                Split(_root, index, out Node? left, out Node? right);
+                foreach (Entry e in items) left = Join(left, new Node(e), null);
+                _root = Merge(left, right);
+                unchecked { _version++; }
             }
 
             public void RemoveAt(int index) => RemoveRange(index, 1);
@@ -215,50 +220,132 @@ namespace ToolBelt.Intervals
             public void RemoveRange(int index, int count)
             {
                 if (count == 0) return;
-                if (index < 0 || count < 0 || index + count > Count) throw new ArgumentOutOfRangeException(nameof(index));
-                while (count > 0)
-                {
-                    int b = Locate(index);
-                    int off = index - _starts[b];
-                    int n = Math.Min(count, _blocks[b].Count - off);
-                    _blocks[b].RemoveRange(off, n);
-                    count -= n;
-                    Count -= n;
-                    if (_blocks[b].Count == 0) _blocks.RemoveAt(b);
-                    Renumber();
-                }
-                // Neighbours that fit in one block are joined, so many removes cannot leave a block per entry.
-                for (int b = 0; b + 1 < _blocks.Count; b++)
-                    if (_blocks[b].Count + _blocks[b + 1].Count <= Block)
-                    {
-                        _blocks[b].AddRange(_blocks[b + 1]);
-                        _blocks.RemoveAt(b + 1);
-                        b--;
-                    }
-                Renumber();
+                if (index < 0 || count < 0 || count > Count - index) throw new ArgumentOutOfRangeException(nameof(index));
+                Split(_root, index, out Node? left, out Node? rest);
+                Split(rest, count, out _, out Node? right);
+                _root = Merge(left, right);
+                unchecked { _version++; }
             }
 
-            private void Renumber()
+            private static int Size(Node? n) => n == null ? 0 : n.Size;
+
+            private static int Height(Node? n) => n == null ? 0 : n.Height;
+
+            private static Node Update(Node n)
             {
-                unchecked { _version++; }
-                _starts.Clear();
-                int at = 0;
-                foreach (List<Entry> block in _blocks)
+                n.Size = 1 + Size(n.Left) + Size(n.Right);
+                n.Height = 1 + Math.Max(Height(n.Left), Height(n.Right));
+                return n;
+            }
+
+            private static Node Make(Node? left, Node middle, Node? right)
+            {
+                middle.Left = left;
+                middle.Right = right;
+                return Update(middle);
+            }
+
+            private static Node RotateLeft(Node n)
+            {
+                Node r = n.Right!;
+                n.Right = r.Left;
+                r.Left = Update(n);
+                return Update(r);
+            }
+
+            private static Node RotateRight(Node n)
+            {
+                Node l = n.Left!;
+                n.Left = l.Right;
+                l.Right = Update(n);
+                return Update(l);
+            }
+
+            // left's nodes, then middle, then right's, balanced: the taller side is walked down its inner spine to a
+            // subtree as tall as the other side, joined there and rebalanced on the way back (Blelloch, Ferizovic and Sun,
+            // "Just Join for Parallel Ordered Sets"). Costs O(|height difference| + 1).
+            private static Node Join(Node? left, Node middle, Node? right)
+            {
+                if (Height(left) > Height(right) + 1) return JoinRight(left!, middle, right);
+                if (Height(right) > Height(left) + 1) return JoinLeft(left, middle, right!);
+                return Make(left, middle, right);
+            }
+
+            // left is more than one taller than right.
+            private static Node JoinRight(Node left, Node middle, Node? right)
+            {
+                Node? inner = left.Right;
+                if (Height(inner) <= Height(right) + 1)
                 {
-                    _starts.Add(at);
-                    at += block.Count;
+                    Node joined = Make(inner, middle, right);
+                    if (Height(joined) <= Height(left.Left) + 1) return Make(left.Left, left, joined);
+                    left.Right = RotateRight(joined);
+                    return RotateLeft(Update(left));
                 }
+                left.Right = JoinRight(inner!, middle, right);
+                Update(left);
+                return Height(left.Right) <= Height(left.Left) + 1 ? left : RotateLeft(left);
+            }
+
+            // right is more than one taller than left.
+            private static Node JoinLeft(Node? left, Node middle, Node right)
+            {
+                Node? inner = right.Left;
+                if (Height(inner) <= Height(left) + 1)
+                {
+                    Node joined = Make(left, middle, inner);
+                    if (Height(joined) <= Height(right.Right) + 1) return Make(joined, right, right.Right);
+                    right.Left = RotateLeft(joined);
+                    return RotateRight(Update(right));
+                }
+                right.Left = JoinLeft(left, middle, inner!);
+                Update(right);
+                return Height(right.Left) <= Height(right.Right) + 1 ? right : RotateRight(right);
+            }
+
+            // The first k nodes of n into left, the rest into right.
+            private static void Split(Node? n, int k, out Node? left, out Node? right)
+            {
+                if (n == null)
+                {
+                    left = right = null;
+                    return;
+                }
+                Node? l = n.Left, r = n.Right;
+                if (Size(l) < k)
+                {
+                    Split(r, k - Size(l) - 1, out Node? rest, out right);
+                    left = Join(l, n, rest);
+                }
+                else
+                {
+                    Split(l, k, out left, out Node? rest);
+                    right = Join(rest, n, r);
+                }
+            }
+
+            // a's nodes then b's.
+            private static Node? Merge(Node? a, Node? b)
+            {
+                if (a == null) return b;
+                if (b == null) return a;
+                Split(a, a.Size - 1, out Node? rest, out Node? last);
+                return Join(rest, last!, b);
             }
 
             public IEnumerator<Entry> GetEnumerator()
             {
                 int version = _version;
-                foreach (List<Entry> block in _blocks)
-                    foreach (Entry e in block)
-                    {
-                        yield return e;
-                        if (version != _version) throw new InvalidOperationException("The map was changed while its segments were enumerated.");
-                    }
+                var stack = new Stack<Node>();
+                Node? n = _root;
+                while (n != null || stack.Count > 0)
+                {
+                    for (; n != null; n = n.Left) stack.Push(n);
+                    n = stack.Pop();
+                    yield return n.Value;
+                    if (version != _version) throw new InvalidOperationException("The map was changed while its segments were enumerated.");
+                    n = n.Right;
+                }
             }
 
             System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();

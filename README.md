@@ -349,7 +349,7 @@ src/
     Intervals/
       Interval.cs           half-open [start, end) over any comparable key
       IntervalTree.cs       augmented index: intervals containing a point / overlapping a range
-      RangeMap.cs           non-overlapping key-range -> value (splits + coalesces; always minimal; blocked, near-linear inserts)
+      RangeMap.cs           non-overlapping key-range -> value (splits + coalesces; always minimal; AVL tree by position, O(log n) per change)
       RangeSet.cs           union / intersect / difference / complement over intervals
     Net/
       CidrRange.cs          CIDR block (v4/v6): parse, Contains, network/broadcast, count, enumerate
@@ -888,6 +888,7 @@ tests/
       ObjectsReview283Tests.cs (thirteenth pass: dictionaries with different key comparers, DateTimeOffset text with no offset, read-only list)
       ObjectsReview284Tests.cs (fixes from round 283: decimal to double, whole double to decimal, shortest text on every framework, Flatten separator, AttributeCache type filter)
       ObjectsReview285Tests.cs (fourteenth pass: text to double correctly rounded on every framework, date text must write its year, Flatten names running into the separator, Edge<T> equality)
+      ObjectsReview286Tests.cs (fifteenth pass: RangeMap an AVL tree, O(log n) per change for any keys; NULs before trailing white space; a huge exponent after many zeros)
       ObjectsGraphsReview179Tests.cs (round 179: infinite edges in breadth-first search against Dijkstra on unit weights, void and other instance-less types in ExpressionAccessor)
     Identifiers/
       NanoIdTests.cs
