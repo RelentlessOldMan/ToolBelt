@@ -25,8 +25,8 @@ namespace ToolBelt.WinForms
         /// Parses modifiers (Ctrl/Control, Alt, Shift) and one key ("S", "F5", "Delete", "1", "Plus", "PageDown", "/", "-").
         /// "+" and "-" also name the Plus and Minus keys ("Ctrl++", "Ctrl+-"); <see cref="Format"/> writes "Plus" and "Minus".
         /// Throws <see cref="FormatException"/> for anything a menu item would reject, and for keys no keystroke produces even
-        /// where a menu item takes them (mouse buttons, sided modifiers such as LShiftKey, internal codes): such a shortcut never
-        /// fires, so <see cref="Format"/>'s text for it does not parse back.
+        /// where a menu item takes them (mouse buttons, sided modifiers such as LShiftKey, internal and reserved codes such as
+        /// Packet and LineFeed): such a shortcut never fires, so <see cref="Format"/>'s text for it does not parse back.
         /// </summary>
         public static Keys Parse(string text)
         {
@@ -103,6 +103,8 @@ namespace ToolBelt.WinForms
         // Defined Keys members no keystroke produces: the mask of every key code, and codes Windows uses internally.
         private static bool NotAKey(Keys key)
             => key == Keys.KeyCode || key == Keys.Packet || key == Keys.NoName || key == Keys.ProcessKey
+            // LineFeed is VK 0x0A, which Windows reserves: Ctrl+Enter arrives as Return, so "Ctrl+LineFeed" never fired.
+            || key == Keys.LineFeed
             // The sided modifiers: Windows reports them as Shift/Control/Menu with the modifier flag, so "Ctrl+LShiftKey" never fires.
             || key == Keys.LShiftKey || key == Keys.RShiftKey || key == Keys.LControlKey || key == Keys.RControlKey
             || key == Keys.LMenu || key == Keys.RMenu;

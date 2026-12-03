@@ -61,7 +61,6 @@ Status: `suspected` (not yet reproduced), `confirmed` (failing test or probe), `
 | R120-6 | P3 | 17 | suspected | FormState.Apply on an MDI child may place it against the screen rather than the parent's client area. | review r120 |
 | R120-7 | P3 | 17 | suspected | SaveCsv's replace-by-move drops hard links and the target's permissions, and a path like NUL fails. | review r120 |
 | R120-8 | P3 | 17 | suspected | verify.sh's MathChecks timeout may leave the test process running. | review r120 |
-| R120-9 | P3 | 17 | confirmed | The test projects build with 35 warnings (CA1416 platform calls in IO and Docx tests, nullable CS8602/8605/8621/8714), seen once verify.sh's build line showed the count; a full rebuild prints them. | round 120 gates |
 | R122-3 | P3 | 4 | suspected | `RoundToMultiple(0.15, 0.1)` gives 0.1 where `RoundToSignificantDigits` rounds 0.15 to 0.2; whether the multiple's decimal reading is owed was not judged. | review r122 |
 | R123-1 | P3 | 11 | suspected | `Slug.Slugify` with a negative `maxLength` means no limit, where `Truncate`, `MiddleEllipsis` and `TextAlign` reject a negative length; documented only as "if positive". | review r123 |
 | R123-2 | P3 | 11 | suspected | `SnowflakeIdGenerator.NextId` spins for a full second holding its lock when the clock steps back right after a millisecond's 4096 ids, then throws (documented); every other caller blocks meanwhile. | review r123 |

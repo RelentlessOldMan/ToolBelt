@@ -1329,6 +1329,7 @@ tests/
     WinFormsReview155Tests.cs (round 155: hidden rows in a selection, SaveCsv to NUL, streams and links, surrogate delimiters, Apply of an empty state)
     WinFormsReview176Tests.cs (round 176: other buttons during a pan, a zoom by 1, typed text in SetSelectedEnum, AutoSizeColumns on a Fill grid)
     WinFormsReview204Tests.cs (round 204: smooth boundaries at deep zoom, a repeated shortcut modifier)
+    WinFormsReview290Tests.cs (round 290: smooth placement at zoom 1 or below, Ctrl+LineFeed refused)
   ToolBelt.MathChecks/      differential cross-check satellite: grades the from-scratch numerics
                             (FFT, distributions, special functions, hypothesis tests, linear algebra,
                             fits, root-finding, statistics)

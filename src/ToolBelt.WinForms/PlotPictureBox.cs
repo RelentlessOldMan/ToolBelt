@@ -241,7 +241,7 @@ namespace ToolBelt.WinForms
             if (_smooth && Zoom > 1) { DrawBicubic(g, image, e.ClipRectangle, x, y, Zoom); return; }
             if (Math.Max(Math.Max(Math.Abs(x), Math.Abs(y)), Math.Max(Math.Abs(x + w), Math.Abs(y + h))) <= SafeCoordinate)
             {
-                if (_smooth) DrawSmooth(g, image, new RectangleF((float)x, (float)y, (float)w, (float)h), new RectangleF(0, 0, image.Width, image.Height));
+                if (_smooth) DrawSmooth(g, image, x, y, w, h, 0, 0, image.Width, image.Height);
                 else g.DrawImage(image, new RectangleF((float)x, (float)y, (float)w, (float)h));
                 return;
             }
@@ -257,7 +257,7 @@ namespace ToolBelt.WinForms
             {
                 var dest = new RectangleF((float)dx, (float)dy, (float)(dr - dx), (float)(db - dy));
                 var src = new RectangleF(c0, r0, c1 - c0, r1 - r0);
-                if (_smooth) DrawSmooth(g, image, dest, src);
+                if (_smooth) DrawSmooth(g, image, dx, dy, dr - dx, db - dy, c0, r0, c1 - c0, r1 - r0);
                 else g.DrawImage(image, dest, src, GraphicsUnit.Pixel);
                 return;
             }
@@ -281,11 +281,16 @@ namespace ToolBelt.WinForms
 
         // Bicubic sampling reaches past the image's edge; the default wrap mode reads transparent black there, which faded
         // a magnified image's border. Mirroring the edge pixels keeps it solid.
-        private static void DrawSmooth(Graphics g, Image image, RectangleF dest, RectangleF src)
+        // GDI+ moves a fractional destination to a whole pixel (an offset of 5.4 was drawn at 4.6, up to 0.9 px off
+        // ContentToView) but keeps a fractional source, so the destination is widened to whole pixels and the source with it.
+        private static void DrawSmooth(Graphics g, Image image, double x, double y, double w, double h, double sx, double sy, double sw, double sh)
         {
+            double zx = w / sw, zy = h / sh;
+            double l = Math.Floor(x), t = Math.Floor(y), r = Math.Ceiling(x + w), b = Math.Ceiling(y + h);
+            var src = new RectangleF((float)(sx + (l - x) / zx), (float)(sy + (t - y) / zy), (float)((r - l) / zx), (float)((b - t) / zy));
             using var attributes = new ImageAttributes();
             attributes.SetWrapMode(WrapMode.TileFlipXY);
-            var corners = new[] { dest.Location, new PointF(dest.Right, dest.Top), new PointF(dest.Left, dest.Bottom) };
+            var corners = new[] { new PointF((float)l, (float)t), new PointF((float)r, (float)t), new PointF((float)l, (float)b) };
             g.DrawImage(image, corners, src, GraphicsUnit.Pixel, attributes);
         }
 
