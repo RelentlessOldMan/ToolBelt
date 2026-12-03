@@ -154,7 +154,7 @@ namespace ToolBelt.Visualization
         /// <summary>
         /// Estimates the rendered width of <paramref name="text"/> in a Helvetica/Arial-like sans-serif at
         /// <paramref name="fontSize"/>, from the standard Helvetica advance widths for printable ASCII. Non-ASCII
-        /// letters use an average width, East Asian wide characters and emoji a full em (an emoji joined by U+200D, or a
+        /// letters use an average width, East Asian wide and fullwidth characters (Unicode 15.0 East_Asian_Width W or F) and emoji (by default or after U+FE0F) a full em (an emoji joined by U+200D, or a
         /// flag's pair of regional indicators, counts once), and combining marks, joiners, variation selectors and line breaks (including U+2028 and U+2029) zero
         /// (classed by Unicode 15.0 on every framework, so the estimate is the same everywhere). Bold is approximated by a uniform widening. An estimate for layout (centering, right-aligning, avoiding overlap)
         /// — the real width depends on the viewer's font, so leave a little slack.
@@ -207,9 +207,13 @@ namespace ToolBelt.Visualization
                     bool indicator = cp >= 0x1F1E6 && cp <= 0x1F1FF, second = indicator && flagHalf;
                     flagHalf = indicator && !flagHalf;
                     bool zero = joined || second || (cp >= 0x1F3FB && cp <= 0x1F3FF) || IsZeroWidth(cp);
-                    units += zero ? 0 : IsWideAstral(cp) ? 1000 : 556;
+                    // A regional indicator is East_Asian_Width N but drawn as an emoji: alone, or as a flag, an em.
+                    int wide = zero ? 0 : IsWideAstral(cp) || indicator ? 1000 : 556;
+                    units += wide;
                     joined = false;
-                    last = 0;
+                    // A pictograph shown as text by default (the thermometer U+1F321) takes the emoji form, an em, after
+                    // U+FE0F, as a symbol in the Basic Multilingual Plane does.
+                    last = wide == 556 && cp >= 0x1F000 && cp <= 0x1FAFF ? wide : 0;
                     i++;
                     continue;
                 }
@@ -359,35 +363,35 @@ namespace ToolBelt.Visualization
             0xFDCF, 0xFDCF, 0xFDFD, 0xFDFF, 0xFFE4, 0xFFE4, 0xFFE8, 0xFFE8, 0xFFED, 0xFFEE, 0xFFFC, 0xFFFD,
         };
 
-        private static readonly int[] WideSymbolRanges =
+        // Unicode 15.0 East_Asian_Width W or F (inclusive pairs), unassigned code points between two wide ones bridged, and
+        // the supplementary ideographic planes to U+3FFFD, where unassigned code points default to W. Whole blocks were
+        // counted before: the small form variants (U+FE50–FE6B) measured 556, and the Yijing hexagrams, U+303F, mahjong
+        // tiles, dominoes, chess pieces and alchemical symbols an em, though none of those is wide.
+        private static readonly int[] WideRanges =
         {
-            0x231A, 0x231B, 0x2329, 0x232A, 0x23E9, 0x23EC, 0x23F0, 0x23F0, 0x23F3, 0x23F3, 0x25FD, 0x25FE,
-            0x2614, 0x2615, 0x2648, 0x2653, 0x267F, 0x267F, 0x2693, 0x2693, 0x26A1, 0x26A1, 0x26AA, 0x26AB,
-            0x26BD, 0x26BE, 0x26C4, 0x26C5, 0x26CE, 0x26CE, 0x26D4, 0x26D4, 0x26EA, 0x26EA, 0x26F2, 0x26F3,
-            0x26F5, 0x26F5, 0x26FA, 0x26FA, 0x26FD, 0x26FD, 0x2705, 0x2705, 0x270A, 0x270B, 0x2728, 0x2728,
-            0x274C, 0x274C, 0x274E, 0x274E, 0x2753, 0x2755, 0x2757, 0x2757, 0x2795, 0x2797, 0x27B0, 0x27B0,
-            0x27BF, 0x27BF, 0x2B1B, 0x2B1C, 0x2B50, 0x2B50, 0x2B55, 0x2B55,
+            0x1100, 0x115F, 0x231A, 0x231B, 0x2329, 0x232A, 0x23E9, 0x23EC, 0x23F0, 0x23F0, 0x23F3, 0x23F3,
+            0x25FD, 0x25FE, 0x2614, 0x2615, 0x2648, 0x2653, 0x267F, 0x267F, 0x2693, 0x2693, 0x26A1, 0x26A1,
+            0x26AA, 0x26AB, 0x26BD, 0x26BE, 0x26C4, 0x26C5, 0x26CE, 0x26CE, 0x26D4, 0x26D4, 0x26EA, 0x26EA,
+            0x26F2, 0x26F3, 0x26F5, 0x26F5, 0x26FA, 0x26FA, 0x26FD, 0x26FD, 0x2705, 0x2705, 0x270A, 0x270B,
+            0x2728, 0x2728, 0x274C, 0x274C, 0x274E, 0x274E, 0x2753, 0x2755, 0x2757, 0x2757, 0x2795, 0x2797,
+            0x27B0, 0x27B0, 0x27BF, 0x27BF, 0x2B1B, 0x2B1C, 0x2B50, 0x2B50, 0x2B55, 0x2B55, 0x2E80, 0x303E,
+            0x3041, 0x3247, 0x3250, 0x4DBF, 0x4E00, 0xA4C6, 0xA960, 0xA97C, 0xAC00, 0xD7A3, 0xF900, 0xFAD9,
+            0xFE10, 0xFE19, 0xFE30, 0xFE6B, 0xFF01, 0xFF60, 0xFFE0, 0xFFE6,
         };
 
-        // East Asian wide outside the Basic Multilingual Plane, by block: Tangut, Khitan, kana supplements and Nushu; the
-        // emoji and pictograph planes from Mahjong tiles to Symbols and Pictographs Extended-A; CJK extensions B onward.
-        private static bool IsWideAstral(int cp)
-            => (cp >= 0x16FE0 && cp <= 0x1B2FF) || (cp >= 0x1F000 && cp <= 0x1FAFF) || (cp >= 0x20000 && cp <= 0x3FFFD);
+        private static readonly int[] WideAstralRanges =
+        {
+            0x16FE0, 0x1B2FB, 0x1F004, 0x1F004, 0x1F0CF, 0x1F0CF, 0x1F18E, 0x1F18E, 0x1F191, 0x1F19A, 0x1F200, 0x1F320,
+            0x1F32D, 0x1F335, 0x1F337, 0x1F37C, 0x1F37E, 0x1F393, 0x1F3A0, 0x1F3CA, 0x1F3CF, 0x1F3D3, 0x1F3E0, 0x1F3F0,
+            0x1F3F4, 0x1F3F4, 0x1F3F8, 0x1F43E, 0x1F440, 0x1F440, 0x1F442, 0x1F4FC, 0x1F4FF, 0x1F53D, 0x1F54B, 0x1F54E,
+            0x1F550, 0x1F567, 0x1F57A, 0x1F57A, 0x1F595, 0x1F596, 0x1F5A4, 0x1F5A4, 0x1F5FB, 0x1F64F, 0x1F680, 0x1F6C5,
+            0x1F6CC, 0x1F6CC, 0x1F6D0, 0x1F6D2, 0x1F6D5, 0x1F6DF, 0x1F6EB, 0x1F6EC, 0x1F6F4, 0x1F6FC, 0x1F7E0, 0x1F7F0,
+            0x1F90C, 0x1F93A, 0x1F93C, 0x1F945, 0x1F947, 0x1F9FF, 0x1FA70, 0x1FAF8, 0x20000, 0x3FFFD,
+        };
 
-        // East Asian wide in the Basic Multilingual Plane, by block, and the wide emoji among the symbols (Unicode 15.0
-        // East_Asian_Width W): the watch, the hourglasses, the zodiac, the high-voltage sign, the check mark, the star and
-        // the rest measured 556, though the docs give emoji an em.
-        private static bool IsWide(char ch)
-            => (ch >= 'ᄀ' && ch <= 'ᅟ')    // Hangul Jamo
-            || (ch >= '\u2300' && ch <= '\u2BFF' && InRanges(WideSymbolRanges, ch))
-            || (ch >= '\uA960' && ch <= '\uA97C')    // Hangul Jamo Extended-A
-            || (ch >= '\uFE10' && ch <= '\uFE19')    // vertical forms
-            || (ch >= '⺀' && ch <= '꓏')    // CJK radicals .. Yi
-            || (ch >= '가' && ch <= '힣')    // Hangul syllables
-            || (ch >= '豈' && ch <= '﫿')    // CJK compatibility ideographs
-            || (ch >= '︰' && ch <= '﹏')    // CJK compatibility forms
-            || (ch >= '＀' && ch <= '｠')    // fullwidth forms
-            || (ch >= '￠' && ch <= '￦');
+        private static bool IsWideAstral(int cp) => InRanges(WideAstralRanges, cp);
+
+        private static bool IsWide(char ch) => InRanges(WideRanges, ch);
 
         // Helvetica advance widths (1/1000 em) for U+0020..U+007E, from the standard font metrics.
         private static readonly int[] HelveticaWidths =

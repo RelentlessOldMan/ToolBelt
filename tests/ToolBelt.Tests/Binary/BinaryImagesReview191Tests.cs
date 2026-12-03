@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using ToolBelt.Tests.Framework;
 using ToolBelt.Visualization;
 
@@ -12,8 +13,9 @@ namespace ToolBelt.Tests.Binary
         private static double Width(string s) => SvgUtils.EstimateTextWidth(s, 1000);
 
         // Every astral character that is not zero width counted a full em, so a math-bold A (U+1D400) or a Deseret letter
-        // (U+10400) measured 1000 where the docs give non-ASCII letters the average, 556. Graded over random astral code
-        // points against the block rule: wide (emoji and pictographs, CJK extensions, kana, Tangut) an em, else 556.
+        // (U+10400) measured 1000 where the docs give non-ASCII letters the average, 556. Graded over random assigned astral
+        // code points: an em if East Asian wide (round 291's list; the whole-block rule here made mahjong tiles and
+        // alchemical symbols an em), else 556.
         public void EstimateTextWidth_AstralLetters_TakeTheAverageWidth()
         {
             Check.Equal(556.0, Width(char.ConvertFromUtf32(0x1D400)), "math bold A");
@@ -28,9 +30,11 @@ namespace ToolBelt.Tests.Binary
             {
                 int cp = 0x10000 + rng.Next(0x30000);
                 // Zero-width marks and tags, regional indicators (paired) and skin tones have their own rules.
-                double alone = Width(char.ConvertFromUtf32(cp));
+                string s = char.ConvertFromUtf32(cp);
+                double alone = Width(s);
                 if (alone == 0 || (cp >= 0x1F1E6 && cp <= 0x1F1FF) || (cp >= 0x1F3FB && cp <= 0x1F3FF)) continue;
-                bool isWide = (cp >= 0x16FE0 && cp <= 0x1B2FF) || (cp >= 0x1F000 && cp <= 0x1FAFF) || (cp >= 0x20000 && cp <= 0x3FFFD);
+                if (CharUnicodeInfo.GetUnicodeCategory(s, 0) == UnicodeCategory.OtherNotAssigned) continue;
+                bool isWide = BinaryImagesReview291Tests.IsWide(cp);
                 Check.Equal(isWide ? 1000.0 : 556.0, alone, "U+" + cp.ToString("X"));
                 if (isWide) wide++; else letters++;
             }
