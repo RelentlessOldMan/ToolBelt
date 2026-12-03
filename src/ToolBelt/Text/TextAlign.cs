@@ -123,24 +123,28 @@ namespace ToolBelt.Text
         // The text without the U+FE0Fs that have no base: those at the start, or after only escape sequences that hold no
         // control character (WidthAt looks past those). All of them: dropping only the first left the next to join the
         // pad ("\uFE0F\uFE0F" fitted to 1 with '█' measured 2).
+        // Built once: removing each run in place was quadratic, and escapes alternating with U+FE0Fs took 89 s to pad at a
+        // million characters.
         private static string DropLeadingSelector(string text)
         {
-            int k = 0;
+            StringBuilder? kept = null;
+            int k = 0, from = 0;
             while (k < text.Length)
             {
                 if (text[k] == '\uFE0F')
                 {
                     int run = k;
                     while (run < text.Length && text[run] == '\uFE0F') run++;
-                    text = text.Remove(k, run - k);
+                    (kept ??= new StringBuilder(text.Length)).Append(text, from, k - from);
+                    k = from = run;
                     continue;
                 }
                 if (text[k] != '\u001b') break;
                 int end = SkipEscape(text, k);
-                if (HoldsControl(text, k, end)) return text;
+                if (HoldsControl(text, k, end)) break;
                 k = end + 1;
             }
-            return text;
+            return kept is null ? text : kept.Append(text, from, text.Length - from).ToString();
         }
 
         private static void ValidateEllipsis(string ellipsis)
