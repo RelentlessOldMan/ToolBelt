@@ -37,8 +37,9 @@ namespace ToolBelt.Windows
     /// Creates and reads Windows shell shortcuts (<c>.lnk</c>) through the shell's <c>IShellLink</c> COM
     /// interface — no WScript / third-party dependency. <see cref="Create"/> writes a shortcut file;
     /// <see cref="Read"/> parses one back into a <see cref="ShortcutInfo"/>. The shell stores at most 259 characters
-    /// of target path, 1,023 of arguments and 260 of each other field (longer values come back truncated or garbled), so
-    /// <see cref="Create"/> rejects anything longer; the shortcut file's own full path is limited to 259 characters too.
+    /// of target path, 1,023 of arguments and 260 of each other field, so <see cref="Create"/> rejects anything longer;
+    /// the shortcut file's own full path is limited to 259 characters too. <see cref="Read"/> gives a longer field from
+    /// another tool's file as the shell does, cut to 260 characters (arguments whole), and the fields after it whole.
     /// Paths must not be empty or blank, and no value may contain a NUL (the shell
     /// ends each one there).
     /// </summary>
@@ -208,7 +209,13 @@ namespace ToolBelt.Windows
                 // The shell resolves an "@file,-id" string in the arguments, working directory and icon location too:
                 // arguments "@response.rsp" threw a bare COMException (E_FAIL) out of Read, and such an icon path read back
                 // as "". A stored field starting with '@' is returned as stored, as the description is.
-                string? AsStored(int field) => stored[field] is StoredString f && f.Text.StartsWith('@') ? f.Text : null;
+                // The shell reads at most 260 characters of the description, relative path and working directory and reads
+                // on from there, mid-field: a 261-character description gave arguments "\u0004ARGS\u000BC:\ICON.ico" (the
+                // next fields' counts as text) and no icon. After such a field every field is taken as stored.
+                bool shifted = false;
+                for (int field = 0; field < StoredArguments; field++) if (stored[field] is StoredString f && f.Length > MaxPath) shifted = true;
+                string? AsStored(int field) =>
+                    stored[field] is StoredString f && (shifted || f.Text.StartsWith('@')) ? Cut(f.Text, field) : null;
 
                 buffer = new StringBuilder(size);
                 string args = AsStored(StoredArguments) ?? Get(() => link.GetArguments(buffer, buffer.Capacity));
@@ -226,7 +233,9 @@ namespace ToolBelt.Windows
                 // other field kept it.
                 // And an ANSI one starting with '@' as the other fields: the shell resolved it there, so
                 // "@%SystemRoot%\system32\shell32.dll,-21769" read back as "Desktop" from an ANSI file only.
-                else if (name.Unicode || name.Text.StartsWith('@')) description = name.Text;
+                // Cut where the shell cuts it: a 261-character Unicode description read back whole, where the shell (and the
+                // same file in ANSI) gave 260, and Create refused it.
+                else if (name.Unicode || name.Text.StartsWith('@')) description = Cut(name.Text, StoredName);
                 else
                 {
                     buffer = new StringBuilder(size);
@@ -252,12 +261,20 @@ namespace ToolBelt.Windows
             public StoredString(byte[] bytes, bool unicode) { Bytes = bytes; Unicode = unicode; }
             public byte[] Bytes { get; }
             public bool Unicode { get; }
+            // In characters, as the file counts them.
+            public int Length => Unicode ? Bytes.Length / 2 : Bytes.Length;
             // The stored code units as they are (Encoding.Unicode turned a lone surrogate into U+FFFD). ANSI text in the
             // ANSI code page, as the shell reads every other field: Latin-1 read byte 0x80 as U+0080 where the shell gives €.
             // Up to the first NUL, where the shell ends each field: the stored ones kept it ("Da\0b" beside arguments "Ar"
             // from the same file), and Create refused what Read gave back.
             public string Text { get { string t = Unicode ? new string(MemoryMarshal.Cast<byte, char>(Bytes)) : Ansi(Bytes); int nul = t.IndexOf('\0'); return nul < 0 ? t : t.Substring(0, nul); } }
         }
+
+        // A stored field as the shell gives it: at most 260 characters, but for the arguments (an icon location of 418
+        // starting with '@' read back whole, where the same one without it came back as its first 260, and Create refused
+        // it).
+        private static string Cut(string text, int field) =>
+            field != StoredArguments && text.Length > MaxPath ? text.Substring(0, MaxPath) : text;
 
         // StringData fields in file order ([MS-SHLLINK] 2.4), indexes into IsWhole's stored strings.
         private const int StoredName = 0, StoredWorkingDirectory = 2, StoredArguments = 3, StoredIconLocation = 4;
