@@ -432,7 +432,8 @@ namespace ToolBelt.Objects
 
         private static List<Step> Parse(string path)
         {
-            if (string.IsNullOrEmpty(path)) throw new ArgumentException("Path must not be empty.", nameof(path));
+            if (path is null) throw new ArgumentNullException(nameof(path));
+            if (path.Length == 0) throw new ArgumentException("Path must not be empty.", nameof(path));
 
             var steps = new List<Step>();
             int i = 0;

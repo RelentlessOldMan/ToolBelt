@@ -254,6 +254,11 @@ namespace ToolBelt.Objects
                 object numeric = value is Enum ? Convert.ChangeType(value, Enum.GetUnderlyingType(value.GetType()), CultureInfo.InvariantCulture) : value;
                 if ((underlying == typeof(double) || underlying == typeof(float)) && !IntegerFits(numeric, underlying))
                     return Fail(targetType, out result);
+                // ChangeType made every nonzero number true (2.5, 7 and NaN among them): only 0 and 1 name a bool.
+                if (underlying == typeof(bool) && !(numeric is bool) && IsNumeric(numeric.GetType())
+                    && !(numeric is double nd ? nd == 0 || nd == 1 : numeric is float nf ? nf == 0 || nf == 1
+                         : Convert.ToDecimal(numeric, CultureInfo.InvariantCulture) is decimal nm && (nm == 0 || nm == 1)))
+                    return Fail(targetType, out result);
                 if (value is string str && ParseSpecial(str, underlying, out result)) return true;
                 // A floating target parses without thousands separators: the invariant "1,5" was 15, not a failure.
                 if (value is string text && (underlying == typeof(double) || underlying == typeof(float) || underlying == typeof(decimal)))

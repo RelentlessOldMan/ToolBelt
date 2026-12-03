@@ -8,10 +8,19 @@ namespace ToolBelt.Objects
     /// <summary>Options controlling structural equality and diffing.</summary>
     public sealed class ObjectComparisonOptions
     {
-        /// <summary>Absolute tolerance for comparing two <see cref="double"/> or two <see cref="float"/> values. Default 0
-        /// (exact). Values of different types are never equal (a double and a float included), and decimals compare
-        /// exactly.</summary>
-        public double FloatTolerance { get; set; }
+        /// <summary>Absolute tolerance for comparing two <see cref="double"/> or two <see cref="float"/> values: the exact
+        /// difference must be at most this. Default 0 (exact); an infinity accepts any two values but NaN and a number.
+        /// Values of different types are never equal (a double and a float included), and decimals compare exactly.</summary>
+        /// <exception cref="ArgumentOutOfRangeException">The value is negative or NaN.</exception>
+        public double FloatTolerance
+        {
+            get => _floatTolerance;
+            // A NaN or negative tolerance meant exact, unsaid.
+            set => _floatTolerance = value >= 0 ? value
+                : throw new ArgumentOutOfRangeException(nameof(value), value, "The tolerance must be zero or more.");
+        }
+
+        private double _floatTolerance;
 
         /// <summary>Also compare public instance fields, not just properties. Default false.</summary>
         public bool IncludeFields { get; set; }
@@ -139,10 +148,21 @@ namespace ToolBelt.Objects
             if (opt.FloatTolerance > 0)
             {
                 // Equals first: infinities and NaN equal themselves, but their difference is NaN.
-                if (a is double da && b is double db) return da.Equals(db) || Math.Abs(da - db) <= opt.FloatTolerance;
-                if (a is float fa && b is float fb) return fa.Equals(fb) || Math.Abs(fa - fb) <= opt.FloatTolerance;
+                if (a is double da && b is double db) return da.Equals(db) || Within(da, db, opt.FloatTolerance);
+                // In double: float.MaxValue - -float.MaxValue overflows a float.
+                if (a is float fa && b is float fb) return fa.Equals(fb) || Within(fa, fb, opt.FloatTolerance);
             }
             return ObjectMembers.ValueEquals(a, b);
+        }
+
+        // Whether the exact |a - b| is at most tol. The rounded difference can land on the tolerance from above (1e17 and
+        // -3 within 1e17), so a tie is settled by the rounding error, which TwoSum gives exactly.
+        private static bool Within(double a, double b, double tol)
+        {
+            double d = a - b, e = Math.Abs(d);
+            if (e != tol || double.IsInfinity(e)) return e <= tol;
+            double bb = d - a, err = (a - (d - bb)) + (-b - bb);
+            return d > 0 ? err <= 0 : err >= 0;
         }
     }
 }
