@@ -149,8 +149,8 @@ namespace ToolBelt.Objects
 
         /// <summary>
         /// Attempts to convert <paramref name="value"/> to <paramref name="targetType"/>, with no exception on failure. Text
-        /// parses with the invariant culture, including to Guid, TimeSpan, DateTimeOffset, Version and Uri, and those types
-        /// (like any formattable value) convert to text. A number converts to an enum only if it fits the enum's underlying
+        /// parses with the invariant culture, including to Guid, TimeSpan, DateTimeOffset (text with no offset is UTC), Version
+        /// and Uri, and those types (like any formattable value) convert to text. A number converts to an enum only if it fits the enum's underlying
         /// type, and text converts to a floating type only if it is in range (or is an infinity). Conversions do not lose
         /// information silently: a fractional number does not convert to an integer type (2.5 is not rounded to 2), a finite
         /// double beyond float's range does not become an infinity, a nonzero number (or text) does not underflow to zero,
@@ -474,7 +474,8 @@ namespace ToolBelt.Objects
             // DateTime's own "O" text did not convert back to it.
             else if (type == typeof(DateTime)) result = DateTime.Parse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
             else if (type == typeof(TimeSpan)) result = TimeSpan.Parse(text, CultureInfo.InvariantCulture);
-            else if (type == typeof(DateTimeOffset)) result = DateTimeOffset.Parse(text, CultureInfo.InvariantCulture);
+            // Text with no offset took the machine's own, so the same text gave a different instant on each machine.
+            else if (type == typeof(DateTimeOffset)) result = DateTimeOffset.Parse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal);
             else if (type == typeof(Version)) result = Version.Parse(text);
             else if (type == typeof(Uri)) result = new Uri(text, UriKind.RelativeOrAbsolute);
             return result != null;

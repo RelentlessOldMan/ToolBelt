@@ -274,6 +274,11 @@ namespace ToolBelt.Objects
                     {
                         throw new ArgumentException($"The value does not fit the elements of {target.GetType().Name} (path '{fullPath}').", nameof(value), ex);
                     }
+                    // A read-only list threw a bare NotSupportedException that named no segment, unlike a read-only dictionary.
+                    catch (NotSupportedException ex)
+                    {
+                        throw new ArgumentException($"Segment '[{_token}]' is a read-only list (path '{fullPath}').", "path", ex);
+                    }
                     return;
                 }
                 throw new ArgumentException($"Segment '[{_token}]' requires a list, a one-dimensional array or a dictionary, got {target.GetType().Name} (path '{fullPath}').", "path");

@@ -165,16 +165,24 @@ namespace ToolBelt.Objects
 
             if (na is IDictionary da && nb is IDictionary db)
             {
-                var keys = new List<object>();
-                foreach (var k in da.Keys) keys.Add(k);
-                foreach (var k in db.Keys) if (!da.Contains(k)) keys.Add(k);
-
-                foreach (var key in keys)
+                // A key either comparer finds is paired, but with different comparers a's can find b's key A while b's
+                // cannot find a's key a: a was reported removed and A never added. When one side finds more keys than the
+                // other, its extra finds (keys the other side did not find as they are) are reported unpaired.
+                var foundInB = new HashSet<object>();
+                var foundInA = new HashSet<object>();
+                foreach (var k in da.Keys) if (db.Contains(k)) foundInB.Add(k);
+                foreach (var k in db.Keys) if (da.Contains(k)) foundInA.Add(k);
+                foreach (var key in da.Keys)
                 {
                     var p = new PathNode(path, ObjectMembers.KeyText(key), indexed: true);
-                    bool inA = da.Contains(key), inB = db.Contains(key);
-                    if (inA && inB) output.Add(new Frame { Kind = Kind.Visit, Path = p, A = da[key], B = db[key], Trail = ObjectMembers.Trail.Pair(trail, da[key], ObjectMembers.Origin.Stable, db[key], ObjectMembers.Origin.Stable) });
-                    else output.Add(Report(p, inA ? da[key] : null, inB ? db[key] : null));
+                    bool paired = foundInB.Contains(key) && (foundInB.Count <= foundInA.Count || foundInA.Contains(key));
+                    if (paired) output.Add(new Frame { Kind = Kind.Visit, Path = p, A = da[key], B = db[key], Trail = ObjectMembers.Trail.Pair(trail, da[key], ObjectMembers.Origin.Stable, db[key], ObjectMembers.Origin.Stable) });
+                    else output.Add(Report(p, da[key], null));
+                }
+                foreach (var key in db.Keys)
+                {
+                    bool paired = foundInA.Contains(key) && (foundInA.Count <= foundInB.Count || foundInB.Contains(key));
+                    if (!paired) output.Add(Report(new PathNode(path, ObjectMembers.KeyText(key), indexed: true), null, db[key]));
                 }
             }
             else if (ObjectMembers.SetEquals(na, nb) is bool setsEqual)
