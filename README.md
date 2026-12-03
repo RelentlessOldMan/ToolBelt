@@ -890,6 +890,7 @@ tests/
       ObjectsReview285Tests.cs (fourteenth pass: text to double correctly rounded on every framework, date text must write its year, Flatten names running into the separator, Edge<T> equality)
       ObjectsReview286Tests.cs (fifteenth pass: RangeMap an AVL tree, O(log n) per change for any keys; NULs before trailing white space; a huge exponent after many zeros)
       ObjectsReview287Tests.cs (sixteenth pass: FloatTolerance on System.Numerics values; object-keyed paths read back; Set through a held box)
+      ObjectsReview288Tests.cs (seventeenth pass: a path names the key written as it; Vector<T> tolerance; NaN components on .NET Framework; an exact spanning-tree total; one read of a settable holder)
       ObjectsGraphsReview179Tests.cs (round 179: infinite edges in breadth-first search against Dijkstra on unit weights, void and other instance-less types in ExpressionAccessor)
     Identifiers/
       NanoIdTests.cs

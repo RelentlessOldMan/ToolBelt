@@ -10,7 +10,8 @@ namespace ToolBelt.Objects
     public sealed class ObjectComparisonOptions
     {
         /// <summary>Absolute tolerance for comparing two <see cref="double"/> or two <see cref="float"/> values, and the
-        /// components of two System.Numerics vectors or Complex values (Matrix4x4, Matrix3x2 and Quaternion compare by their
+        /// components of two System.Numerics vectors (Vector2, Vector3, Vector4, Vector&lt;float&gt; and Vector&lt;double&gt;) or
+        /// Complex values, which compare by component even at 0 (a NaN component equals a NaN on every framework) (Matrix4x4, Matrix3x2 and Quaternion compare by their
         /// float fields, not their computed properties): the exact difference must be at most this. Default 0 (exact); an infinity accepts any two values but NaN and a number.
         /// Values of different types are never equal (a double and a float included), and decimals compare exactly.</summary>
         /// <exception cref="ArgumentOutOfRangeException">The value is negative or NaN.</exception>
@@ -155,16 +156,30 @@ namespace ToolBelt.Objects
                 if (a is double da && b is double db) return da.Equals(db) || Within(da, db, opt.FloatTolerance);
                 // In double: float.MaxValue - -float.MaxValue overflows a float.
                 if (a is float fa && b is float fb) return fa.Equals(fb) || Within(fa, fb, opt.FloatTolerance);
-                // Leaves made of floats or doubles take the tolerance by component (they were compared exactly).
-                if (a.GetType() == b.GetType() && IsNumericsVector(a.GetType()))
-                {
-                    foreach (FieldInfo f in a.GetType().GetFields(BindingFlags.Public | BindingFlags.Instance))
-                        if (!Near((float)f.GetValue(a)!, (float)f.GetValue(b)!, opt)) return false;
-                    return true;
-                }
-                if (a is System.Numerics.Complex ca && b is System.Numerics.Complex cb)
-                    return Near(ca.Real, cb.Real, opt) && Near(ca.Imaginary, cb.Imaginary, opt);
             }
+            // Leaves made of floats or doubles take the tolerance by component (they were compared exactly), and compare by
+            // each component's Equals without one: .NET Framework's Vector2 and Complex use ==, so NaN differed from NaN.
+            if (a.GetType() == b.GetType() && IsNumericsVector(a.GetType()))
+            {
+                foreach (FieldInfo f in a.GetType().GetFields(BindingFlags.Public | BindingFlags.Instance))
+                    if (!Near((float)f.GetValue(a)!, (float)f.GetValue(b)!, opt)) return false;
+                return true;
+            }
+            if (a.GetType() == b.GetType() && IsGenericVector(a.GetType()))
+            {
+                Type t = a.GetType();
+                int count = (int)t.GetProperty("Count", BindingFlags.Public | BindingFlags.Static)!.GetValue(null)!;
+                MethodInfo item = t.GetMethod("get_Item", new[] { typeof(int) })!;
+                for (int i = 0; i < count; i++)
+                {
+                    object[] at = { i };
+                    if (!Near(Convert.ToDouble(item.Invoke(a, at)!, System.Globalization.CultureInfo.InvariantCulture),
+                              Convert.ToDouble(item.Invoke(b, at)!, System.Globalization.CultureInfo.InvariantCulture), opt)) return false;
+                }
+                return true;
+            }
+            if (a is System.Numerics.Complex ca && b is System.Numerics.Complex cb)
+                return Near(ca.Real, cb.Real, opt) && Near(ca.Imaginary, cb.Imaginary, opt);
             return ObjectMembers.ValueEquals(a, b);
         }
 
@@ -172,6 +187,11 @@ namespace ToolBelt.Objects
 
         // System.Numerics.Vector2, Vector3 and Vector4, whose public fields are floats. Named, not referenced: on
         // netstandard2.0 they come from a package, not the BCL.
+        // System.Numerics.Vector<float> and Vector<double>, read by their indexer (their fields are private).
+        private static bool IsGenericVector(Type type)
+            => type.IsValueType && type.IsGenericType && type.GetGenericTypeDefinition().FullName == "System.Numerics.Vector`1"
+            && (type.GetGenericArguments()[0] == typeof(float) || type.GetGenericArguments()[0] == typeof(double));
+
         private static bool IsNumericsVector(Type type)
             => type.IsValueType && type.Namespace == "System.Numerics" && !type.IsGenericType
             && (type.Name == "Vector2" || type.Name == "Vector3" || type.Name == "Vector4");

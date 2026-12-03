@@ -229,13 +229,13 @@ namespace ToolBelt.Tests.Objects
             Check.Equal(a.H.Count, Keys().Length, "no keys added to the Hashtable");
         }
 
-        // A string key that is the token still wins; a token naming two keys (an int 1 and a long 1) is an error, and one
-        // naming none adds the string key, as before.
+        // A token naming two keys (an int 1 and a long 1; since round 288 also the int 1 and the string "1") is an error,
+        // and one naming none adds the string key, as before.
         public void PropertyPath_ObjectKeyed_StringFirstAmbiguousIsError()
         {
             var h = new Holder();
             h.D[1] = 10; h.D["1"] = 20;
-            Check.Equal(20, PropertyPath.Get(h, "D[1]"), "the string key");
+            Check.Throws<ArgumentException>(() => PropertyPath.Get(h, "D[1]"));
             var g = new Holder();
             g.D[1] = 10; g.D[1L] = 11;
             var ex = Check.Throws<ArgumentException>(() => PropertyPath.Get(g, "D[1]"));

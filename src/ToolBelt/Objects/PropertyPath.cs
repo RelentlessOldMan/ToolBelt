@@ -24,11 +24,11 @@ namespace ToolBelt.Objects
     /// only <c>IDictionary&lt;K, V&gt;</c> or <c>IReadOnlyDictionary&lt;K, V&gt;</c> (ExpandoObject) is indexed like any
     /// dictionary. A key converts to the dictionary's key type with the invariant culture and no thousands separators:
     /// numbers, enums, Guid, char, bool, DateTime and DateTimeOffset (any invariant form, including round-trip "O"),
-    /// TimeSpan, Version and Uri. In a dictionary keyed by object, a token that is not a string key names the one key of
-    /// another type that reads back as it (an enum by its name), so a path PropertyDiff writes for the int key 1 ("[1]")
-    /// reads back; two such keys (an int 1 and a long 1) throw <see cref="ArgumentException"/>, and none means the string
-    /// key. A struct reached through an object- or interface-typed member that holds its box is changed in that box, with
-    /// nothing to write back. An array whose lower bound is not 0 is indexed from its lower bound. A name that a
+    /// TimeSpan, Version and Uri. In a dictionary keyed by object, an interface or an abstract type, the token names the
+    /// one key written as it, as PropertyDiff writes keys (the int 1 as "1", a string as itself), which costs a pass over
+    /// the keys; two keys written alike (the int 1 and the string "1") throw <see cref="ArgumentException"/>, and none
+    /// means a new string key. A struct reached through a get-only object- or interface-typed property that holds its box
+    /// is changed in that box, which a second read of the property tells; a settable one is given the box back. An array whose lower bound is not 0 is indexed from its lower bound. A name that a
     /// public field hides (a <c>new</c> field over a base property) is not a property. An empty segment ("A..B", ".A",
     /// "A.") is an error. An exception thrown by a list's or dictionary's own indexer propagates as itself, as a getter's
     /// does. A value that does not fit an array's element type throws <see cref="ArgumentException"/>, as does null for a
@@ -150,8 +150,13 @@ namespace ToolBelt.Objects
             }
 
             // A property of a struct type returns a new box on every read; only one of another type can return a held box.
+            // A settable one takes the box back (the same box, if it held it) without a second read: only a get-only property
+            // of another type is read again, to tell whether the change reached its holder.
             public override bool Holds(object target, object box, string fullPath)
-                => !(FindProperty(target.GetType(), _name)?.PropertyType.IsValueType ?? true) && base.Holds(target, box, fullPath);
+            {
+                PropertyInfo? p = FindProperty(target.GetType(), _name);
+                return p != null && !p.PropertyType.IsValueType && PublicAccessor(p, setter: true) is null && base.Holds(target, box, fullPath);
+            }
 
             public override void Write(object target, object? value, string fullPath)
             {
@@ -230,23 +235,29 @@ namespace ToolBelt.Objects
                 catch (Exception ex) { throw new MemberThrew(ex); }
             }
 
+            // A writable array, list or dictionary takes the box back (the same box, if it held it) without a second read
+            // through its indexer, which is the collection's own code.
+            public override bool Holds(object target, object box, string fullPath)
+            {
+                if (target is Array) return false;
+                if (target is IDictionary d ? !User(() => d.IsReadOnly) : target is IList l ? !User(() => l.IsReadOnly)
+                    : GenericDictionary(target.GetType()) is Type g && g.GetGenericTypeDefinition() == typeof(IDictionary<,>)) return false;
+                return base.Holds(target, box, fullPath);
+            }
+
             public override object? Read(object target, string fullPath)
             {
                 if (target is IDictionary dict)
                 {
-                    object key = ConvertKey(KeyType(dict.GetType()), _token, fullPath);
-                    if (key is string && KeyType(dict.GetType()) == typeof(object) && !User(() => dict.Contains(key)))
-                        key = TypedKey(User(() => dict.Keys), _token, fullPath);
+                    object key = Key(KeyType(dict.GetType()), () => User(() => dict.Keys), fullPath);
                     if (!User(() => dict.Contains(key)))
                         throw new KeyNotFoundException($"Key '[{_token}]' is not in the dictionary (path '{fullPath}').");
                     return User(() => dict[key]);
                 }
                 if (GenericDictionary(target.GetType()) is Type generic)
                 {
-                    object key = ConvertKey(generic.GetGenericArguments()[0], _token, fullPath);
+                    object key = Key(generic.GetGenericArguments()[0], () => (IEnumerable)Call(generic.GetProperty("Keys")!.GetGetMethod()!, target, null)!, fullPath);
                     var args = new object?[] { key, null };
-                    if (generic.GetGenericArguments()[0] == typeof(object) && !(bool)Call(generic.GetMethod("TryGetValue")!, target, args)!)
-                        args[0] = TypedKey((IEnumerable)Call(generic.GetProperty("Keys")!.GetGetMethod()!, target, null)!, _token, fullPath);
                     if (!(bool)Call(generic.GetMethod("TryGetValue")!, target, args)!)
                         throw new KeyNotFoundException($"Key '[{_token}]' is not in the dictionary (path '{fullPath}').");
                     return args[1];
@@ -268,9 +279,7 @@ namespace ToolBelt.Objects
             {
                 if (target is IDictionary dict)
                 {
-                    object key = ConvertKey(KeyType(dict.GetType()), _token, fullPath);
-                    if (key is string && KeyType(dict.GetType()) == typeof(object) && !User(() => dict.Contains(key)))
-                        key = TypedKey(User(() => dict.Keys), _token, fullPath);
+                    object key = Key(KeyType(dict.GetType()), () => User(() => dict.Keys), fullPath);
                     dict[key] = value;
                     return;
                 }
@@ -279,9 +288,7 @@ namespace ToolBelt.Objects
                     if (generic.GetGenericTypeDefinition() != typeof(IDictionary<,>))
                         throw new ArgumentException($"Segment '[{_token}]' is a read-only dictionary (path '{fullPath}').", "path");
                     Type[] kv = generic.GetGenericArguments();
-                    object key = ConvertKey(kv[0], _token, fullPath);
-                    if (kv[0] == typeof(object) && !(bool)Call(generic.GetMethod("ContainsKey")!, target, new[] { key })!)
-                        key = TypedKey((IEnumerable)Call(generic.GetProperty("Keys")!.GetGetMethod()!, target, null)!, _token, fullPath);
+                    object key = Key(kv[0], () => (IEnumerable)Call(generic.GetProperty("Keys")!.GetGetMethod()!, target, null)!, fullPath);
                     if (value is null ? kv[1].IsValueType && Nullable.GetUnderlyingType(kv[1]) == null : !kv[1].IsInstanceOfType(value))
                         throw new ArgumentException($"The value does not fit the values of {target.GetType().Name} (path '{fullPath}').", nameof(value));
                     Call(generic.GetProperty("Item")!.GetSetMethod()!, target, new[] { key, value });
@@ -347,13 +354,17 @@ namespace ToolBelt.Objects
                 return readOnly;
             }
 
-            // In a dictionary keyed by object, the key the token names when no string key is the token: the one key whose
-            // own type reads the token back as it (PropertyDiff writes an int key 1 as "[1]", which looked up the string "1"
-            // and never the int). The token is read once per key type; two keys it names (an int 1 and a long 1) are an
-            // error. With none, the token itself.
-            private static object TypedKey(IEnumerable keys, string token, string fullPath)
+            // The key the token names. A dictionary keyed by object, an interface or an abstract type holds keys of many
+            // types, so the token names the one key written as it (as PropertyDiff writes keys: an int 1 as "1", a string
+            // as itself): the int 1 was looked up as the string "1" and never found. A key that merely reads back from the
+            // token (a TimeSpan of a day from "1", an enum's value from "42") is not named by it. Two keys written alike
+            // (the int 1 and the string "1") are an error; with none, the token is a new string key.
+            private object Key(Type keyType, Func<IEnumerable> keys, string fullPath)
+                => keyType == typeof(object) || keyType.IsAbstract   // an interface is abstract too
+                    ? NamedKey(keys(), keyType, _token, fullPath) : ConvertKey(keyType, _token, fullPath);
+
+            private static object NamedKey(IEnumerable keys, Type keyType, string token, string fullPath)
             {
-                var read = new Dictionary<Type, object?>();
                 object? found = null;
                 IEnumerator e = User(() => keys.GetEnumerator());
                 try
@@ -361,25 +372,70 @@ namespace ToolBelt.Objects
                     while (User(() => e.MoveNext()))
                     {
                         object? k = e.Current;
-                        if (k == null || k is string) continue;
-                        Type t = k.GetType();
-                        if (!read.TryGetValue(t, out object? parsed))
-                        {
-                            // An enum key is named by its name, as written: Enum.Parse also reads "1" as the value 1.
-                            if (t.IsEnum && token.Trim().Length > 0 && (char.IsDigit(token.Trim()[0]) || token.Trim()[0] == '-' || token.Trim()[0] == '+')) parsed = null;
-                            else
-                                try { parsed = ConvertKey(t, token, fullPath); }
-                                catch (ArgumentException) { parsed = null; }
-                            read[t] = parsed;
-                        }
-                        if (parsed == null || !User(() => parsed.Equals(k))) continue;
+                        if (k == null || !string.Equals(User(() => KeyText(k)), token, StringComparison.Ordinal)) continue;
                         if (found != null)
-                            throw new ArgumentException($"Key '[{token}]' names more than one key ({found.GetType().Name} and {t.Name}) (path '{fullPath}').", "path");
+                            throw new ArgumentException($"Key '[{token}]' names more than one key ({found.GetType().Name} and {k.GetType().Name}) (path '{fullPath}').", "path");
                         found = k;
                     }
                 }
                 finally { (e as IDisposable)?.Dispose(); }
-                return found ?? token;
+                if (found != null) return found;
+                if (!keyType.IsAssignableFrom(typeof(string)))
+                    throw new ArgumentException($"Key '[{token}]' is no key of the dictionary, and does not convert to {keyType.Name} (path '{fullPath}').", "path");
+                return token;
+            }
+
+            // A key's text as PropertyDiff writes it before quoting (ObjectMembers.RawKeyText; a test checks they agree).
+            private static string KeyText(object? key)
+            {
+                switch (key)
+                {
+                    case null: return "";
+                    case double d:
+                    {
+                        // .NET Framework prints -0.0 as "0"; .NET Core as "-0".
+                        if (d == 0 && double.IsNegativeInfinity(1 / d)) return "-0";
+                        string r = d.ToString("R", CultureInfo.InvariantCulture);
+                        return double.IsNaN(d) || double.Parse(r, NumberStyles.Float, CultureInfo.InvariantCulture).Equals(d) ? r : d.ToString("G17", CultureInfo.InvariantCulture);
+                    }
+                    case float f:
+                    {
+                        if (f == 0 && float.IsNegativeInfinity(1 / f)) return "-0";
+                        string r = f.ToString("R", CultureInfo.InvariantCulture);
+                        return float.IsNaN(f) || float.Parse(r, NumberStyles.Float, CultureInfo.InvariantCulture).Equals(f) ? r : f.ToString("G9", CultureInfo.InvariantCulture);
+                    }
+                    case DateTime dt: return dt.ToString("O", CultureInfo.InvariantCulture);
+                    case DateTimeOffset dto: return dto.ToString("O", CultureInfo.InvariantCulture);
+                    case TimeSpan ts: return ts.ToString("c", CultureInfo.InvariantCulture);
+                    case IFormattable t when t.GetType().FullName == "System.TimeOnly": return t.ToString("O", CultureInfo.InvariantCulture);
+                    default:
+                        if (TupleItems(key) is object?[] items)
+                        {
+                            var parts = new string[items.Length];
+                            for (int i = 0; i < items.Length; i++) parts[i] = KeyText(items[i]);
+                            return "(" + string.Join(", ", parts) + ")";
+                        }
+                        return Convert.ToString(key, CultureInfo.InvariantCulture) ?? "";
+                }
+            }
+
+            // The items of a Tuple or ValueTuple of one to eight items (the eighth, Rest, as one nested tuple); null otherwise.
+            private static object?[]? TupleItems(object key)
+            {
+                Type type = key.GetType();
+                if (!type.IsGenericType) return null;
+                string? name = type.GetGenericTypeDefinition().FullName;
+                if (name == null || !(name.StartsWith("System.ValueTuple`", StringComparison.Ordinal) || name.StartsWith("System.Tuple`", StringComparison.Ordinal)))
+                    return null;
+                int count = type.GetGenericArguments().Length;
+                var items = new object?[count];
+                for (int i = 0; i < count; i++)
+                {
+                    string member = i == 7 ? "Rest" : "Item" + (i + 1).ToString(CultureInfo.InvariantCulture);
+                    FieldInfo? field = type.GetField(member);
+                    items[i] = field != null ? field.GetValue(key) : type.GetProperty(member)?.GetValue(key);
+                }
+                return items;
             }
 
             private static object ConvertKey(Type keyType, string token, string fullPath)
