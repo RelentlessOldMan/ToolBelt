@@ -1097,6 +1097,7 @@ tests/
       ConcurrencyReview219Tests.cs (round 219: ConcurrentPipeline's second Dispose, ProcessRunner's reader threads and slow callbacks, WhichExe's drive-relative and stream names)
       ConcurrencyReview225Tests.cs (round 225: Retry's failing delay keeps the operation's exception, AsyncLazy's other callers do not wait on the factory's start)
       ConcurrencyReview295Tests.cs (round 295: undefined enum values refused by ConcurrentPipeline, Jitter and RetryPolicy)
+      ConcurrencyReview296Tests.cs (round 296: PeriodicWorker resumes on the pool, not the completing thread; Retry's cancelled last attempt)
       FlakeRootCauseTests.cs  (round 46: pipeline, async log sink and process readers run off the thread pool)
       CallbackReview54Tests.cs (round 54, cross-cutting: throwing comparers, hashes, clocks, handlers, error sinks and token callbacks)
       CancelDisposeReview55Tests.cs (round 55, cross-cutting: the caller's token, cancelled tokens honoured, Dispose racing the work)

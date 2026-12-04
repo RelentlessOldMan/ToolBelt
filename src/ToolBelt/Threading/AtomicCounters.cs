@@ -61,6 +61,11 @@ namespace ToolBelt.Threading
         }
 
         public double Exchange(double newValue) => Interlocked.Exchange(ref _value, newValue);
+        /// <summary>
+        /// Swaps in <paramref name="newValue"/> if the value is <paramref name="comparand"/>, returning the value seen. Bit
+        /// patterns are compared, as <see cref="Interlocked.CompareExchange(ref double, double, double)"/> does: a stored -0.0
+        /// does not match 0.0, and a stored NaN matches a NaN with the same bits.
+        /// </summary>
         public double CompareExchange(double newValue, double comparand) => Interlocked.CompareExchange(ref _value, newValue, comparand);
 
         /// <summary>The value in the invariant culture, round-trippable (de-DE gave "1,5"; .NET Framework kept 15 digits).</summary>

@@ -139,17 +139,19 @@ namespace ToolBelt.Resilience
                 }
                 // ShouldRetry is called in the catch, not a filter: an exception thrown inside a filter is swallowed and the
                 // filter taken as false, so a predicate's own bug vanished and the operation's exception came out instead.
-                catch (Exception ex) when (attempt < policy.MaxAttempts && !nullTask)
+                // The last attempt comes in too when the caller cancelled: its failure came out as itself, where the same
+                // failure on an earlier attempt came out as a cancellation.
+                catch (Exception ex) when (!nullTask && (attempt < policy.MaxAttempts || cancellationToken.IsCancellationRequested))
                 {
                     // The caller cancelled: stop now, with the operation's own cancellation if it threw one. It went through
                     // ShouldRetry and a backoff, and came out as the delay's TaskCanceledException (or waited out a delay that
-                    // ignored the token).
+                    // ignored the token). The attempt's own failure is kept as the inner exception.
                     if (cancellationToken.IsCancellationRequested)
                     {
                         if (ex is OperationCanceledException) throw;
-                        throw new OperationCanceledException(cancellationToken);
+                        throw new OperationCanceledException("The operation was canceled; InnerException holds the attempt's failure.", ex, cancellationToken);
                     }
-                    if (!policy.ShouldRetry(ex)) throw;
+                    if (!policy.ShouldRetry(ex)) throw;   // the last attempt, here only when cancelled, threw above
                     var delay = policy.DelayForAttempt(attempt);
                     // A custom delay that threw (or faulted) came out alone, and the operation's exception was lost: both
                     // come out, the operation's first. The caller's cancellation still comes out as the delay's.

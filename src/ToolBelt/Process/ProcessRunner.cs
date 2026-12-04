@@ -84,7 +84,7 @@ namespace ToolBelt.Process
         public int ExitCode { get; }
         /// <summary>
         /// Standard output, captured line by line: each line ends in <see cref="Environment.NewLine"/>, whatever the
-        /// child wrote (\n, \r\n or none at the end), so this is text, not a byte-faithful copy.
+        /// child wrote (\n, \r\n, a lone \r or none at the end), so this is text, not a byte-faithful copy.
         /// </summary>
         public string StandardOutput { get; }
         /// <summary>Standard error, captured line by line as for <see cref="StandardOutput"/>.</summary>

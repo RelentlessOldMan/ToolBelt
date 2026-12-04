@@ -75,7 +75,7 @@ namespace ToolBelt.Threading
                     try { work = _work(ct); }
                     finally { t_working = outer; }
                     // A null task was reported as NullReferenceException.
-                    await (work ?? throw new InvalidOperationException("The work returned a null task.")).ConfigureAwait(false);
+                    await OnPool(work ?? throw new InvalidOperationException("The work returned a null task.")).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
@@ -88,7 +88,7 @@ namespace ToolBelt.Threading
 
                 try
                 {
-                    await (_delay(_interval, ct) ?? throw new InvalidOperationException("The delay returned a null task.")).ConfigureAwait(false);
+                    await OnPool(_delay(_interval, ct) ?? throw new InvalidOperationException("The delay returned a null task.")).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) // a delay's own OCE is a failure, reported
                 {
@@ -101,6 +101,12 @@ namespace ToolBelt.Threading
                 }
             }
         }
+
+        // A task not yet complete resumes the loop on the pool, not on the thread that completes it: awaited directly, the
+        // loop ran on in that thread's SetResult, and a zero interval with synchronous work after it never gave it back.
+        // Its outcome (result, exception or cancellation) is passed on unchanged.
+        private static Task OnPool(Task task) => task.IsCompleted ? task
+            : task.ContinueWith(t => t, CancellationToken.None, TaskContinuationOptions.DenyChildAttach, TaskScheduler.Default).Unwrap();
 
         private void Report(Exception ex)
         {
