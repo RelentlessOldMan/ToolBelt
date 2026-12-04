@@ -135,7 +135,7 @@ namespace ToolBelt.Resilience
                         nullTask = true;
                         throw new InvalidOperationException("The operation returned a null task.");
                     }
-                    return await running.ConfigureAwait(false);
+                    return await OnPool(running).ConfigureAwait(false);
                 }
                 // ShouldRetry is called in the catch, not a filter: an exception thrown inside a filter is swallowed and the
                 // filter taken as false, so a predicate's own bug vanished and the operation's exception came out instead.
@@ -163,7 +163,7 @@ namespace ToolBelt.Resilience
                     }
                     // A custom delay returning null threw NullReferenceException here, and the operation's exception was lost.
                     if (wait is null) throw new InvalidOperationException("RetryPolicy.DelayAsync returned null instead of a task.", ex);
-                    try { await wait.ConfigureAwait(false); }
+                    try { await OnPool(wait).ConfigureAwait(false); }
                     catch (Exception delayEx) when (!(delayEx is OperationCanceledException && cancellationToken.IsCancellationRequested))
                     {
                         throw DelayFailed(ex, delayEx);
@@ -182,6 +182,14 @@ namespace ToolBelt.Resilience
             // A null task is passed on as null, so the generic overload reports it rather than retrying it.
             return ExecuteAsync<bool>(ct => operation(ct) is Task t ? Done(t) : null!, policy, cancellationToken);
         }
+
+        // A task not yet complete resumes on the pool, not on the thread that completes it: awaited directly, that thread's
+        // SetResult or SetException ran the next attempt inside it and returned only when the loop next waited.
+        private static Task<TResult> OnPool<TResult>(Task<TResult> task) => task.IsCompleted ? task
+            : task.ContinueWith(t => t, CancellationToken.None, TaskContinuationOptions.DenyChildAttach, TaskScheduler.Default).Unwrap();
+
+        private static Task OnPool(Task task) => task.IsCompleted ? task
+            : task.ContinueWith(t => t, CancellationToken.None, TaskContinuationOptions.DenyChildAttach, TaskScheduler.Default).Unwrap();
 
         private static AggregateException DelayFailed(Exception operation, Exception delay) =>
             new AggregateException("RetryPolicy.DelayAsync failed after the operation did; InnerExceptions holds the operation's exception, then the delay's.", operation, delay);

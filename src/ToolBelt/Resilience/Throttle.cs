@@ -37,15 +37,22 @@ namespace ToolBelt.Resilience
             return false;
         }
 
-        /// <summary>How long until the next acquire would succeed (zero if it would succeed now).</summary>
+        /// <summary>
+        /// How long until the next acquire would succeed (zero if it would succeed now). A clock seen stepping back here
+        /// restarts the interval, as in <see cref="TryAcquire"/>.
+        /// </summary>
         public TimeSpan TimeUntilNext
         {
             get
             {
                 if (_lastAcquired is null)
                     return TimeSpan.Zero;
-                var elapsed = _clock() - _lastAcquired.Value;
-                if (elapsed < TimeSpan.Zero) elapsed = TimeSpan.Zero; // clock stepped back; MaxValue − negative overflowed
+                var now = _clock();
+                // Restarted here too: clamped to no time elapsed, it reported the whole interval until the clock caught up
+                // with the old success (a 50 s step back waited 50 s), and a TryAcquire when the interval it reported had
+                // passed was refused, being the first to see the step and restarting there.
+                if (now < _lastAcquired.Value) _lastAcquired = now;
+                var elapsed = now - _lastAcquired.Value;
                 var remaining = _interval - elapsed;
                 return remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
             }

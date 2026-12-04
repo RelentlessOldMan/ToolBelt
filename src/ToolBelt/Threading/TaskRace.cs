@@ -32,7 +32,7 @@ namespace ToolBelt.Threading
 
         /// <summary>
         /// Hedged request: starts <paramref name="attempt"/>, and if it hasn't succeeded after <paramref name="hedgeDelay"/>
-        /// starts another, up to <paramref name="maxAttempts"/> in flight; returns the first success and cancels the rest.
+        /// starts another, up to <paramref name="maxAttempts"/> started in all; returns the first success and cancels the rest.
         /// Trims tail latency at the cost of occasional duplicate work. The attempt number (0-based) is passed in. Hedges
         /// start one <paramref name="hedgeDelay"/> apart whatever happens to the attempts in between; a delay of
         /// <see cref="Timeout.InfiniteTimeSpan"/>, or one longer than int.MaxValue milliseconds (about 24.8 days, the
@@ -92,7 +92,10 @@ namespace ToolBelt.Threading
                             }
                             if (await Task.WhenAny(next, timer).ConfigureAwait(false) == timer && !next.IsCompleted)
                             {
-                                cancellationToken.ThrowIfCancellationRequested();
+                                // A cancel starts no more hedges, and the attempts running decide the outcome, as when none
+                                // are left to start: it threw here, so the same cancel gave a success or a cancellation by
+                                // maxAttempts.
+                                if (cancellationToken.IsCancellationRequested) { DropTimer(); hedges = false; continue; }
                                 DropTimer();
                                 Launch(started++);
                                 continue;

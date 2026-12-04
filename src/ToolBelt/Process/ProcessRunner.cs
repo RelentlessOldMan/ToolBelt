@@ -32,7 +32,10 @@ namespace ToolBelt.Process
         /// </summary>
         public string? StandardInput { get; set; }
 
-        /// <summary>Encoding for captured output/error and for <see cref="StandardInput"/>. Null uses the framework default.</summary>
+        /// <summary>
+        /// Encoding for captured output/error and for <see cref="StandardInput"/>, read as given (a byte order mark in the
+        /// output is not taken as a sign of another encoding). Null uses the framework default.
+        /// </summary>
         public Encoding? Encoding { get; set; }
 
         /// <summary>
@@ -291,7 +294,9 @@ namespace ToolBelt.Process
             // Dedicated threads, not BeginOutputReadLine or Task.Run: those read and write on the thread pool, and with
             // the pool's threads blocked (in Run, say: two Runs on a pool capped at two threads) the child filled its
             // pipe and stalled, timing out with nothing captured.
-            StreamReader stdout = process.StandardOutput, stderr = process.StandardError;
+            // The caller's encoding read as given: the framework's readers sniff for a byte order mark, so output that began
+            // FF FE was read as UTF-16 whatever was chosen ("ÿþhi" in Latin-1 came back as one CJK character).
+            StreamReader stdout = AsGiven(process.StandardOutput, options.Encoding), stderr = AsGiven(process.StandardError, options.Encoding);
             run.Out.Handle = (stdout.BaseStream as FileStream)?.SafeFileHandle;
             run.Err.Handle = (stderr.BaseStream as FileStream)?.SafeFileHandle;
             StartThread(() => ReadLines(run, run.Out, stdout, run.Output, options.OnOutputLine, run.OutputEnd), "ProcessRunner stdout");
@@ -314,6 +319,9 @@ namespace ToolBelt.Process
         // Background, so a grandchild holding a pipe open cannot keep the host alive through a blocked reader.
         private static void StartThread(Action body, string name) =>
             new Thread(() => body()) { IsBackground = true, Name = name }.Start();
+
+        private static StreamReader AsGiven(StreamReader framework, Encoding? encoding) =>
+            encoding is null ? framework : new StreamReader(framework.BaseStream, encoding, detectEncodingFromByteOrderMarks: false, bufferSize: 4096);
 
         private static void ReadLines(RunState run, Reader progress, StreamReader reader, StringBuilder buffer, Action<string>? callback, TaskCompletionSource<bool> end)
         {

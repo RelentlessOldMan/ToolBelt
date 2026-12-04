@@ -47,7 +47,7 @@ namespace ToolBelt.Threading
             foreach (var handler in Snapshot())
             {
                 if (cancellationToken.IsCancellationRequested) { canceled = true; break; }
-                try { await (handler(args, cancellationToken) ?? throw NullTask()).ConfigureAwait(false); }
+                try { await OnPool(handler(args, cancellationToken) ?? throw NullTask()).ConfigureAwait(false); }
                 // A handler that honoured the caller's cancellation is the stop, not a failure (it was reported as both).
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { canceled = true; break; }
                 catch (Exception ex) { exceptions.Add(ex); }
@@ -104,6 +104,11 @@ namespace ToolBelt.Threading
         // OperationCanceledException made it Canceled and was replaced by a new TaskCanceledException.
         // A handler returning a null task threw NullReferenceException.
         private static InvalidOperationException NullTask() => new InvalidOperationException("A handler returned a null task.");
+
+        // A task not yet complete resumes on the pool, not on the thread that completes it: awaited directly, that thread's
+        // SetResult ran the later handlers' synchronous parts inside it and returned only when one of them waited.
+        private static Task OnPool(Task task) => task.IsCompleted ? task
+            : task.ContinueWith(t => t, CancellationToken.None, TaskContinuationOptions.DenyChildAttach, TaskScheduler.Default).Unwrap();
 
         private static async Task<Exception?> RunGuarded(Func<TArgs, CancellationToken, Task> handler, TArgs args, CancellationToken ct)
         {

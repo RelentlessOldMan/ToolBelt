@@ -98,7 +98,8 @@ namespace ToolBelt.Threading
         }
 
         /// <summary>
-        /// Observes the task's completion and routes any failure to <paramref name="onError"/>. An exception thrown by
+        /// Observes the task's completion and routes a fault to <paramref name="onError"/>; a cancelled task has no
+        /// exception and is not reported. An exception thrown by
         /// <paramref name="onError"/> itself is dropped, as by the other error sinks here.
         /// </summary>
         public static void FireAndForget(this Task task, Action<Exception> onError)
