@@ -27,6 +27,9 @@ namespace ToolBelt.Resilience
         {
             if (delay < TimeSpan.Zero)
                 throw new ArgumentOutOfRangeException(nameof(delay), delay, "Delay must not be negative.");
+            // An undefined mode returned the delay unchanged, as None, so a retry storm went unjittered without a word.
+            if (mode < JitterMode.None || mode > JitterMode.Equal)
+                throw new ArgumentOutOfRangeException(nameof(mode), mode, "Must be None, Full or Equal.");
             if (mode == JitterMode.None)
                 return delay;
             if (random is null)

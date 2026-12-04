@@ -99,6 +99,9 @@ namespace ToolBelt.Threading
         {
             _consumer = consumer ?? throw new ArgumentNullException(nameof(consumer));
             if (capacity < 1) throw new ArgumentOutOfRangeException(nameof(capacity), capacity, "Capacity must be at least 1.");
+            // An undefined policy fell to the DropOldest branch and evicted buffered items while TryEnqueue returned true.
+            if (policy < PipelineOverflowPolicy.Block || policy > PipelineOverflowPolicy.DropOldest)
+                throw new ArgumentOutOfRangeException(nameof(policy), policy, "Must be Block, DropNewest or DropOldest.");
             _capacity = capacity;
             _policy = policy;
             _onError = onError;

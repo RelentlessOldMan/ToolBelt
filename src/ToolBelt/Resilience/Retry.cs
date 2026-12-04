@@ -68,6 +68,9 @@ namespace ToolBelt.Resilience
             // Null DelayAsync replaced the operation's exception with a NullReferenceException; null ShouldRetry threw inside
             // the exception filter, which the runtime swallows, so it silently never retried.
             if (DelayAsync is null) throw new ArgumentNullException(nameof(DelayAsync));
+            // An undefined strategy backed off as Constant without a word.
+            if (Backoff < BackoffStrategy.Constant || Backoff > BackoffStrategy.Exponential)
+                throw new ArgumentOutOfRangeException(nameof(Backoff), Backoff, "Must be Constant, Linear or Exponential.");
             if (ShouldRetry is null) throw new ArgumentNullException(nameof(ShouldRetry));
         }
 
