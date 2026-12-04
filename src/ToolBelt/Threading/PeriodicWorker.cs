@@ -88,7 +88,14 @@ namespace ToolBelt.Threading
 
                 try
                 {
-                    await OnPool(_delay(_interval, ct) ?? throw new InvalidOperationException("The delay returned a null task.")).ConfigureAwait(false);
+                    // Marked as the work is: a delay that called Dispose synchronously (a test stopping after N runs, say)
+                    // waited for the loop it was running on, and hung, and every later Dispose with it.
+                    Task delay;
+                    PeriodicWorker? outer = t_working;
+                    t_working = this;
+                    try { delay = _delay(_interval, ct); }
+                    finally { t_working = outer; }
+                    await OnPool(delay ?? throw new InvalidOperationException("The delay returned a null task.")).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) // a delay's own OCE is a failure, reported
                 {
@@ -117,13 +124,13 @@ namespace ToolBelt.Threading
             finally { t_reporting = outer; }
         }
 
-        // The loop is this thread: onError, or the work's synchronous part (and what it runs inline).
+        // The loop is this thread: onError, or the work's or the delay's synchronous part (and what it runs inline).
         private bool LoopIsCaller => ReferenceEquals(t_reporting, this) || ReferenceEquals(t_working, this);
 
         /// <summary>
         /// Stops the loop and waits for the in-flight iteration to finish. Called from the <c>onError</c> callback, or
-        /// from the work's synchronous part (directly or from a continuation it runs inline), it stops the loop
-        /// without waiting, since the loop is the caller. Do not call it from the work after its first await: that
+        /// from the work's or a custom delay's synchronous part (directly or from a continuation it runs inline), it stops
+        /// the loop without waiting, since the loop is the caller. Do not call it from the work after its first await: that
         /// waits on the loop that is calling it.
         /// </summary>
         public void Dispose()

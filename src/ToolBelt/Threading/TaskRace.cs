@@ -235,7 +235,12 @@ namespace ToolBelt.Threading
 
         private static async Task Quietly(IEnumerable<Task> tasks)
         {
-            try { await Task.WhenAll(tasks).ConfigureAwait(false); }
+            // On the pool when a loser is still running: awaited directly, the caller's continuation ran inside the loser's
+            // SetResult, on a thread that never awaited it.
+            Task all = Task.WhenAll(tasks);
+            if (!all.IsCompleted)
+                all = all.ContinueWith(t => t, CancellationToken.None, TaskContinuationOptions.DenyChildAttach, TaskScheduler.Default).Unwrap();
+            try { await all.ConfigureAwait(false); }
             catch { /* losers' outcomes are irrelevant once there is a winner; observed here so none go unobserved */ }
         }
     }

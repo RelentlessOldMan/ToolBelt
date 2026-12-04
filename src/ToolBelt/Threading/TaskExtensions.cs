@@ -68,6 +68,15 @@ namespace ToolBelt.Threading
             if (timeout < TimeSpan.Zero && timeout != Timeout.InfiniteTimeSpan)
                 throw new ArgumentOutOfRangeException(nameof(timeout), timeout,
                     "Timeout must be Timeout.InfiniteTimeSpan or between zero and the longest delay Task.Delay accepts.");
+            // Rounded up to whole milliseconds, so it never fires early: truncated, 0.5 ms timed out at once and 2.9 ms after 2.
+            // At the very top of the range, where the rounded value is past the limit, the truncated one is kept.
+            if (timeout != Timeout.InfiniteTimeSpan && timeout.Ticks % TimeSpan.TicksPerMillisecond != 0
+                && timeout.Ticks <= long.MaxValue - TimeSpan.TicksPerMillisecond)
+            {
+                var up = TimeSpan.FromTicks(timeout.Ticks - timeout.Ticks % TimeSpan.TicksPerMillisecond + TimeSpan.TicksPerMillisecond);
+                try { return Task.Delay(up, cancellationToken); }
+                catch (ArgumentOutOfRangeException) { }
+            }
             try { return Task.Delay(timeout, cancellationToken); }
             catch (ArgumentOutOfRangeException)
             {
