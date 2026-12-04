@@ -29,6 +29,15 @@ namespace ToolBelt.Numerics
     /// </summary>
     public static class Bootstrap
     {
+#if NETSTANDARD2_0
+        // .NET Framework caps an array of elements wider than a byte at 0x7FEFFFFF; Array.MaxLength (0x7FFFFFC7) is .NET's.
+        // A length between passed the check there and threw OutOfMemoryException.
+        private static readonly int ArrayMaxLength = System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription
+            .StartsWith(".NET Framework", StringComparison.Ordinal) ? 0x7FEFFFFF : 0x7FFFFFC7;
+#else
+        private const int ArrayMaxLength = 0x7FFFFFC7;   // Array.MaxLength
+#endif
+
         public static BootstrapResult PercentileInterval(
             IReadOnlyList<double> sample,
             Func<IReadOnlyList<double>, double> statistic,
@@ -40,8 +49,10 @@ namespace ToolBelt.Numerics
             if (statistic is null) throw new ArgumentNullException(nameof(statistic));
             if (random is null) throw new ArgumentNullException(nameof(random));
             if (sample.Count < 1) throw new ArgumentException("At least one sample is required.", nameof(sample));
+            // The resample is one array the sample's length.
+            if (sample.Count > ArrayMaxLength) throw new ArgumentException("The sample holds more than Array.MaxLength (0x7FFFFFC7; 0x7FEFFFFF on .NET Framework) values.", nameof(sample));
             // Past Array.MaxLength the estimates array threw OutOfMemoryException ("array dimensions exceeded").
-            if (resamples < 1 || resamples > 0x7FFFFFC7) throw new ArgumentOutOfRangeException(nameof(resamples), resamples, "Resample count must be 1 to Array.MaxLength (0x7FFFFFC7).");
+            if (resamples < 1 || resamples > ArrayMaxLength) throw new ArgumentOutOfRangeException(nameof(resamples), resamples, "Resample count must be 1 to Array.MaxLength (0x7FFFFFC7; 0x7FEFFFFF on .NET Framework).");
             if (!(confidence > 0 && confidence < 1)) throw new ArgumentOutOfRangeException(nameof(confidence), confidence, "Confidence must be in (0, 1).");
 
             int n = sample.Count;

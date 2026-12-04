@@ -214,6 +214,9 @@ namespace ToolBelt.Numerics
                 GammaPQ(df1 / 2, num / 2 * (df2 / den), out _, out double gq);
                 return gq;
             }
+            // y = df2/(df1·f + df2) below the normal range (the tail was 0 at f = 1e300, df = (0.3, 1e-30), not ~1): as
+            // Distributions' FMasses.
+            if (df2 / den < 2.2250738585072014E-308) return FOverflowUpper(f, df1, df2);
             BetaI(num / den, df2 / den, df1 / 2, df2 / 2, out _, out double upper);
             return upper;
         }

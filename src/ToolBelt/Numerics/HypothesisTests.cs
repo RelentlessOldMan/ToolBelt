@@ -61,6 +61,15 @@ namespace ToolBelt.Numerics
     /// </summary>
     public static class HypothesisTests
     {
+#if NETSTANDARD2_0
+        // .NET Framework caps an array of elements wider than a byte at 0x7FEFFFFF; Array.MaxLength (0x7FFFFFC7) is .NET's.
+        // A length between passed the check there and threw OutOfMemoryException.
+        private static readonly int ArrayMaxLength = System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription
+            .StartsWith(".NET Framework", StringComparison.Ordinal) ? 0x7FEFFFFF : 0x7FFFFFC7;
+#else
+        private const int ArrayMaxLength = 0x7FFFFFC7;   // Array.MaxLength
+#endif
+
         // ---------- Student's t ----------
 
         /// <summary>One-sample t-test of the sample mean against <paramref name="populationMean"/> (two-sided).</summary>
@@ -551,8 +560,8 @@ namespace ToolBelt.Numerics
             RequireCount(a, 1, nameof(a));
             RequireCount(b, 1, nameof(b));
             // The ranks are one array: past Array.MaxLength values in all, na + nb overflowed int (OverflowException).
-            if ((long)a.Count + b.Count > 0x7FFFFFC7)
-                throw new ArgumentException("The two samples hold more than Array.MaxLength (0x7FFFFFC7) values together.", nameof(b));
+            if ((long)a.Count + b.Count > ArrayMaxLength)
+                throw new ArgumentException("The two samples hold more than Array.MaxLength (0x7FFFFFC7; 0x7FEFFFFF on .NET Framework) values together.", nameof(b));
             int na = a.Count, nb = b.Count, total = na + nb;
 
             // Merge, sort by value, assign average (mid) ranks to ties.

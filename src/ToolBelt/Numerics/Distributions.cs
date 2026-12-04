@@ -529,6 +529,10 @@ namespace ToolBelt.Numerics
                 GammaPQ(d1 / 2, num / 2 * (d2 / den), out double gp, out double gq);
                 return (gp, gq);
             }
+            // y = d2/(d1·x + d2) is below the normal range under a tiny d2 (FCdf(1e300, 0.3, 1e-30) was 1, not 3.8e-28, and
+            // a subnormal y kept a few digits): the upper tail I_y(b, a) is FOverflowMasses' tail from r = d2/(d1·x) < y·(1 +
+            // eps), there a = d1/2 > 4e27 wherever z = d2/(2x) leaves the leading term.
+            if (d2 / den < MinNormal) return FOverflowMasses(x, d1, d2);
             BetaI(num / den, d2 / den, d1 / 2, d2 / 2, out double lower, out double upper);
             return (lower, upper);
         }

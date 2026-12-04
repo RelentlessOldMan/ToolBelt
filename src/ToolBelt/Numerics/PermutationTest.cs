@@ -58,6 +58,15 @@ namespace ToolBelt.Numerics
     /// </summary>
     public static class PermutationTest
     {
+#if NETSTANDARD2_0
+        // .NET Framework caps an array of elements wider than a byte at 0x7FEFFFFF; Array.MaxLength (0x7FFFFFC7) is .NET's.
+        // A length between passed the check there and threw OutOfMemoryException.
+        private static readonly int ArrayMaxLength = System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription
+            .StartsWith(".NET Framework", StringComparison.Ordinal) ? 0x7FEFFFFF : 0x7FFFFFC7;
+#else
+        private const int ArrayMaxLength = 0x7FFFFFC7;   // Array.MaxLength
+#endif
+
         /// <summary>
         /// Two-sample test. The statistic defaults to mean(a) − mean(b); pass any function of the two groups (difference in
         /// medians, ratio of variances, ...).
@@ -74,8 +83,8 @@ namespace ToolBelt.Numerics
             if (permutations < 1 || permutations > 0x7FFFFFC7) throw new ArgumentOutOfRangeException(nameof(permutations), permutations, "Must be 1 to Array.MaxLength (0x7FFFFFC7).");
             RequireAlternative(alternative);
             // The pooled values are one array: past Array.MaxLength in all, na + nb overflowed int (OverflowException).
-            if ((long)a.Count + b.Count > 0x7FFFFFC7)
-                throw new ArgumentException("The two samples hold more than Array.MaxLength (0x7FFFFFC7) values together.", nameof(b));
+            if ((long)a.Count + b.Count > ArrayMaxLength)
+                throw new ArgumentException("The two samples hold more than Array.MaxLength (0x7FFFFFC7; 0x7FEFFFFF on .NET Framework) values together.", nameof(b));
             RequireFinite(a, nameof(a));
             RequireFinite(b, nameof(b));
 
@@ -135,7 +144,9 @@ namespace ToolBelt.Numerics
             double total = Binomial(n, na);
             bool exact = total <= permutations;
             // Sized up front (total is exact below 1e12): grown as a list and then copied, it was held twice.
-            var nulls = new double[exact ? (int)total : permutations];
+            int size = exact ? (int)total : permutations;
+            if (size > ArrayMaxLength) throw TooManyForFramework(size);
+            var nulls = new double[size];
             int at = 0;
             if (exact)
             {
@@ -190,6 +201,8 @@ namespace ToolBelt.Numerics
             if (random is null) throw new ArgumentNullException(nameof(random));
             if (first.Count != second.Count) throw new ArgumentException("Paired samples must have the same length.", nameof(second));
             if (first.Count == 0) throw new ArgumentException("Samples must be non-empty.", nameof(first));
+            // The differences are one array the samples' length.
+            if (first.Count > ArrayMaxLength) throw new ArgumentException("The samples hold more than Array.MaxLength (0x7FFFFFC7; 0x7FEFFFFF on .NET Framework) pairs.", nameof(first));
             RequireAlternative(alternative);
             // Capped as Bootstrap caps resamples: the null distribution is one array.
             if (permutations < 1 || permutations > 0x7FFFFFC7) throw new ArgumentOutOfRangeException(nameof(permutations), permutations, "Must be 1 to Array.MaxLength (0x7FFFFFC7).");
@@ -219,7 +232,9 @@ namespace ToolBelt.Numerics
             PairSum(ds, out double obsHi, out double obsLo);
             var signed = new double[n];
             bool exact = n < 31 && (1L << n) <= permutations;
-            var nulls = new double[exact ? 1 << n : permutations];
+            int size = exact ? 1 << n : permutations;
+            if (size > ArrayMaxLength) throw TooManyForFramework(size);
+            var nulls = new double[size];
             int at = 0, greater = 0, less = 0;
             void Count()
             {
@@ -356,6 +371,10 @@ namespace ToolBelt.Numerics
             }
             return r;
         }
+
+        // The null distribution past .NET Framework's array cap: a count it allows only where the test is exact and small.
+        private static ArgumentOutOfRangeException TooManyForFramework(int size) => new ArgumentOutOfRangeException("permutations", size,
+            "The null distribution needs " + size.ToString(System.Globalization.CultureInfo.InvariantCulture) + " values, more than .NET Framework's largest array of doubles (0x7FEFFFFF).");
 
         private static void RequireFinite(IReadOnlyList<double> x, string name)
         {

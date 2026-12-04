@@ -379,6 +379,8 @@ namespace ToolBelt.Quality
                 GammaPQ(df1 / 2.0, num / 2 * (df2 / den), out _, out double gq);
                 return (f, gq);
             }
+            // y = df2/(df1·f + df2) below the normal range, where it keeps few digits: as Distributions' FMasses.
+            if (df2 / den < 2.2250738585072014E-308) return (f, FOverflowUpper(f, df1, df2));
             BetaI(num / den, df2 / den, df1 / 2.0, df2 / 2.0, out _, out double upper);
             return (f, upper);
         }
