@@ -1,5 +1,7 @@
 // ToolBelt drop-in — fully self-contained (BCL only).
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
@@ -61,31 +63,7 @@ namespace ToolBelt.Net
             int writeMs = writeTimeout.HasValue ? ToMilliseconds(writeTimeout.Value, nameof(writeTimeout)) : Timeout.Infinite;
             encoding ??= new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
-            _client = NewClient();
-            Task connect;
-            try { connect = _client.ConnectAsync(host, port); }   // may throw before it returns a task
-            catch (Exception ex)
-            {
-                _client.Dispose();
-                if (BadHost(ex) is Exception bad) throw bad;
-                throw;
-            }
-            // If we give up on the connect, its eventual failure must not surface as an unobserved task exception.
-            connect.ContinueWith(t => _ = t.Exception, CancellationToken.None,
-                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-            try
-            {
-                if (!connect.Wait(connectMs))
-                {
-                    _client.Dispose();
-                    throw new TimeoutException($"Connection to {host}:{port} timed out.");
-                }
-            }
-            catch (AggregateException ex)
-            {
-                _client.Dispose();
-                throw BadHost(ex) ?? ex.GetBaseException();
-            }
+            _client = Connect(host, port, connectMs);
 
             _stream = _client.GetStream();
             _stream.ReadTimeout = readMs;
@@ -332,6 +310,56 @@ namespace ToolBelt.Net
         }
 
         // The DNS API names its parameter hostName (a name over 255 characters, say); the caller's is host.
+        // Every address is tried at once: one at a time, "localhost" spent about 2 s on a refused ::1 before trying 127.0.0.1,
+        // so a service on IPv4 loopback alone timed out under a shorter connect timeout.
+        private static TcpClient Connect(string host, int port, int connectMs)
+        {
+            var clock = Stopwatch.StartNew();
+            Task<IPAddress[]> resolve;
+            try { resolve = Dns.GetHostAddressesAsync(host); }   // may throw before it returns a task
+            catch (Exception ex) when (BadHost(ex) is Exception bad) { throw bad; }
+            try
+            {
+                if (!resolve.Wait(connectMs)) { Observe(resolve); throw new TimeoutException($"Connection to {host}:{port} timed out."); }
+            }
+            catch (AggregateException ex) { throw BadHost(ex) ?? ex.GetBaseException(); }
+
+            var clients = new List<TcpClient>();
+            var connects = new List<Task>();
+            TcpClient? connected = null;
+            Exception? failure = null;
+            try
+            {
+                foreach (IPAddress address in resolve.Result)
+                {
+                    TcpClient client = NewClient();
+                    try { connects.Add(client.ConnectAsync(address, port)); clients.Add(client); }
+                    catch (Exception ex) when (!(ex is OutOfMemoryException)) { client.Dispose(); failure = ex; }
+                }
+                while (connects.Count > 0)
+                {
+                    int left = connectMs == Timeout.Infinite ? Timeout.Infinite : (int)Math.Max(0, connectMs - clock.ElapsedMilliseconds);
+                    int done = Task.WaitAny(connects.ToArray(), left);
+                    if (done < 0) throw new TimeoutException($"Connection to {host}:{port} timed out.");
+                    if (connects[done].Status == TaskStatus.RanToCompletion && clients[done].Connected) return connected = clients[done];
+                    failure = connects[done].Exception?.GetBaseException() ?? failure;
+                    clients[done].Dispose();
+                    clients.RemoveAt(done);
+                    connects.RemoveAt(done);
+                }
+                throw failure ?? new SocketException((int)SocketError.HostNotFound);
+            }
+            finally
+            {
+                // A connect given up on must not surface its eventual failure as an unobserved task exception.
+                foreach (Task t in connects) Observe(t);
+                foreach (TcpClient c in clients) if (c != connected) c.Dispose();
+            }
+        }
+
+        private static void Observe(Task task) => task.ContinueWith(t => _ = t.Exception, CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+
         private static Exception? BadHost(Exception ex)
         {
             Exception e = ex is AggregateException a ? a.GetBaseException() : ex;

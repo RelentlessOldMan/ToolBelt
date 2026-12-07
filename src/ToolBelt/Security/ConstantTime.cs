@@ -1,5 +1,6 @@
 // ToolBelt drop-in — fully self-contained (BCL only).
 using System;
+using System.ComponentModel;
 
 namespace ToolBelt.Security
 {
@@ -37,5 +38,15 @@ namespace ToolBelt.Security
             for (int i = 0; i < a.Length; i++) diff |= a[i] ^ b[i];
             return diff == 0;
         }
+
+        /// <summary>
+        /// Not a comparison: any other argument type (an <see cref="ArraySegment{T}"/>, say) bound silently to the inherited
+        /// <see cref="object.Equals(object, object)"/>, which compares references or values, not contents, and not in fixed
+        /// time. Calling this is a compile error; convert the arguments to byte arrays or strings.
+        /// </summary>
+        [Obsolete("ConstantTime compares byte arrays or strings only; convert the arguments to one of those.", true)]
+        [EditorBrowsable(EditorBrowsableState.Never)]
+        public static new bool Equals(object? a, object? b)
+            => throw new NotSupportedException("ConstantTime compares byte arrays or strings only.");
     }
 }

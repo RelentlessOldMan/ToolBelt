@@ -355,7 +355,7 @@ src/
       CidrRange.cs          CIDR block (v4/v6): parse, Contains, network/broadcast, count, enumerate
       IpUtils.cs            private/loopback detection, IPv4 netmask <-> prefix length
       PortCheck.cs          TCP reachability within a timeout (every address of the host tried at once) + find a free local port
-      TcpLineClient.cs      line-oriented TCP client (connect/read/write timeouts, MaxLineLength, partial lines survive a timeout,
+      TcpLineClient.cs      line-oriented TCP client (connect/read/write timeouts, every address of the host tried at once, MaxLineLength, partial lines survive a timeout,
                             a strict encoding's bad line throws once and is dropped)
       HostInfo.cs           local host/interface info + DNS resolve with a timeout
       HttpDownload.cs       download to file via .part: progress, resume (Range), checksum, transient retry, ReadTimeout, MaxBytes;
@@ -570,7 +570,7 @@ src/
       Hashing.cs            SHA-256/384/512 (+ legacy MD5) over bytes/string (strict UTF-8)/stream/file; incremental; hex/base64
       SecretsFile.cs        passphrase-encrypted key/value file (PBKDF2 + AES-GCM, tamper-evident; a save keeps the file's ACL) (net8)
       Hmac.cs               HMAC-SHA-256/384/512 with constant-time verify
-      ConstantTime.cs       fixed-time equality for secrets (no timing leak)
+      ConstantTime.cs       fixed-time equality for secrets (no timing leak); byte arrays or strings only, any other type a compile error
       CryptoRandom.cs       CSPRNG bytes / URL-safe token / numeric code / password (unbiased; lengths capped)
       KeyDerivation.cs      PBKDF2-HMAC-SHA-256/512 (hand-rolled, identical on both TFMs) + salt
       PasswordHasher.cs     encoded PBKDF2 hash + constant-time verify + rehash-needed check (MaxIterations cap)
@@ -1136,6 +1136,7 @@ tests/
       SecurityNetTimeReview231Tests.cs (round 231: CronScheduler's Dispose from the delay and its abandoned waits' faults, SecretsFile's Save and Load on a folder)
       SecurityNetTimeReview234Tests.cs (round 234: CronScheduler's Dispose from a job's token callback, HttpDownload's progress failure after the idle timer fired)
       SecurityNetTimeReview301Tests.cs (round 301: PortCheck tries every address at once, CreateIncremental's unsupported SHA-3, Encrypt near the largest array)
+      SecurityNetTimeReview302Tests.cs (round 302: TcpLineClient tries every address at once, hash objects disposed on a null argument, Hmac's argument order, ConstantTime's hidden object.Equals)
       TimeOfDayRangeTests.cs
       UnixTimeTests.cs
     Visualization/

@@ -14,20 +14,20 @@ namespace ToolBelt.Security
     /// </summary>
     public static class Hashing
     {
-        public static byte[] Sha256(byte[] data) => Compute(SHA256.Create(), data);
+        public static byte[] Sha256(byte[] data) => Compute(SHA256.Create, data);
         public static byte[] Sha256(string text) => Sha256(Utf8(text));
-        public static byte[] Sha256(Stream stream) => Compute(SHA256.Create(), stream);
+        public static byte[] Sha256(Stream stream) => Compute(SHA256.Create, stream);
 
-        public static byte[] Sha384(byte[] data) => Compute(SHA384.Create(), data);
+        public static byte[] Sha384(byte[] data) => Compute(SHA384.Create, data);
         public static byte[] Sha384(string text) => Sha384(Utf8(text));
-        public static byte[] Sha384(Stream stream) => Compute(SHA384.Create(), stream);
+        public static byte[] Sha384(Stream stream) => Compute(SHA384.Create, stream);
 
-        public static byte[] Sha512(byte[] data) => Compute(SHA512.Create(), data);
+        public static byte[] Sha512(byte[] data) => Compute(SHA512.Create, data);
         public static byte[] Sha512(string text) => Sha512(Utf8(text));
-        public static byte[] Sha512(Stream stream) => Compute(SHA512.Create(), stream);
+        public static byte[] Sha512(Stream stream) => Compute(SHA512.Create, stream);
 
         /// <summary>MD5 — NOT cryptographically secure. Use only for legacy checksums / interop, never for security.</summary>
-        public static byte[] Md5(byte[] data) => Compute(MD5.Create(), data);
+        public static byte[] Md5(byte[] data) => Compute(MD5.Create, data);
 
         /// <summary>SHA-256 of a file, streamed (any size).</summary>
         public static byte[] Sha256File(string path) { CheckPath(path); return HashFile(SHA256.Create(), path); }
@@ -89,16 +89,17 @@ namespace ToolBelt.Security
             return Convert.ToBase64String(hash);
         }
 
-        private static byte[] Compute(HashAlgorithm algorithm, byte[] data)
+        // The hash object is made after the argument check: made first, a null argument left it undisposed.
+        private static byte[] Compute(Func<HashAlgorithm> create, byte[] data)
         {
             if (data is null) throw new ArgumentNullException(nameof(data));
-            using (algorithm) return algorithm.ComputeHash(data);
+            using (HashAlgorithm algorithm = create()) return algorithm.ComputeHash(data);
         }
 
-        private static byte[] Compute(HashAlgorithm algorithm, Stream stream)
+        private static byte[] Compute(Func<HashAlgorithm> create, Stream stream)
         {
             if (stream is null) throw new ArgumentNullException(nameof(stream));
-            using (algorithm) return algorithm.ComputeHash(stream);
+            using (HashAlgorithm algorithm = create()) return algorithm.ComputeHash(stream);
         }
 
         // Strict UTF-8: the default encoder turns a lone surrogate into U+FFFD, so different strings would give the
