@@ -260,6 +260,7 @@ namespace ToolBelt.Net
             int runs = _badBefore[_charPos];
             if (runs == 0) return;
             _badBefore[_charPos] = 0;
+            _atStart = false;   // a U+FEFF after bad bytes is not a byte order mark: it was dropped from the bad line
             if (_discarding)
             {
                 _skipped += runs;
@@ -309,9 +310,14 @@ namespace ToolBelt.Net
             _client.Dispose();
         }
 
-        // The DNS API names its parameter hostName (a name over 255 characters, say); the caller's is host.
-        // Every address is tried at once: one at a time, "localhost" spent about 2 s on a refused ::1 before trying 127.0.0.1,
-        // so a service on IPv4 loopback alone timed out under a shorter connect timeout.
+        // How long an attempt runs before the next address is tried alongside it (RFC 8305 recommends 250 ms).
+        private const int AttemptDelayMs = 250;
+
+        // The addresses are tried in turn, each started when the one before fails or AttemptDelayMs after it started (RFC
+        // 8305's connection attempt delay). One at a time, "localhost" spent about 2 s on a refused ::1 before trying
+        // 127.0.0.1, so a service on IPv4 loopback alone timed out under a shorter connect timeout; all at once, a server
+        // listening on both accepted a second connection that was dropped at once, which a one-client instrument may not
+        // forgive.
         private static TcpClient Connect(string host, int port, int connectMs)
         {
             var clock = Stopwatch.StartNew();
@@ -324,30 +330,39 @@ namespace ToolBelt.Net
             }
             catch (AggregateException ex) { throw BadHost(ex) ?? ex.GetBaseException(); }
 
+            IPAddress[] addresses = resolve.Result;
             var clients = new List<TcpClient>();
             var connects = new List<Task>();
             TcpClient? connected = null;
             Exception? failure = null;
+            int next = 0;
+            long nextStart = 0;
             try
             {
-                foreach (IPAddress address in resolve.Result)
+                while (true)
                 {
-                    TcpClient client = NewClient();
-                    try { connects.Add(client.ConnectAsync(address, port)); clients.Add(client); }
-                    catch (Exception ex) when (!(ex is OutOfMemoryException)) { client.Dispose(); failure = ex; }
-                }
-                while (connects.Count > 0)
-                {
-                    int left = connectMs == Timeout.Infinite ? Timeout.Infinite : (int)Math.Max(0, connectMs - clock.ElapsedMilliseconds);
-                    int done = Task.WaitAny(connects.ToArray(), left);
-                    if (done < 0) throw new TimeoutException($"Connection to {host}:{port} timed out.");
+                    long left = connectMs == Timeout.Infinite ? long.MaxValue : connectMs - clock.ElapsedMilliseconds;
+                    if (left <= 0) throw new TimeoutException($"Connection to {host}:{port} timed out.");
+                    if (next < addresses.Length && (connects.Count == 0 || clock.ElapsedMilliseconds >= nextStart))
+                    {
+                        TcpClient client = NewClient();
+                        try { connects.Add(client.ConnectAsync(addresses[next], port)); clients.Add(client); }
+                        catch (Exception ex) when (!(ex is OutOfMemoryException)) { client.Dispose(); failure = ex; }
+                        next++;
+                        nextStart = clock.ElapsedMilliseconds + AttemptDelayMs;
+                        continue;
+                    }
+                    if (connects.Count == 0) throw failure ?? new SocketException((int)SocketError.HostNotFound);
+                    long slice = next < addresses.Length ? Math.Min(left, Math.Max(0, nextStart - clock.ElapsedMilliseconds)) : left;
+                    int done = Task.WaitAny(connects.ToArray(), slice == long.MaxValue ? Timeout.Infinite : (int)slice);
+                    if (done < 0) continue;
                     if (connects[done].Status == TaskStatus.RanToCompletion && clients[done].Connected) return connected = clients[done];
                     failure = connects[done].Exception?.GetBaseException() ?? failure;
                     clients[done].Dispose();
                     clients.RemoveAt(done);
                     connects.RemoveAt(done);
+                    nextStart = 0;   // a refused address starts the next at once
                 }
-                throw failure ?? new SocketException((int)SocketError.HostNotFound);
             }
             finally
             {
@@ -360,21 +375,23 @@ namespace ToolBelt.Net
         private static void Observe(Task task) => task.ContinueWith(t => _ = t.Exception, CancellationToken.None,
             TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
 
+        // The DNS API names its parameter hostName (a name over 255 characters, say); the caller's is host.
         private static Exception? BadHost(Exception ex)
         {
             Exception e = ex is AggregateException a ? a.GetBaseException() : ex;
-            if (!(e is ArgumentException arg) || arg.ParamName != "hostName") return null;
+            // .NET Framework names it hostNameOrAddress ("0.0.0.0", say).
+            if (!(e is ArgumentException arg) || (arg.ParamName != "hostName" && arg.ParamName != "hostNameOrAddress")) return null;
             return e is ArgumentOutOfRangeException
                 ? new ArgumentOutOfRangeException("host", arg.Message)
                 : new ArgumentException(arg.Message, "host", arg);
         }
 
-        // Positive timeouts only; anything past int.MaxValue ms waits indefinitely.
         // On .NET Framework a plain TcpClient is IPv4-only (connecting to "::1" throws); a dual-mode IPv6 socket reaches
         // both families, as the default one does on .NET Core.
         private static TcpClient NewClient()
             => Socket.OSSupportsIPv6 ? new TcpClient(AddressFamily.InterNetworkV6) { Client = { DualMode = true } } : new TcpClient();
 
+        // Positive timeouts only; anything past int.MaxValue ms waits indefinitely.
         private static int ToMilliseconds(TimeSpan timeout, string paramName)
         {
             if (timeout <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(paramName, timeout, "Timeout must be positive.");

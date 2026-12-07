@@ -71,7 +71,8 @@ namespace ToolBelt.Net
         private static Exception? BadHost(Exception ex)
         {
             Exception e = ex is AggregateException a ? a.GetBaseException() : ex;
-            if (!(e is ArgumentException arg) || arg.ParamName != "hostName") return null;
+            // .NET Framework names it hostNameOrAddress ("0.0.0.0", say).
+            if (!(e is ArgumentException arg) || (arg.ParamName != "hostName" && arg.ParamName != "hostNameOrAddress")) return null;
             return e is ArgumentOutOfRangeException
                 ? new ArgumentOutOfRangeException("host", arg.Message)
                 : new ArgumentException(arg.Message, "host", arg);

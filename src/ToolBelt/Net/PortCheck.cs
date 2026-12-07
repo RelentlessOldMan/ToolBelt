@@ -19,7 +19,8 @@ namespace ToolBelt.Net
         private static Exception? BadHost(Exception ex)
         {
             Exception e = ex is AggregateException a ? a.GetBaseException() : ex;
-            if (!(e is ArgumentException arg) || arg.ParamName != "hostName") return null;
+            // .NET Framework names it hostNameOrAddress ("0.0.0.0", say).
+            if (!(e is ArgumentException arg) || (arg.ParamName != "hostName" && arg.ParamName != "hostNameOrAddress")) return null;
             return e is ArgumentOutOfRangeException
                 ? new ArgumentOutOfRangeException("host", arg.Message)
                 : new ArgumentException(arg.Message, "host", arg);
@@ -54,38 +55,52 @@ namespace ToolBelt.Net
             catch (Exception ex) when (BadHost(ex) is Exception bad) { throw bad; }
             catch { return false; } // DNS failure surfaces here
 
-            // Every address is tried at once: one at a time, "localhost" spent about 2 s on a refused ::1 before trying
-            // 127.0.0.1, so a listener on IPv4 loopback alone was reported unreachable within a shorter timeout.
+            // The addresses are tried in turn, each started when the one before fails or AttemptDelayMs after it started
+            // (RFC 8305's connection attempt delay). One at a time, "localhost" spent about 2 s on a refused ::1 before
+            // trying 127.0.0.1, so a listener on IPv4 loopback alone was reported unreachable within a shorter timeout; all
+            // at once, a server listening on both made two connections for every check.
             IPAddress[] addresses = resolve.Result;
-            var clients = new TcpClient[addresses.Length];
+            var clients = new List<TcpClient>(addresses.Length);
             var connects = new List<Task>(addresses.Length);
             var owners = new List<TcpClient>(addresses.Length);
+            int next = 0;
+            long nextStart = 0;
             try
             {
-                for (int i = 0; i < addresses.Length; i++)
+                while (true)
                 {
-                    clients[i] = NewClient();
-                    try { connects.Add(clients[i].ConnectAsync(addresses[i], port)); owners.Add(clients[i]); }
-                    catch (Exception ex) when (!(ex is OutOfMemoryException)) { } // an address this socket can't reach
-                }
-                while (connects.Count > 0)
-                {
-                    int left = wait == Timeout.Infinite ? Timeout.Infinite : (int)Math.Max(0, wait - clock.ElapsedMilliseconds);
-                    int done = Task.WaitAny(connects.ToArray(), left);
-                    if (done < 0) break;
+                    long left = wait == Timeout.Infinite ? long.MaxValue : wait - clock.ElapsedMilliseconds;
+                    if (left <= 0) return false;
+                    if (next < addresses.Length && (connects.Count == 0 || clock.ElapsedMilliseconds >= nextStart))
+                    {
+                        TcpClient client = NewClient();
+                        clients.Add(client);
+                        try { connects.Add(client.ConnectAsync(addresses[next], port)); owners.Add(client); }
+                        catch (Exception ex) when (!(ex is OutOfMemoryException)) { } // an address this socket can't reach
+                        next++;
+                        nextStart = clock.ElapsedMilliseconds + AttemptDelayMs;
+                        continue;
+                    }
+                    if (connects.Count == 0) return false;
+                    long slice = next < addresses.Length ? Math.Min(left, Math.Max(0, nextStart - clock.ElapsedMilliseconds)) : left;
+                    int done = Task.WaitAny(connects.ToArray(), slice == long.MaxValue ? Timeout.Infinite : (int)slice);
+                    if (done < 0) continue;
                     if (connects[done].Status == TaskStatus.RanToCompletion && owners[done].Connected) return true;
                     Observe(connects[done]);
                     connects.RemoveAt(done);
                     owners.RemoveAt(done);
+                    nextStart = 0;   // a refused address starts the next at once
                 }
-                return false;
             }
             finally
             {
                 foreach (Task t in connects) Observe(t);
-                foreach (TcpClient? c in clients) c?.Dispose();
+                foreach (TcpClient c in clients) c.Dispose();
             }
         }
+
+        // How long an attempt runs before the next address is tried alongside it (RFC 8305 recommends 250 ms).
+        private const int AttemptDelayMs = 250;
 
         // Observes a task's eventual fault so it is not an unobserved task exception.
         private static void Observe(Task task) => _ = task.ContinueWith(t => { _ = t.Exception; }, TaskScheduler.Default);

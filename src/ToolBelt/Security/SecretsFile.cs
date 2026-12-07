@@ -211,6 +211,9 @@ namespace ToolBelt.Security
             if (HasLoneSurrogate(passphrase)) throw new ArgumentException("The passphrase contains an unpaired surrogate.", nameof(passphrase));
             // A folder is not a missing file: an empty store came back, and only the first save failed.
             if (Directory.Exists(path)) throw new ArgumentException($"The path '{path}' is a folder, not a file.", nameof(path));
+            // Nor is a path that can't name a file ("", "   ", "a|b"), for which File.Exists is false too.
+            if (path.Trim().Length == 0) throw new ArgumentException("The path is empty.", nameof(path));
+            if (path.IndexOfAny(Path.GetInvalidPathChars()) >= 0) throw new ArgumentException($"The path '{path}' contains a character not allowed in a path.", nameof(path));
             return File.Exists(path) ? Load(path, passphrase) : new SecretsFile();
         }
 

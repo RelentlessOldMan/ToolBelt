@@ -58,12 +58,13 @@ namespace ToolBelt.Security
             }
         }
 
-        // Checked before the hash object is made (a null path left it undisposed); an empty path failed inside FileStream,
-        // with ParamName null on .NET Framework.
+        // Checked before the hash object is made (a null path left it undisposed). An empty, blank or malformed path
+        // failed inside FileStream, with ParamName null on .NET Framework ("   ", "a|b") or an IOException on .NET.
         private static void CheckPath(string path)
         {
             if (path is null) throw new ArgumentNullException(nameof(path));
-            if (path.Length == 0) throw new ArgumentException("The path is empty.", nameof(path));
+            if (path.Trim().Length == 0) throw new ArgumentException("The path is empty.", nameof(path));
+            if (path.IndexOfAny(Path.GetInvalidPathChars()) >= 0) throw new ArgumentException($"The path '{path}' contains a character not allowed in a path.", nameof(path));
         }
 
         private static byte[] HashFile(HashAlgorithm algorithm, string path)
