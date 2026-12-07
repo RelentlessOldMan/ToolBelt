@@ -48,9 +48,10 @@ namespace ToolBelt.Process
         /// once the child exits the run reads its output until the pipes close or nothing has arrived for a second, so a
         /// grandchild holding them open can't keep the run waiting (it waited for the grandchild, or forever for a
         /// server); any text counts as arriving, a line not yet finished too, and is kept. The result is then not
-        /// flagged timed out. Time the line callbacks spend on text already read when the timeout runs out is the
+        /// flagged timed out. Time the line callbacks spend on output already read when the timeout runs out is the
         /// caller's, not the child's: the run waits while they get through it (each second must finish a call), so a slow
-        /// callback does not turn a child that exited on time into a timeout. Must be between zero and <see cref="int.MaxValue"/> milliseconds; <see cref="System.Threading.Timeout.InfiniteTimeSpan"/> means no
+        /// callback does not turn a child that exited on time into a timeout. The output goes on being read while a
+        /// callback runs, so what the child wrote before it exited counts as read. Must be between zero and <see cref="int.MaxValue"/> milliseconds; <see cref="System.Threading.Timeout.InfiniteTimeSpan"/> means no
         /// timeout. An invalid value throws before the child starts.
         /// </summary>
         public TimeSpan? Timeout { get; set; }
@@ -59,7 +60,9 @@ namespace ToolBelt.Process
         public bool ThrowOnNonZeroExit { get; set; }
 
         /// <summary>
-        /// Invoked for each line of standard output as it arrives, on a background thread. If it throws, the run
+        /// Invoked for each line of standard output as it arrives, in order, on a background thread of its own. A slow
+        /// callback doesn't hold up reading: the child is not slowed, and lines not yet handed over wait in memory
+        /// (as well as in <see cref="ProcessResult.StandardOutput"/>). If it throws, the run
         /// still completes and the first such exception is rethrown to the caller. No call starts after the run returns
         /// (a grandchild may still be writing to an inherited pipe after a timeout), and the run waits up to a second
         /// for a call already under way; one that runs longer than that carries on after the run returns, and anything
@@ -235,12 +238,51 @@ namespace ToolBelt.Process
             public readonly CountdownEvent ReadersLeft = new CountdownEvent(2);
         }
 
-        // One reader thread's progress: chunks it has read from the pipe, and chunks whose lines it has handed to the
-        // callback. A chunk read but not yet done is backlog the callback is still working through.
+        // One stream's progress. The reader thread reads the pipe and queues the lines (Queued); a thread of the stream's
+        // own hands them to the callback (Done). The callback
+        // ran on the reader thread, so while it was inside one, what the child wrote before exiting stayed in the pipe,
+        // unread, and counted against the child's timeout (R297-1). A line queued but not yet done is backlog.
         private sealed class Reader
         {
-            public long Read, Done;
+            public long Queued, Done;
+            public LineQueue? Queue;     // null with no callback
             public SafeHandle? Handle;   // the pipe, so a read still blocked once the run has returned can be cancelled
+        }
+
+        // Lines on their way from a reader thread to its callback thread. Take returns null once the reader has ended and
+        // the queue is empty, or, the next time it is called, once the run has returned (Done).
+        private sealed class LineQueue
+        {
+            private readonly Queue<string> _lines = new Queue<string>();
+            private bool _complete;
+
+            public void Add(string line)
+            {
+                lock (_lines)
+                {
+                    _lines.Enqueue(line);
+                    if (_lines.Count == 1) Monitor.Pulse(_lines);
+                }
+            }
+
+            public void Complete()
+            {
+                lock (_lines)
+                {
+                    _complete = true;
+                    Monitor.PulseAll(_lines);
+                }
+            }
+
+            public string? Take(RunState run)
+            {
+                lock (_lines)
+                {
+                    while (_lines.Count == 0 && !_complete) Monitor.Wait(_lines);
+                    if (Volatile.Read(ref run.Done) != 0) { _lines.Clear(); return null; }
+                    return _lines.Count == 0 ? null : _lines.Dequeue();
+                }
+            }
         }
 
         private static RunState Start(string fileName, string? arguments, ProcessRunOptions options)
@@ -299,8 +341,8 @@ namespace ToolBelt.Process
             StreamReader stdout = AsGiven(process.StandardOutput, options.Encoding), stderr = AsGiven(process.StandardError, options.Encoding);
             run.Out.Handle = (stdout.BaseStream as FileStream)?.SafeFileHandle;
             run.Err.Handle = (stderr.BaseStream as FileStream)?.SafeFileHandle;
-            StartThread(() => ReadLines(run, run.Out, stdout, run.Output, options.OnOutputLine, run.OutputEnd), "ProcessRunner stdout");
-            StartThread(() => ReadLines(run, run.Err, stderr, run.Error, options.OnErrorLine, run.ErrorEnd), "ProcessRunner stderr");
+            StartReader(run, run.Out, stdout, run.Output, options.OnOutputLine, run.OutputEnd, "stdout");
+            StartReader(run, run.Err, stderr, run.Error, options.OnErrorLine, run.ErrorEnd, "stderr");
 
             if (options.StandardInput != null)
             {
@@ -320,10 +362,41 @@ namespace ToolBelt.Process
         private static void StartThread(Action body, string name) =>
             new Thread(() => body()) { IsBackground = true, Name = name }.Start();
 
+        private static void StartReader(RunState run, Reader progress, StreamReader reader, StringBuilder buffer, Action<string>? callback,
+            TaskCompletionSource<bool> end, string name)
+        {
+            if (callback != null)
+            {
+                progress.Queue = new LineQueue();
+                StartThread(() => CallLines(run, progress, callback, end), "ProcessRunner " + name + " callback");
+            }
+            StartThread(() => ReadLines(run, progress, reader, buffer, end), "ProcessRunner " + name);
+        }
+
+        // The stream ends (ReadersLeft, end) once the reader has ended and the callback has had every line, or the run
+        // has returned.
+        private static void CallLines(RunState run, Reader progress, Action<string> callback, TaskCompletionSource<bool> end)
+        {
+            try
+            {
+                string? line;
+                while ((line = progress.Queue!.Take(run)) != null)
+                {
+                    OnLine(run, line, callback);
+                    Interlocked.Increment(ref progress.Done);
+                }
+            }
+            finally
+            {
+                run.ReadersLeft.Signal();
+                end.TrySetResult(true);
+            }
+        }
+
         private static StreamReader AsGiven(StreamReader framework, Encoding? encoding) =>
             encoding is null ? framework : new StreamReader(framework.BaseStream, encoding, detectEncodingFromByteOrderMarks: false, bufferSize: 4096);
 
-        private static void ReadLines(RunState run, Reader progress, StreamReader reader, StringBuilder buffer, Action<string>? callback, TaskCompletionSource<bool> end)
+        private static void ReadLines(RunState run, Reader progress, StreamReader reader, StringBuilder buffer, TaskCompletionSource<bool> end)
         {
             try
             {
@@ -331,14 +404,14 @@ namespace ToolBelt.Process
                 // a whole line arrived), so a run with no timeout ended early and the unfinished line was lost.
                 var chars = new char[4096];
                 var text = new StringBuilder();
-                StringBuilder? line = callback is null ? null : new StringBuilder();
+                LineQueue? queue = progress.Queue;
+                StringBuilder? line = queue is null ? null : new StringBuilder();
                 var lines = new List<string>();
                 bool afterCr = false;
                 int n;
                 // Done: the run has returned and nothing reads what follows (see ReleaseReaders).
                 while (Volatile.Read(ref run.Done) == 0 && (n = reader.Read(chars, 0, chars.Length)) > 0)
                 {
-                    Interlocked.Increment(ref progress.Read);
                     Interlocked.Increment(ref run.Lines);
                     text.Clear();
                     lines.Clear();
@@ -359,15 +432,17 @@ namespace ToolBelt.Process
                     text.Append(chars, start, n - start);
                     line?.Append(chars, start, n - start);
                     Capture(run, buffer, text.ToString());
-                    foreach (string l in lines) OnLine(run, l, callback);
-                    Interlocked.Increment(ref progress.Done);
+                    if (queue != null)
+                    {
+                        Interlocked.Add(ref progress.Queued, lines.Count); // before the callbacks can count them done
+                        foreach (string l in lines) queue.Add(l);
+                    }
                 }
                 // As ReadLine: an unfinished last line is still a line.
-                if (line != null && line.Length > 0)
+                if (queue != null && line!.Length > 0)
                 {
-                    Interlocked.Increment(ref progress.Read);
-                    OnLine(run, line.ToString(), callback);
-                    Interlocked.Increment(ref progress.Done);
+                    Interlocked.Increment(ref progress.Queued);
+                    queue.Add(line.ToString());
                 }
             }
             catch (OperationCanceledException) when (Volatile.Read(ref run.Done) != 0) { /* ReleaseReaders cancelled the read */ }
@@ -384,8 +459,12 @@ namespace ToolBelt.Process
             {
                 // Closed here, not left to the finalizer: the pipe handle stayed open as long as the process object lived.
                 try { reader.Dispose(); } catch { }
-                run.ReadersLeft.Signal();
-                end.TrySetResult(true);
+                if (progress.Queue != null) progress.Queue.Complete(); // CallLines ends the stream
+                else
+                {
+                    run.ReadersLeft.Signal();
+                    end.TrySetResult(true);
+                }
             }
         }
 
@@ -426,7 +505,7 @@ namespace ToolBelt.Process
             catch (Exception ex) { Interlocked.CompareExchange(ref run.CallbackError, ex, null); }
         }
 
-        // Runs on the reader threads. A throwing callback must not escape there (it would crash the host), so the
+        // Runs on the callback threads. A throwing callback must not escape there (it would crash the host), so the
         // first such exception is kept and rethrown to the caller once the run finishes.
         private static void OnLine(RunState run, string line, Action<string>? callback)
         {
@@ -523,20 +602,20 @@ namespace ToolBelt.Process
         // The output budget ran out with text already read still waiting for the callback: that time is the caller's, not
         // the child's. A child that exited in milliseconds, with a callback taking 100 ms a line for 30 lines, was
         // reported TimedOut (exit code 0) and the callback missed 12 of the lines StandardOutput held. The wait goes on
-        // while the callbacks get through what was read before the budget ran out (each grace period must finish one),
+        // while the callbacks get through the lines queued before the budget ran out (each grace period must finish one),
         // then allows the grace period for the pipes to close. Text read after that is the child's (or a grandchild's)
         // and still counts against the timeout.
         private static bool ReadersEndWithin(RunState run, int milliseconds)
         {
             if (run.ReadersLeft.Wait(milliseconds)) return true;
-            long outRead = Interlocked.Read(ref run.Out.Read), errRead = Interlocked.Read(ref run.Err.Read);
-            if (!Backlog(run, outRead, errRead)) return false;
+            long outQueued = Interlocked.Read(ref run.Out.Queued), errQueued = Interlocked.Read(ref run.Err.Queued);
+            if (!Backlog(run, outQueued, errQueued)) return false;
             do
             {
                 long done = Interlocked.Read(ref run.CallbacksDone);
                 if (run.ReadersLeft.Wait(OutputGraceMilliseconds)) return true;
                 if (Interlocked.Read(ref run.CallbacksDone) == done) return false; // a callback is stuck
-            } while (Backlog(run, outRead, errRead));
+            } while (Backlog(run, outQueued, errQueued));
             return run.ReadersLeft.Wait(OutputGraceMilliseconds);
         }
 
@@ -544,22 +623,22 @@ namespace ToolBelt.Process
         private static async Task<bool> OutputClosesWithin(RunState run, int milliseconds, CancellationToken cancellationToken)
         {
             if (await CompletesWithin(run.OutputClosed, milliseconds, cancellationToken).ConfigureAwait(false)) return true;
-            long outRead = Interlocked.Read(ref run.Out.Read), errRead = Interlocked.Read(ref run.Err.Read);
-            if (!Backlog(run, outRead, errRead)) return false;
+            long outQueued = Interlocked.Read(ref run.Out.Queued), errQueued = Interlocked.Read(ref run.Err.Queued);
+            if (!Backlog(run, outQueued, errQueued)) return false;
             do
             {
                 if (cancellationToken.IsCancellationRequested) return false;
                 long done = Interlocked.Read(ref run.CallbacksDone);
                 if (await CompletesWithin(run.OutputClosed, OutputGraceMilliseconds, cancellationToken).ConfigureAwait(false)) return true;
                 if (Interlocked.Read(ref run.CallbacksDone) == done) return false;
-            } while (Backlog(run, outRead, errRead));
+            } while (Backlog(run, outQueued, errQueued));
             return !cancellationToken.IsCancellationRequested
                 && await CompletesWithin(run.OutputClosed, OutputGraceMilliseconds, cancellationToken).ConfigureAwait(false);
         }
 
-        // Whether a reader still has lines to hand to its callback from the chunks it had read by the snapshot.
-        private static bool Backlog(RunState run, long outRead, long errRead) =>
-            Interlocked.Read(ref run.Out.Done) < outRead || Interlocked.Read(ref run.Err.Done) < errRead;
+        // Whether a callback still has lines to get through from those queued by the snapshot.
+        private static bool Backlog(RunState run, long outQueued, long errQueued) =>
+            Interlocked.Read(ref run.Out.Done) < outQueued || Interlocked.Read(ref run.Err.Done) < errQueued;
 
         // Once the run has returned nothing reads the pipes, but a grandchild holding them open kept both reader threads
         // blocked in Read, with the pipe handles, for its whole life: ten runs that each left a daemon behind took a

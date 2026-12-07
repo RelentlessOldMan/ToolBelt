@@ -63,11 +63,19 @@ namespace ToolBelt.Tests.Threading
 
         // ---- ProcessRunner ----
 
+        // The threads outside the pool: the pool adds workers under load (3 to 6 during a loaded run, failing the check on
+        // the released code too), while the reader threads these tests watch for are threads of their own.
         private static int Threads()
         {
             using var me = System.Diagnostics.Process.GetCurrentProcess();
+#if NET
+            return me.Threads.Count - ThreadPool.ThreadCount;
+#else
             return me.Threads.Count;
+#endif
         }
+
+        private const string WarmUp = "/c \"start /b ping -n 2 127.0.0.1 >nul & echo warm\"";
 
         // Each run whose grandchild kept the inherited pipes left its two reader threads blocked in Read, with the pipe
         // handles, until the grandchild exited: ten runs that left a daemon behind took the host from 7 threads to 31.
@@ -75,7 +83,10 @@ namespace ToolBelt.Tests.Threading
         {
             if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) return;
             const string Args = "/c \"start /b ping -n 12 127.0.0.1 >nul & echo hi\"";
-            ProcessRunner.Run("cmd.exe", "/c echo warm"); // the pool and the runner's statics, before the baseline
+            // Warmed on the same path (a grandchild holding the pipes, gone in a second), so the pool's workers and the
+            // timer thread it starts are in the baseline: run alone, a plain warm-up left them out and the count rose by 4.
+            ProcessRunner.Run("cmd.exe", WarmUp);
+            Thread.Sleep(2500);
             int before = Threads();
             const int Runs = 6;
             for (int i = 0; i < Runs; i++)
@@ -100,7 +111,8 @@ namespace ToolBelt.Tests.Threading
         public async Task ProcessRunner_GrandchildHoldingThePipes_Async_DoesNotKeepTheReaderThreads()
         {
             if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) return;
-            await ProcessRunner.RunAsync("cmd.exe", "/c echo warm");
+            await ProcessRunner.RunAsync("cmd.exe", WarmUp);
+            await Task.Delay(2500);
             int before = Threads();
             for (int i = 0; i < 6; i++)
             {

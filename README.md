@@ -577,7 +577,7 @@ src/
       AuthenticatedEncryption.cs  AES-GCM AEAD: self-describing nonce‖ct‖tag blob + detached form (net8.0)
     Process/
       ProcessRunner.cs      run a child: deadlock-free capture, timeout + tree-kill, stdin/env/cancel; with no timeout, stops reading when output goes quiet after exit;
-                            a slow line callback is not the child's timeout; on Windows a grandchild holding the pipes does not keep the reader threads
+                            line callbacks run on their own thread, so reading never waits on them and a slow one is not the child's timeout; on Windows a grandchild holding the pipes does not keep the reader threads
       WhichExe.cs           resolve an executable on PATH (+ PATHEXT on Windows); C:tool.exe against drive C's current directory, a stream name gives null
       ShellOpen.cs          open a file/folder/URL with the default handler (per-OS)
     Logging/
@@ -1101,6 +1101,7 @@ tests/
       ConcurrencyReview297Tests.cs (round 297: Retry and AsyncEvent resume on the pool; ProcessRunner's Encoding as given; Hedged's cancel; Throttle.TimeUntilNext after a step back)
       ConcurrencyReview298Tests.cs (round 298: PeriodicWorker's Dispose from a delay; TaskRace resumes on the pool; WithTimeout rounds up)
       ConcurrencyReview299Tests.cs (round 299: sub-millisecond delays rounded up in PeriodicWorker, Hedged, Retry and CreateLinkedTimeout; CompleteAsync resumes on the pool; Retry rejects a negative delay)
+      ConcurrencyReview300Tests.cs (round 300: a slow line callback no longer turns output still in the pipe into a timeout)
       FlakeRootCauseTests.cs  (round 46: pipeline, async log sink and process readers run off the thread pool)
       CallbackReview54Tests.cs (round 54, cross-cutting: throwing comparers, hashes, clocks, handlers, error sinks and token callbacks)
       CancelDisposeReview55Tests.cs (round 55, cross-cutting: the caller's token, cancelled tokens honoured, Dispose racing the work)
