@@ -40,8 +40,9 @@ namespace ToolBelt.Security
         /// </summary>
         public static byte[] Encrypt(byte[] key, byte[] plaintext, byte[]? associatedData = null)
         {
-            if (plaintext is null) throw new ArgumentNullException(nameof(plaintext));
+            // In parameter order: a null key with a null plaintext was reported as the plaintext.
             ValidateKey(key);
+            if (plaintext is null) throw new ArgumentNullException(nameof(plaintext));
             // A plaintext within 28 bytes of the largest array threw OutOfMemoryException making the message.
             if (plaintext.Length > 0x7FFFFFC7 - NonceSize - TagSize)
                 throw new ArgumentException("The plaintext is too long to encrypt into one array.", nameof(plaintext));
@@ -61,6 +62,7 @@ namespace ToolBelt.Security
         /// <summary>Encrypts a UTF-8 string (a lone surrogate throws <see cref="ArgumentException"/>). See <see cref="Encrypt(byte[], byte[], byte[])"/>.</summary>
         public static byte[] Encrypt(byte[] key, string plaintext, byte[]? associatedData = null)
         {
+            ValidateKey(key);   // first: a null key with a lone surrogate was reported as the plaintext, after encoding it
             if (plaintext is null) throw new ArgumentNullException(nameof(plaintext));
             byte[] bytes;
             try { bytes = StrictUtf8.GetBytes(plaintext); }
@@ -78,8 +80,8 @@ namespace ToolBelt.Security
         /// </summary>
         public static byte[] Decrypt(byte[] key, byte[] message, byte[]? associatedData = null)
         {
+            ValidateKey(key);   // first: a null key with a null message was reported as the message
             if (message is null) throw new ArgumentNullException(nameof(message));
-            ValidateKey(key);
             // A truncated blob is altered input, which the class promises fails as a CryptographicException (as it did from
             // 28 bytes up); this was an ArgumentException, which a caller catching the promised type let through.
             if (message.Length < NonceSize + TagSize)
@@ -138,9 +140,9 @@ namespace ToolBelt.Security
             if (ciphertext is null) throw new ArgumentNullException(nameof(ciphertext));
             if (tag is null) throw new ArgumentNullException(nameof(tag));
             if (plaintext is null) throw new ArgumentNullException(nameof(plaintext));
+            ValidateTagLength(tag.Length, nameof(tag));   // before the plaintext's length: a bad tag was reported as the plaintext
             if (plaintext.Length != ciphertext.Length)
                 throw new ArgumentException("Plaintext buffer must be the same length as the ciphertext.", nameof(plaintext));
-            ValidateTagLength(tag.Length, nameof(tag));
 
             using var gcm = new AesGcm(key, tag.Length);
             gcm.Decrypt(nonce, ciphertext, tag, plaintext, associatedData);

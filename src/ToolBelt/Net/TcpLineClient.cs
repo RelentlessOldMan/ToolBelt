@@ -55,6 +55,9 @@ namespace ToolBelt.Net
             // A blank host went to DNS and failed as SocketException "No such host is known" (PortCheck and HostInfo
             // refuse it).
             if (host.Trim().Length == 0) throw new ArgumentException("Host must not be empty or blank.", nameof(host));
+            // Windows cuts a name at a NUL, so "localhost\0.example.com" resolved (and connected) to this machine: a caller
+            // that vetted the name was sent somewhere else.
+            if (host.IndexOf('\0') >= 0) throw new ArgumentException("The host contains a NUL character.", nameof(host));
             // Port 0 was accepted, and failed later as a SocketException: no connection can be made to it.
             if (port < 1 || port > IPEndPoint.MaxPort)
                 throw new ArgumentOutOfRangeException(nameof(port), port, "Port must be in [1, 65535].");
@@ -63,11 +66,6 @@ namespace ToolBelt.Net
             int writeMs = writeTimeout.HasValue ? ToMilliseconds(writeTimeout.Value, nameof(writeTimeout)) : Timeout.Infinite;
             encoding ??= new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
-            _client = Connect(host, port, connectMs);
-
-            _stream = _client.GetStream();
-            _stream.ReadTimeout = readMs;
-            _stream.WriteTimeout = writeMs;
             // A throwing decoder was reset after a bad byte and the bytes were decoded again one at a time, which dropped a
             // character split across reads, assumed UTF-8 when skipping (a lone UTF-16 surrogate misaligned every later
             // line) and threw once per bad byte. A copy of the encoding counts bad bytes instead of throwing and keeps its
@@ -89,6 +87,13 @@ namespace ToolBelt.Net
                 _sending = (Encoding)encoding.Clone();
                 _sending.EncoderFallback = EncoderFallback.ExceptionFallback;
             }
+
+            // Connected only once the encoding is set up: a custom encoding that threw while it was (in Clone or
+            // GetMaxCharCount, say) left the connected socket open, with no object to dispose it.
+            _client = Connect(host, port, connectMs);
+            _stream = _client.GetStream();
+            _stream.ReadTimeout = readMs;
+            _stream.WriteTimeout = writeMs;
         }
 
         /// <summary>
@@ -337,6 +342,11 @@ namespace ToolBelt.Net
             Exception? failure = null;
             int next = 0;
             long nextStart = 0;
+            // Capped at an equal share of the time left: a fixed 250 ms left no time for 127.0.0.1 under a connect timeout of
+            // 250 ms or less, so "localhost" still missed a service on IPv4 loopback alone.
+            long attemptDelay = connectMs == Timeout.Infinite || addresses.Length == 0
+                ? AttemptDelayMs
+                : Math.Min(AttemptDelayMs, Math.Max(0, connectMs - clock.ElapsedMilliseconds) / addresses.Length);
             try
             {
                 while (true)
@@ -349,7 +359,7 @@ namespace ToolBelt.Net
                         try { connects.Add(client.ConnectAsync(addresses[next], port)); clients.Add(client); }
                         catch (Exception ex) when (!(ex is OutOfMemoryException)) { client.Dispose(); failure = ex; }
                         next++;
-                        nextStart = clock.ElapsedMilliseconds + AttemptDelayMs;
+                        nextStart = clock.ElapsedMilliseconds + attemptDelay;
                         continue;
                     }
                     if (connects.Count == 0) throw failure ?? new SocketException((int)SocketError.HostNotFound);

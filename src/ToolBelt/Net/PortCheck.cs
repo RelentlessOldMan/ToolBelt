@@ -39,6 +39,9 @@ namespace ToolBelt.Net
             if (host is null) throw new ArgumentNullException(nameof(host));
             // An empty host was a connect failure caught below, so false: a caller's mistake read as "unreachable".
             if (host.Trim().Length == 0) throw new ArgumentException("The host is empty.", nameof(host));
+            // Windows cuts a name at a NUL, so "localhost\0.example.com" resolved (and connected) to this machine: a caller
+            // that vetted the name was sent somewhere else.
+            if (host.IndexOf('\0') >= 0) throw new ArgumentException("The host contains a NUL character.", nameof(host));
             // Port 0 is not one a connection can be made to: it was accepted, and answered false as though closed.
             if (port < 1 || port > 65535) throw new ArgumentOutOfRangeException(nameof(port), port, "Port must be in [1, 65535].");
             if (timeout <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(timeout), timeout, "Timeout must be positive.");
@@ -65,6 +68,11 @@ namespace ToolBelt.Net
             var owners = new List<TcpClient>(addresses.Length);
             int next = 0;
             long nextStart = 0;
+            // Capped at an equal share of the time left: a fixed 250 ms left no time for 127.0.0.1 under a connect timeout of
+            // 250 ms or less, so "localhost" still missed a service on IPv4 loopback alone.
+            long attemptDelay = wait == Timeout.Infinite || addresses.Length == 0
+                ? AttemptDelayMs
+                : Math.Min(AttemptDelayMs, Math.Max(0, wait - clock.ElapsedMilliseconds) / addresses.Length);
             try
             {
                 while (true)
@@ -78,7 +86,7 @@ namespace ToolBelt.Net
                         try { connects.Add(client.ConnectAsync(addresses[next], port)); owners.Add(client); }
                         catch (Exception ex) when (!(ex is OutOfMemoryException)) { } // an address this socket can't reach
                         next++;
-                        nextStart = clock.ElapsedMilliseconds + AttemptDelayMs;
+                        nextStart = clock.ElapsedMilliseconds + attemptDelay;
                         continue;
                     }
                     if (connects.Count == 0) return false;

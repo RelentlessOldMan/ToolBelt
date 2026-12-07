@@ -42,6 +42,9 @@ namespace ToolBelt.Net
             // The DNS API takes "" as this machine, so an empty host resolved to the local addresses (LocalAddresses is
             // the way to ask for those).
             if (host.Trim().Length == 0) throw new ArgumentException("The host is empty.", nameof(host));
+            // Windows cuts a name at a NUL, so "localhost\0.example.com" resolved (and connected) to this machine: a caller
+            // that vetted the name was sent somewhere else.
+            if (host.IndexOf('\0') >= 0) throw new ArgumentException("The host contains a NUL character.", nameof(host));
             if (timeout <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(timeout), timeout, "Timeout must be positive.");
 
             Task<IPAddress[]> lookup;

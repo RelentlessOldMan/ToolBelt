@@ -101,6 +101,7 @@ namespace ToolBelt.Net
     public static class HttpDownload
     {
         private static readonly Lazy<HttpClient> Shared = new Lazy<HttpClient>(() => new HttpClient());
+        private static readonly char[] InvalidNameChars = Path.GetInvalidFileNameChars();
 
         public static async Task<HttpDownloadResult> ToFileAsync(
             string url, string destinationPath, HttpDownloadOptions? options = null, CancellationToken cancellationToken = default)
@@ -133,6 +134,13 @@ namespace ToolBelt.Net
             string destination;
             try { destination = Path.GetFullPath(destinationPath); }
             catch (ArgumentException ex) { throw new ArgumentException(ex.Message, nameof(destinationPath), ex); }   // was "path"
+            // A name the file system refuses ("a|b", "a?b" on Windows) was found only at the first write, after the whole
+            // request; .NET Framework's GetFullPath refuses them above. A colon is left alone: "file:stream" names a stream.
+            string root = Path.GetPathRoot(destination) ?? "";
+            foreach (string part in destination.Substring(root.Length).Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
+                foreach (char c in part)
+                    if (c != ':' && Array.IndexOf(InvalidNameChars, c) >= 0)
+                        throw new ArgumentException($"The destination '{destinationPath}' contains a character not allowed in a file name.", nameof(destinationPath));
             // A folder for a destination downloaded the whole body, then failed to replace it (and under Resume left a
             // stray ".part" inside it).
             if (destinationPath.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal)
