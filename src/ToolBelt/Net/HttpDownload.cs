@@ -246,6 +246,12 @@ namespace ToolBelt.Net
             int status = (int)response.StatusCode;
             ContentRangeHeaderValue? range = response.Content.Headers.ContentRange;
             long? contentLength = response.Content.Headers.ContentLength;
+            // A range in another unit ("items 10-19/20") was taken as bytes: appended at byte 10, it was reported a success.
+            if (range != null && (status == 206 || status == 416) && !string.Equals(range.Unit, "bytes", StringComparison.OrdinalIgnoreCase))
+            {
+                if (existing > 0) Discard(partial, destination);
+                throw new HttpDownloadException($"Server answered {url} with a range in '{range.Unit}', not bytes.");
+            }
 
             bool resumed;
             long? total;
@@ -265,9 +271,10 @@ namespace ToolBelt.Net
             if (status == 206 && existing > 0 && range == null)
             {
                 // A single-range 206 must carry Content-Range (RFC 9110 15.3.7): without it there is no telling where
-                // the body starts, so appending could corrupt the file.
+                // the body starts, so appending could corrupt the file. A malformed one reads as none ("bytes 10-29/20"),
+                // so the message says "valid": it said there was none.
                 Discard(partial, destination);
-                throw new HttpDownloadException($"Server answered the resume of {url} with 206 but no Content-Range; the partial file was deleted, so the next download starts over.");
+                throw new HttpDownloadException($"Server answered the resume of {url} with 206 but no valid Content-Range; the partial file was deleted, so the next download starts over.");
             }
             long? end = null;   // where this answer's bytes end (a 206's range may stop short of the file's end)
             if (status == 206 && range != null && range.From.HasValue && range.To.HasValue && range.Length is null
@@ -313,7 +320,7 @@ namespace ToolBelt.Net
                 }
                 // Without a range asked for, the message read "starting at byte  for".
                 throw new HttpDownloadException(range is null
-                    ? $"Server answered {url} with 206 but no Content-Range, though no range was asked for."
+                    ? $"Server answered {url} with 206 but no valid Content-Range, though no range was asked for."
                     : $"Server returned a range starting at byte {from} for {url}; byte 0 was requested.");
             }
             else if (status == 416 && existing > 0)

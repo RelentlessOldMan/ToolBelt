@@ -1139,6 +1139,7 @@ tests/
       SecurityNetTimeReview302Tests.cs (round 302: TcpLineClient tries every address at once, hash objects disposed on a null argument, Hmac's argument order, ConstantTime's hidden object.Equals)
       SecurityNetTimeReview303Tests.cs (round 303: one connection to a server on both loopbacks, .NET Framework's DNS parameter name, paths that can't name a file, a U+FEFF after bad bytes)
       SecurityNetTimeReview304Tests.cs (round 304: the address delay under a short timeout, a NUL in the host, a throwing encoding, HttpDownload destinations, AuthenticatedEncryption's argument order)
+      SecurityNetTimeReview305Tests.cs (round 305: a Content-Range in another unit, a malformed one reported as missing)
       TimeOfDayRangeTests.cs
       UnixTimeTests.cs
     Visualization/
