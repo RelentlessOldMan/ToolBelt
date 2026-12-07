@@ -40,7 +40,8 @@ namespace ToolBelt.Resilience
 
         /// <summary>
         /// The delay implementation. Defaults to <see cref="Task.Delay(TimeSpan, CancellationToken)"/>, waited
-        /// in pieces when the delay is longer than it accepts. Tests replace this with a delegate that records
+        /// in pieces when the delay is longer than it accepts and rounded up to whole milliseconds (Task.Delay
+        /// truncates); a negative delay other than <see cref="Timeout.InfiniteTimeSpan"/> is rejected. Tests replace this with a delegate that records
         /// the requested delay and returns immediately, so no wall-clock time passes. One that throws or faults
         /// (other than for the caller's cancellation) ends the run with an <see cref="AggregateException"/> holding
         /// the operation's exception, then the delay's.
@@ -49,6 +50,9 @@ namespace ToolBelt.Resilience
 
         private static async Task LongDelay(TimeSpan delay, CancellationToken cancellationToken)
         {
+            // As Task.Delay: truncated, -1.5 ms became -1 (infinite) and waited for good, and -0.5 ms returned at once.
+            if (delay < TimeSpan.Zero && delay != Timeout.InfiniteTimeSpan)
+                throw new ArgumentOutOfRangeException(nameof(delay), delay, "Delay must not be negative (or Timeout.InfiniteTimeSpan).");
             // Task.Delay takes at most int.MaxValue milliseconds on every target.
             var longest = TimeSpan.FromMilliseconds(int.MaxValue);
             while (delay > longest)
@@ -56,8 +60,12 @@ namespace ToolBelt.Resilience
                 await Task.Delay(longest, cancellationToken).ConfigureAwait(false);
                 delay -= longest;
             }
-            await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
+            await Task.Delay(RoundUp(delay), cancellationToken).ConfigureAwait(false);   // at most longest, rounded
         }
+
+        // Rounded up to whole milliseconds, which Task.Delay truncates to: a 0.5 ms backoff retried at once.
+        private static TimeSpan RoundUp(TimeSpan t) => t.Ticks % TimeSpan.TicksPerMillisecond == 0 ? t
+            : TimeSpan.FromTicks(t.Ticks - t.Ticks % TimeSpan.TicksPerMillisecond + TimeSpan.TicksPerMillisecond);
 
         internal void Validate()
         {

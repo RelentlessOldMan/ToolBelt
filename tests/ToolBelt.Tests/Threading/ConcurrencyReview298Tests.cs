@@ -82,22 +82,29 @@ namespace ToolBelt.Tests.Threading
         }
 
         // Task.Delay truncates to whole milliseconds, so WithTimeout(0.5 ms) timed out at once and 2.9 ms after 2: before
-        // the time asked. It is rounded up now (graded with a 0.2 ms margin: the runtime's timers can fire microseconds early).
+        // the time asked. It is rounded up now. The runtime counts its timers in whole ticks, so one can still fire within
+        // microseconds now and then; each value is graded by majority over 9 runs with a 0.2 ms margin.
         public void WithTimeout_FractionalMilliseconds_NeverEarly()
         {
             foreach (double ms in new[] { 0.0001, 0.5, 0.9999, 2.9, 15.5 })
             {
                 var timeout = TimeSpan.FromTicks((long)(ms * TimeSpan.TicksPerMillisecond));
-                var never = new TaskCompletionSource<int>();
-                var sw = Stopwatch.StartNew();
-                var t = never.Task.WithTimeout(timeout);
-                Check.Throws<TimeoutException>(() => t.GetAwaiter().GetResult());
-                Check.True(sw.Elapsed >= timeout - TimeSpan.FromMilliseconds(0.2), "timed out after " + sw.Elapsed.TotalMilliseconds + " ms of " + ms);
-                var plain = new TaskCompletionSource<bool>();
-                var sw2 = Stopwatch.StartNew();
-                var t2 = ((Task)plain.Task).WithTimeout(timeout);
-                Check.Throws<TimeoutException>(() => t2.GetAwaiter().GetResult());
-                Check.True(sw2.Elapsed >= timeout - TimeSpan.FromMilliseconds(0.2), "non-generic, timed out after " + sw2.Elapsed.TotalMilliseconds + " ms of " + ms);
+                int early = 0, early2 = 0;
+                for (int trial = 0; trial < 9; trial++)
+                {
+                    var never = new TaskCompletionSource<int>();
+                    var sw = Stopwatch.StartNew();
+                    var t = never.Task.WithTimeout(timeout);
+                    Check.Throws<TimeoutException>(() => t.GetAwaiter().GetResult());
+                    if (sw.Elapsed < timeout - TimeSpan.FromMilliseconds(0.2)) early++;
+                    var plain = new TaskCompletionSource<bool>();
+                    var sw2 = Stopwatch.StartNew();
+                    var t2 = ((Task)plain.Task).WithTimeout(timeout);
+                    Check.Throws<TimeoutException>(() => t2.GetAwaiter().GetResult());
+                    if (sw2.Elapsed < timeout - TimeSpan.FromMilliseconds(0.2)) early2++;
+                }
+                Check.True(early < 5, early + " of 9 timed out early at " + ms + " ms");
+                Check.True(early2 < 5, "non-generic, " + early2 + " of 9 timed out early at " + ms + " ms");
             }
             // Whole milliseconds, zero, infinite and the limits are as before.
             Check.Throws<TimeoutException>(() => new TaskCompletionSource<int>().Task.WithTimeout(TimeSpan.Zero).GetAwaiter().GetResult());

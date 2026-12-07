@@ -40,8 +40,13 @@ namespace ToolBelt.Threading
                 throw new ArgumentOutOfRangeException(nameof(interval), interval, "Interval must be at most int.MaxValue milliseconds (about 24.8 days), the longest Task.Delay accepts on every target (.NET 6+ alone accepts twice that).");
             _interval = interval;
             _onError = onError;
-            _delay = delay ?? ((ts, ct) => Task.Delay(ts, ct));
+            _delay = delay ?? ((ts, ct) => Task.Delay(RoundUp(ts), ct));
         }
+
+        // Rounded up to whole milliseconds, which Task.Delay truncates to: a 0.5 ms interval waited 0
+        // (16 million runs in 300 ms) and 1.5 ms waited 1. The interval is at most int.MaxValue ms, so this stays in range.
+        private static TimeSpan RoundUp(TimeSpan t) => t.Ticks % TimeSpan.TicksPerMillisecond == 0 ? t
+            : TimeSpan.FromTicks(t.Ticks - t.Ticks % TimeSpan.TicksPerMillisecond + TimeSpan.TicksPerMillisecond);
 
         /// <summary>Starts the loop. Throws if already started, or <see cref="ObjectDisposedException"/> once disposed.</summary>
         public void Start()

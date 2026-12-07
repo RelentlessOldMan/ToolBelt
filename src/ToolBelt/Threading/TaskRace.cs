@@ -88,7 +88,7 @@ namespace ToolBelt.Threading
                             if (timer is null)
                             {
                                 timerCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
-                                timer = Task.Delay(hedgeDelay, timerCts.Token);
+                                timer = Task.Delay(RoundUp(hedgeDelay), timerCts.Token);   // hedges: at most int.MaxValue ms
                             }
                             if (await Task.WhenAny(next, timer).ConfigureAwait(false) == timer && !next.IsCompleted)
                             {
@@ -232,6 +232,10 @@ namespace ToolBelt.Threading
 
         private static Exception Unwrap(Task t)
             => t.IsCanceled ? new TaskCanceledException(t) : (t.Exception!.InnerExceptions.Count == 1 ? t.Exception.InnerException! : t.Exception);
+
+        // Rounded up to whole milliseconds, which Task.Delay truncates to: a 0.5 ms hedgeDelay hedged at once.
+        private static TimeSpan RoundUp(TimeSpan t) => t.Ticks % TimeSpan.TicksPerMillisecond == 0 ? t
+            : TimeSpan.FromTicks(t.Ticks - t.Ticks % TimeSpan.TicksPerMillisecond + TimeSpan.TicksPerMillisecond);
 
         private static async Task Quietly(IEnumerable<Task> tasks)
         {

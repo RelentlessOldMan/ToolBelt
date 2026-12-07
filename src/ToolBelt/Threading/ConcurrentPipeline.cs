@@ -230,7 +230,11 @@ namespace ToolBelt.Threading
             // From the consumer, waiting for the drain waited on the caller itself: it hung, and so did every later
             // CompleteAsync and Dispose.
             if (InConsumer()) return;
-            await _loop.ConfigureAwait(false);
+            // On the pool when the drain is still running: awaited directly, the caller went on in the consumer's own
+            // dedicated thread, where t_loop marks it as the consumer.
+            Task loop = _loop.IsCompleted ? _loop
+                : _loop.ContinueWith(t => t, CancellationToken.None, TaskContinuationOptions.DenyChildAttach, TaskScheduler.Default).Unwrap();
+            await loop.ConfigureAwait(false);
             // A Dispose racing the drain stopped the consumer with items still buffered, and this reported success.
             if (!_drained)
                 throw new ObjectDisposedException(GetType().Name, "The pipeline was disposed before its buffer drained.");

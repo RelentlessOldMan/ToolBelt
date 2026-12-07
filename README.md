@@ -1100,6 +1100,7 @@ tests/
       ConcurrencyReview296Tests.cs (round 296: PeriodicWorker resumes on the pool, not the completing thread; Retry's cancelled last attempt)
       ConcurrencyReview297Tests.cs (round 297: Retry and AsyncEvent resume on the pool; ProcessRunner's Encoding as given; Hedged's cancel; Throttle.TimeUntilNext after a step back)
       ConcurrencyReview298Tests.cs (round 298: PeriodicWorker's Dispose from a delay; TaskRace resumes on the pool; WithTimeout rounds up)
+      ConcurrencyReview299Tests.cs (round 299: sub-millisecond delays rounded up in PeriodicWorker, Hedged, Retry and CreateLinkedTimeout; CompleteAsync resumes on the pool; Retry rejects a negative delay)
       FlakeRootCauseTests.cs  (round 46: pipeline, async log sink and process readers run off the thread pool)
       CallbackReview54Tests.cs (round 54, cross-cutting: throwing comparers, hashes, clocks, handlers, error sinks and token callbacks)
       CancelDisposeReview55Tests.cs (round 55, cross-cutting: the caller's token, cancelled tokens honoured, Dispose racing the work)

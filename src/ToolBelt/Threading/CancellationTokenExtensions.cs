@@ -55,7 +55,20 @@ namespace ToolBelt.Threading
             var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
             try
             {
-                cts.CancelAfter(timeout); // throws above the runtime's limit (about 24.8 days on .NET Framework)
+                // Rounded up to whole milliseconds, which CancelAfter truncates to: 0.5 ms cancelled at once. Just past the
+                // longest whole delay the runtime accepts, the truncated value is kept.
+                bool scheduled = false;
+                if (timeout.Ticks % TimeSpan.TicksPerMillisecond != 0   // never Infinite (-1 ms, whole)
+                    && timeout.Ticks <= long.MaxValue - TimeSpan.TicksPerMillisecond)
+                {
+                    try
+                    {
+                        cts.CancelAfter(TimeSpan.FromTicks(timeout.Ticks - timeout.Ticks % TimeSpan.TicksPerMillisecond + TimeSpan.TicksPerMillisecond));
+                        scheduled = true;
+                    }
+                    catch (ArgumentOutOfRangeException) { }
+                }
+                if (!scheduled) cts.CancelAfter(timeout); // throws above the runtime's limit (about 24.8 days on .NET Framework)
             }
             catch (ArgumentOutOfRangeException ex)
             {
