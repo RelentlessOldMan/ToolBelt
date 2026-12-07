@@ -50,7 +50,9 @@ namespace ToolBelt.Security
             if (string.IsNullOrEmpty(name.Name))
                 throw new ArgumentException("The hash algorithm name is empty.", nameof(algorithm));
             try { return IncrementalHash.CreateHash(name); }
-            catch (CryptographicException ex)
+            // A hash the platform doesn't support (SHA3-256 on Windows before its SHA-3 support) threw
+            // PlatformNotSupportedException on .NET 8, where .NET Framework threw this ArgumentException.
+            catch (Exception ex) when (ex is CryptographicException || ex is PlatformNotSupportedException)
             {
                 throw new ArgumentException("Unknown hash algorithm '" + name.Name + "'.", nameof(algorithm), ex);
             }

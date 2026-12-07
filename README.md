@@ -354,7 +354,7 @@ src/
     Net/
       CidrRange.cs          CIDR block (v4/v6): parse, Contains, network/broadcast, count, enumerate
       IpUtils.cs            private/loopback detection, IPv4 netmask <-> prefix length
-      PortCheck.cs          TCP reachability within a timeout + find a free local port
+      PortCheck.cs          TCP reachability within a timeout (every address of the host tried at once) + find a free local port
       TcpLineClient.cs      line-oriented TCP client (connect/read/write timeouts, MaxLineLength, partial lines survive a timeout,
                             a strict encoding's bad line throws once and is dropped)
       HostInfo.cs           local host/interface info + DNS resolve with a timeout
@@ -1135,6 +1135,7 @@ tests/
       SecurityNetTimeReview218Tests.cs (round 218: HttpDownload resumes without a total, short ranges from byte 0, 204 and 205 answers)
       SecurityNetTimeReview231Tests.cs (round 231: CronScheduler's Dispose from the delay and its abandoned waits' faults, SecretsFile's Save and Load on a folder)
       SecurityNetTimeReview234Tests.cs (round 234: CronScheduler's Dispose from a job's token callback, HttpDownload's progress failure after the idle timer fired)
+      SecurityNetTimeReview301Tests.cs (round 301: PortCheck tries every address at once, CreateIncremental's unsupported SHA-3, Encrypt near the largest array)
       TimeOfDayRangeTests.cs
       UnixTimeTests.cs
     Visualization/

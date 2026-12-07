@@ -42,6 +42,9 @@ namespace ToolBelt.Security
         {
             if (plaintext is null) throw new ArgumentNullException(nameof(plaintext));
             ValidateKey(key);
+            // A plaintext within 28 bytes of the largest array threw OutOfMemoryException making the message.
+            if (plaintext.Length > 0x7FFFFFC7 - NonceSize - TagSize)
+                throw new ArgumentException("The plaintext is too long to encrypt into one array.", nameof(plaintext));
 
             var message = new byte[NonceSize + plaintext.Length + TagSize];
             FillNonce(message); // first NonceSize bytes

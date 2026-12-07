@@ -1,5 +1,7 @@
 // ToolBelt drop-in — fully self-contained (BCL only).
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Threading;
@@ -40,33 +42,53 @@ namespace ToolBelt.Net
             if (port < 1 || port > 65535) throw new ArgumentOutOfRangeException(nameof(port), port, "Port must be in [1, 65535].");
             if (timeout <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(timeout), timeout, "Timeout must be positive.");
 
-            var client = NewClient();
+            var clock = Stopwatch.StartNew();
+            int wait = WaitMilliseconds(timeout);
+            Task<IPAddress[]> resolve;
             try
             {
-                Task connect;
-                bool completed;
-                try
-                {
-                    connect = client.ConnectAsync(host, port);   // may throw before it returns a task
-                    completed = connect.Wait(WaitMilliseconds(timeout));
-                }
-                // A host the DNS API refuses (one over 255 characters) is a caller's mistake, not "unreachable".
-                catch (Exception ex) when (BadHost(ex) is Exception bad) { throw bad; }
-                catch { return false; } // connection refused / DNS failure surface here
+                resolve = Dns.GetHostAddressesAsync(host);   // may throw before it returns a task
+                if (!resolve.Wait(wait)) { Observe(resolve); return false; }
+            }
+            // A host the DNS API refuses (one over 255 characters) is a caller's mistake, not "unreachable".
+            catch (Exception ex) when (BadHost(ex) is Exception bad) { throw bad; }
+            catch { return false; } // DNS failure surfaces here
 
-                if (!completed)
+            // Every address is tried at once: one at a time, "localhost" spent about 2 s on a refused ::1 before trying
+            // 127.0.0.1, so a listener on IPv4 loopback alone was reported unreachable within a shorter timeout.
+            IPAddress[] addresses = resolve.Result;
+            var clients = new TcpClient[addresses.Length];
+            var connects = new List<Task>(addresses.Length);
+            var owners = new List<TcpClient>(addresses.Length);
+            try
+            {
+                for (int i = 0; i < addresses.Length; i++)
                 {
-                    // Observe the eventual fault so it is not an unobserved task exception.
-                    _ = connect.ContinueWith(t => { _ = t.Exception; }, TaskScheduler.Default);
-                    return false;
+                    clients[i] = NewClient();
+                    try { connects.Add(clients[i].ConnectAsync(addresses[i], port)); owners.Add(clients[i]); }
+                    catch (Exception ex) when (!(ex is OutOfMemoryException)) { } // an address this socket can't reach
                 }
-                return client.Connected;
+                while (connects.Count > 0)
+                {
+                    int left = wait == Timeout.Infinite ? Timeout.Infinite : (int)Math.Max(0, wait - clock.ElapsedMilliseconds);
+                    int done = Task.WaitAny(connects.ToArray(), left);
+                    if (done < 0) break;
+                    if (connects[done].Status == TaskStatus.RanToCompletion && owners[done].Connected) return true;
+                    Observe(connects[done]);
+                    connects.RemoveAt(done);
+                    owners.RemoveAt(done);
+                }
+                return false;
             }
             finally
             {
-                client.Dispose();
+                foreach (Task t in connects) Observe(t);
+                foreach (TcpClient? c in clients) c?.Dispose();
             }
         }
+
+        // Observes a task's eventual fault so it is not an unobserved task exception.
+        private static void Observe(Task task) => _ = task.ContinueWith(t => { _ = t.Exception; }, TaskScheduler.Default);
 
         // On .NET Framework a plain TcpClient is IPv4-only (connecting to "::1" throws); a dual-mode IPv6 socket reaches
         // both families, as the default one does on .NET Core.
