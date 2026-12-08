@@ -802,6 +802,7 @@ tests/
       DocumentsConfigReview311Tests.cs (twentieth pass: page-top slack, ToPdf title size, duration range ends and sign spacing)
       DocumentsConfigReview312Tests.cs (twenty-first pass: nested list markers, span and cell edge white space, Comparison infinities, NaN and signed formats)
       DocumentsConfigReview313Tests.cs (twenty-second pass: Comparison change signs and zeros by format section, nested list markers before indented code)
+      DocumentsConfigReview314Tests.cs (twenty-third pass: Comparison change signs read from the format, list continuation lines led by a tab or four spaces)
       DocumentsConfigReview155Tests.cs (round 155: a load during a slow save waits two seconds, then warns)
     Enums/
       EnumExtensionsTests.cs

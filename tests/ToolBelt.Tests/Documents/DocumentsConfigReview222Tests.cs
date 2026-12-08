@@ -69,8 +69,8 @@ namespace ToolBelt.Tests.Documents
         {
             string md = new MarkdownReport().BulletList(new[] { "a\n---", "b\n===", "c\n```\nd", "e\n#", "f\n***", "g\n   -" }).ToString();
             Check.Equal("- a\n  \\---\n- b\n  \\===\n- c\n  \\```\n  d\n- e\n  \\#\n- f\n  \\***\n- g\n     \\-\n", md);
-            // Four spaces continue the paragraph: left alone, as is ordinary text.
-            Check.Equal("1. a\n       ---\n   b = c\n", new MarkdownReport().NumberedList(new[] { "a\n    ---\nb = c" }).ToString());
+            // Four spaces are written as references (round 314: after a blank line they made indented code), so "---" is text.
+            Check.Equal("1. a\n   &#x20;&#x20;&#x20;&#x20;---\n   b = c\n", new MarkdownReport().NumberedList(new[] { "a\n    ---\nb = c" }).ToString());
         }
 
         // ---------- ReportBuilder.ToMarkdown metadata ----------

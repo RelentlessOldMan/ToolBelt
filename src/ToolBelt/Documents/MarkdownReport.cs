@@ -320,10 +320,20 @@ namespace ToolBelt.Documents
         // One line of an item's text, escaped when it is block syntax that would swallow it or the line above.
         private static string ItemLine(string line)
         {
-            // Up to three spaces of indentation keep the line's block syntax; four (or a tab) continue the paragraph.
-            int k = 0;
+            // Up to three spaces of indentation keep the line's block syntax, escaped below. A tab or four spaces were left
+            // as they were, taken to continue the paragraph, but a tab after the item's pad reached only one or two columns,
+            // so "\t```" opened a fence and "\t---" made the line above a heading, and four spaces after a blank line or a
+            // heading made indented code. Written as references the white space is text, and so is the line.
+            int k = 0, w = 0;
+            while (w < line.Length && (line[w] == ' ' || line[w] == '\t')) w++;
             while (k < line.Length && line[k] == ' ') k++;
-            if (k > 3 || k == line.Length || line[k] == '\t') return line;
+            if (w == line.Length) return line;
+            if (k > 3 || line[k] == '\t')
+            {
+                var sb = new StringBuilder();
+                for (int i = 0; i < w; i++) sb.Append(Reference(line[i]));
+                return sb.Append(line, w, line.Length - w).ToString();
+            }
             string rest = line.Substring(k), lead = line.Substring(0, k);
             // A line made only of '-', '*' or '_' joins the marker into a thematic break ("- --", "* **") or is one itself
             // ("- ***"), or is a nested empty item ("- -"): the item became <hr> and its text was lost. A run of '=' made the

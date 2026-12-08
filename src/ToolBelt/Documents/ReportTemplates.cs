@@ -125,8 +125,8 @@ namespace ToolBelt.Documents
         /// Two runs side by side: a table of A, B, change and percent change per metric, and a summary naming the largest
         /// relative change. Metrics whose |change %| reaches <paramref name="flagPercent"/> are flagged in a warning callout;
         /// 0 flags any change at all, including one from a baseline of 0 or infinity (which has no percent change). A change from 0 or infinity, or to or from NaN, is flagged at every threshold. (Columns are spelled out rather than "Δ", which the PDF's base fonts can't show.)
-        /// The change column always shows its sign: a '+', '-' or '(' that <paramref name="numberFormat"/> writes right
-        /// beside the number (or a '-' right after it) is kept, and a missing one is put just before the number.
+        /// The change column always shows its sign: a '+', '-' or '(' that <paramref name="numberFormat"/> writes outside
+        /// quotes and escapes in the section .NET uses (not an exponent's) is kept, and a missing one is added beside the number.
         /// </summary>
         public static ReportBuilder Comparison(
             string title,
@@ -286,53 +286,81 @@ namespace ToolBelt.Documents
             => ShowsAsZero(v, format) ? 0.0.ToString(format, CultureInfo.InvariantCulture) : v.ToString(format, CultureInfo.InvariantCulture);
 
         // A format that writes its own '+' ("+0.0;-0.0", "'d='+0.0") keeps it: one more made "++1.5". A format with no sign
-        // for negatives ("0.0;0.0") hid which way the change went; it gets a '-'. NaN shows as it is.
+        // for negatives ("0.0;0.0") hid which way the change went; it gets a '-' beside the number. NaN shows as it is.
+        // The sign is read from the format, not the text: searching the text took an exponent's '-' ("2.0E-3"), a label's
+        // '-', '(' or digit ("m-s", "(ms)", "v2" made "v+2 1.5"), or the currency symbol between "C"'s '(' and the number
+        // for the number's own sign ("(-1.50)" with the symbol).
         private static string Signed(double v, string format)
         {
             if (ShowsAsZero(v, format)) return 0.0.ToString(format, CultureInfo.InvariantCulture);
             string s = v.ToString(format, CultureInfo.InvariantCulture);
             if (!(v < 0 || v > 0)) return s;
-            // .NET writes the '-' itself for a format with no negative section (and for infinities); "+0.0" made "-+1.5".
-            if (v < 0)
+            // .NET signs a negative itself for a standard format ("C" writes "(1.50)" with the symbol) and for infinities.
+            if (double.IsInfinity(v) || Standard(format)) return v < 0 ? s : "+" + s;
+            var sections = Sections(format);
+            // A negative takes the second section when it has one; otherwise the first, and .NET puts a '-' in front.
+            bool own = v < 0 && sections.Count > 1 && sections[1].Length > 0;
+            string section = own ? sections[1] : sections[0];
+            int at = FormatAt(section, "+-(\u2212");
+            char sign = at < 0 ? '\0' : section[at] == '\u2212' ? '-' : section[at];
+            char want = v < 0 ? '-' : '+';
+            double size = Math.Abs(v);
+            if (sign == want || (v < 0 && sign == '('))
+                return v < 0 && !own ? size.ToString(section, CultureInfo.InvariantCulture) : s;   // "-0.0" alone made "--1.0"
+            // A section whose own sign points the wrong way ("+0.0;+0.0", or "+0.0" for a negative) gets it turned.
+            if (sign == '+' || sign == '-')
+                return size.ToString(section.Substring(0, at) + want + section.Substring(at + 1), CultureInfo.InvariantCulture);
+            if (v < 0 && !own) return s;
+            int p = FormatAt(section, "0#.");
+            return p < 0 ? want + s : size.ToString(section.Insert(p, want.ToString()), CultureInfo.InvariantCulture);
+        }
+
+        // A standard format: none, or one letter and up to three digits ("G6", "C", "E2").
+        private static bool Standard(string format)
+        {
+            if (string.IsNullOrEmpty(format)) return true;
+            if (!((format[0] >= 'A' && format[0] <= 'Z') || (format[0] >= 'a' && format[0] <= 'z')) || format.Length > 4) return false;
+            for (int i = 1; i < format.Length; i++) if (format[i] < '0' || format[i] > '9') return false;
+            return true;
+        }
+
+        // A custom format's sections, split at each ';' outside quotes and escapes.
+        private static List<string> Sections(string format)
+        {
+            var sections = new List<string>();
+            int start = 0;
+            char quote = '\0';
+            for (int i = 0; i < format.Length; i++)
             {
-                string size = (-v).ToString(format, CultureInfo.InvariantCulture);
-                if (s == "-" + size)
-                {
-                    if (SignBefore(size) != '+') return s;
-                    s = size;
-                }
+                char c = format[i];
+                if (quote != '\0') { if (c == quote) quote = '\0'; }
+                else if (c == '\\') i++;
+                else if (c == '\'' || c == '"') quote = c;
+                else if (c == ';') { sections.Add(format.Substring(start, i - start)); start = i + 1; }
             }
-            // A sign is the format's own only beside the number: searching the whole text took an exponent's '-'
-            // ("2.0E-3"), or a '-' or '(' in a label ("m-s", "(ms)"), for the sign, and missed a '+' after a label.
-            int a = NumberStart(s);
-            if (a < 0) return (v < 0 ? "-" : "+") + s;
-            char before = SignBefore(s), after = SignAfter(s);
-            char sign = v < 0 ? '-' : '+', other = v < 0 ? '+' : '-';
-            if (before == sign || after == sign || (v < 0 && (before == '(' || before == '\u2212'))) return s;
-            return before == other ? s.Substring(0, a - 1) + sign + s.Substring(a) : s.Substring(0, a) + sign + s.Substring(a);
+            sections.Add(format.Substring(start));
+            return sections;
         }
 
-        // Where the number starts in formatted text (its first digit, or a '.' just before it), or -1 if it has none.
-        private static int NumberStart(string s)
+        // Index of the first of chars in a section outside quotes, escapes and an exponent ("E+0", "e-00"); -1 if none.
+        private static int FormatAt(string section, string chars)
         {
-            int a = 0;
-            while (a < s.Length && (s[a] < '0' || s[a] > '9')) a++;
-            if (a == s.Length) return -1;
-            return a > 0 && s[a - 1] == '.' ? a - 1 : a;
-        }
-
-        private static char SignBefore(string s)
-        {
-            int a = NumberStart(s);
-            return a > 0 ? s[a - 1] : '\0';
-        }
-
-        // The character after the last digit ("1.5-" is an accounting minus).
-        private static char SignAfter(string s)
-        {
-            int b = s.Length;
-            while (b > 0 && (s[b - 1] < '0' || s[b - 1] > '9')) b--;
-            return b > 0 && b < s.Length ? s[b] : '\0';
+            char quote = '\0';
+            for (int i = 0; i < section.Length; i++)
+            {
+                char c = section[i];
+                if (quote != '\0') { if (c == quote) quote = '\0'; }
+                else if (c == '\\') i++;
+                else if (c == '\'' || c == '"') quote = c;
+                else if (c == 'E' || c == 'e')
+                {
+                    int j = i + 1;
+                    if (j < section.Length && (section[j] == '+' || section[j] == '-')) j++;
+                    if (j < section.Length && section[j] == '0') { while (j < section.Length && section[j] == '0') j++; i = j - 1; }
+                }
+                else if (chars.IndexOf(c) >= 0) return i;
+            }
+            return -1;
         }
 
         // True when v prints as zero does: like the smallest double of its sign, which takes the same section and rounds to
