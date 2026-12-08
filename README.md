@@ -719,6 +719,7 @@ tests/
       CollectionsReview232Tests.cs (round 232: changes from a lookup's Equals refused, LruCache's eviction before the insert, BiMap's items hashed once per change)
       CollectionsReview235Tests.cs (round 235: change counters that wrap in BinaryHeap, TopN, IndexedPriorityQueue and RangeMap; BiMap's remove undo restoring the stored pair and running no Equals)
       CollectionsReview237Tests.cs (round 237: BiMap reads made from inside a change find an equal copy of the pinned key)
+      CollectionsReview306Tests.cs (round 306: Summarize's Sum and Mean with a NaN or an infinity in the group, in any order)
       CounterTests.cs
       CountMinSketchTests.cs
       DataTableLiteTests.cs

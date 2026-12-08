@@ -181,9 +181,10 @@ namespace ToolBelt.Collections
         private sealed class Running
         {
             private long _count;
-            // The plain sum, read only when a value was NaN or ±∞. It starts at −0, the sum of no values.
-            private double _sum = -0.0, _min = double.PositiveInfinity, _max = double.NegativeInfinity;
-            private bool _nonFinite;
+            private double _min = double.PositiveInfinity, _max = double.NegativeInfinity;
+            // With a NaN or ±∞ the sum is NaN, +∞ or −∞ by which of them were seen. A plain running sum, as it was, depended
+            // on the order: {1e308, 1e308, −∞} overflowed to +∞ first and gave ∞ − ∞ = NaN, where {−∞, 1e308, 1e308} gave −∞.
+            private bool _nonFinite, _nan, _posInf, _negInf;
             private int _k = int.MinValue;   // no nonzero finite value yet
             private double _scaledMean, _scaledM2, _shift;   // _scaledMean is the mean of x − _shift
             private long _scaledCount;
@@ -200,13 +201,12 @@ namespace ToolBelt.Collections
             {
                 if (_count == int.MaxValue) throw new OverflowException("A group has more than int.MaxValue items.");
                 _count++;
-                _sum += v;
-                if (double.IsNaN(v)) { _min = _max = double.NaN; _nonFinite = true; return; }
+                if (double.IsNaN(v)) { _min = _max = double.NaN; _nonFinite = _nan = true; return; }
                 // A NaN min/max stays NaN: comparisons with NaN are false. Of two zeros, −0 is the min and +0 the max ({−0, +0}
                 // had a max of −0).
                 if (v < _min || (v == 0 && _min == 0 && IsNegative(v))) _min = v;
                 if (v > _max || (v == 0 && _max == 0 && !IsNegative(v))) _max = v;
-                if (double.IsInfinity(v)) { _nonFinite = true; return; }
+                if (double.IsInfinity(v)) { _nonFinite = true; if (v > 0) _posInf = true; else _negInf = true; return; }
                 if (v != 0)
                 {
                     if (Math.Abs(v) >= BigFrom) Accumulate(ref _big, ref _nBig, v * (1.0 / 18446744073709551616.0));
@@ -239,9 +239,10 @@ namespace ToolBelt.Collections
             public GroupSummary<TKey> Summary<TKey>(TKey key)
             {
                 int n = (int)_count;
-                double sum = _sum, mean = _sum / n, stdDev;
+                double sum, mean, stdDev;
                 if (_nonFinite)
                 {
+                    sum = mean = _nan || (_posInf && _negInf) ? double.NaN : _posInf ? double.PositiveInfinity : double.NegativeInfinity;
                     stdDev = n > 1 ? double.NaN : 0;   // ∞ − ∞ (or a NaN) in the deviations
                 }
                 else
