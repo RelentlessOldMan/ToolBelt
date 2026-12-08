@@ -320,7 +320,7 @@ src/
       MarkdownReport.cs     fluent GitHub-flavored Markdown (headings/lists/tables/code/quotes)
       HtmlReport.cs         self-contained HTML doc with embedded CSS; escaping; base64 image embed
       PdfWriter.cs          hand-rolled PDF: exact base-14 metrics (font sizes ≤ 10,000 pt), wrapping, pagination, tables (header repeats; too wide: column groups),
-                            PNG/RGBA images with alpha, bookmarks from headings, page numbers, code blocks, title
+                            PNG/RGBA images with alpha, bookmarks from headings, page numbers, code blocks, title; MaxLineSize
       DocxWriter.cs         Word .docx via OOXML zip: mixed-format runs, real nested bullet/numbered lists, tables
                             (up to Word's 63 columns, MaxColumns), PNG images, page breaks, header + "Page X of Y"
                             footer, title/author; Save (here and in PdfWriter) replaces the file whole
@@ -799,6 +799,7 @@ tests/
       DocumentsConfigReview308Tests.cs (seventeenth pass: too-wide PDF tables split into column groups, PageNumbers after a bare NewPage, SettingsStore strict after a byte-order mark)
       DocumentsConfigReview309Tests.cs (eighteenth pass: a column group's label kept with its table, hour fields past 23 refused, NULs in scalars refused)
       DocumentsConfigReview310Tests.cs (nineteenth pass: code-span edge spaces, a duration's sign in either form)
+      DocumentsConfigReview311Tests.cs (twentieth pass: page-top slack, ToPdf title size, duration range ends and sign spacing)
       DocumentsConfigReview155Tests.cs (round 155: a load during a slow save waits two seconds, then warns)
     Enums/
       EnumExtensionsTests.cs

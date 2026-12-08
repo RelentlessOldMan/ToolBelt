@@ -328,6 +328,8 @@ namespace ToolBelt.Documents
         /// <summary>
         /// A PDF in Helvetica with real bordered tables, embedded PNG figures, monospace code, a bookmark outline from the
         /// headings, page numbers and the title in the document properties — see the class summary for what is lost.
+        /// The title is drawn at 1.9 times <paramref name="fontSize"/>, so a size whose title would not fit on the page
+        /// (above about 250 points on Letter, where it would also reach the page number) is refused.
         /// </summary>
         public byte[] ToPdf(PdfPageSize pageSize = PdfPageSize.Letter, double fontSize = 10)
         {
@@ -336,6 +338,9 @@ namespace ToolBelt.Documents
             if (!(fontSize >= 1e-6) || fontSize * 1.9 > 10000)
                 throw new ArgumentOutOfRangeException(nameof(fontSize), fontSize, "Font size must be at least 0.000001 and at most 10,000 / 1.9 points.");
             var pdf = new PdfWriter(pageSize, 54, PdfFont.Helvetica, fontSize) { Title = Title, PageNumbers = true };
+            // The title is the largest line: past what a page holds it was drawn below the page (a 760-point title on Letter).
+            if (fontSize * 1.9 > pdf.MaxLineSize)
+                throw new ArgumentOutOfRangeException(nameof(fontSize), fontSize, "Font size is too large for the title (1.9 times the size) to fit on the page.");
             var headings = CollectHeadings(new Anchors());
 
             pdf.Heading(Title, fontSize * 1.9, level: 1);

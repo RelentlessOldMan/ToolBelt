@@ -63,8 +63,13 @@ namespace ToolBelt.Tests.Documents
                 var rows = Enumerable.Range(0, rowCount)
                     .Select(r => (IReadOnlyList<string>)Enumerable.Range(0, n).Select(c => "v" + r + "x" + c.ToString("D3", CultureInfo.InvariantCulture)).ToArray()).ToList();
                 var report = new ReportBuilder("T").Metadata("Key", "Value").Properties(("A", "B")).Table(headers, rows, "wide");
+                // Round 311: a size whose 1.9× title can't fit on the page is refused, cleanly.
+                if (fs * 1.9 > new PdfWriter(PdfPageSize.Letter, 54, PdfFont.Helvetica, fs) { PageNumbers = true }.MaxLineSize)
+                {
+                    Check.Equal("fontSize", Check.Throws<ArgumentOutOfRangeException>(() => report.ToPdf(PdfPageSize.Letter, fs)).ParamName);
+                    continue;
+                }
                 byte[] pdf = report.ToPdf(PdfPageSize.Letter, fs);
-                if (fs > 500) continue;   // a line is taller than the page
                 var strings = Strings(pdf);
                 string label = $"trial {trial}: {n} columns at {fs} pt";
                 Check.Equal(rowCount * n, strings.Sum(t => t.Count(ch => ch == 'x')), label + ": cells");
@@ -84,12 +89,20 @@ namespace ToolBelt.Tests.Documents
             }
         }
 
-        // PassFailMatrix's six-column table threw from 300 pt.
+        // PassFailMatrix's six-column table threw from 300 pt. Since round 311 ToPdf refuses a body size whose title can't
+        // fit (above about 250 pt on Letter), so the largest accepted size builds, the larger ones are refused as the font
+        // size, and the six-column table itself still builds at the sizes ToPdf used to give it.
         public void Pdf_WideTable_PassFailMatrixAtLargeSize_Builds()
         {
             var checks = new[] { new PassFailRow("Rail", "within", false, "3.5 V", "3.2-3.4 V", "high") };
+            Check.True(ReportTemplates.PassFailMatrix("M", checks).ToPdf(PdfPageSize.Letter, 240).Length > 0);
             foreach (double fs in new[] { 300.0, 1000, 5000 })
-                Check.True(ReportTemplates.PassFailMatrix("M", checks).ToPdf(PdfPageSize.Letter, fs).Length > 0, fs.ToString(CultureInfo.InvariantCulture));
+            {
+                Check.Equal("fontSize", Check.Throws<ArgumentOutOfRangeException>(() => ReportTemplates.PassFailMatrix("M", checks).ToPdf(PdfPageSize.Letter, fs)).ParamName);
+                var pdf = new PdfWriter(PdfPageSize.Letter, 54, PdfFont.Helvetica, fs) { PageNumbers = true };
+                pdf.Table(new[] { "Check", "Result", "Pass", "Value", "Limit", "Note" }, new[] { new[] { "Rail", "within", "no", "3.5 V", "3.2-3.4 V", "high" } }, null, fs * 0.9);
+                Check.True(pdf.Build().Length > 0, fs.ToString(CultureInfo.InvariantCulture));
+            }
         }
 
         // ---------- PdfWriter.PageNumbers after a bare NewPage ----------

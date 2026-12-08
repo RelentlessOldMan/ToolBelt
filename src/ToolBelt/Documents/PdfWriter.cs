@@ -121,6 +121,21 @@ namespace ToolBelt.Documents
 
         private double UsableWidth => _pageWidth - 2 * _margin;
 
+        /// <summary>
+        /// The largest font size whose line fits on an empty page: its baseline at least one size below the top margin and
+        /// no lower than the bottom margin (or, with <see cref="PageNumbers"/>, clear of the page-number label). A larger
+        /// line still goes on a page of its own but reaches past the bottom.
+        /// </summary>
+        public double MaxLineSize
+        {
+            get
+            {
+                // A line fits when top - size >= Bottom(size), and Bottom grows by a quarter of the size with page numbers.
+                double top = _pageHeight - _margin, fit = top - _margin;
+                return Math.Max(0, _pageNumbers ? Math.Min(fit, (top - FooterTop) / 1.25) : fit);
+            }
+        }
+
         /// <summary>Starts a fresh page; subsequent content begins at the top margin.</summary>
         public PdfWriter NewPage()
         {
@@ -361,14 +376,14 @@ namespace ToolBelt.Documents
             double firstRow = data.Count > 0 ? RowHeight(data[0], widths, size, lead, pad, false) : 0;
             // A column group's label goes with them: drawn first, it was left alone at the foot of the page they moved off.
             double labelHeight = label is null ? 0 : Wrap(label, UsableWidth, _fontSize, false).Count * _fontSize * 1.35 + _leading * 0.5;
-            if (_y - labelHeight - headerHeight - firstRow < Bottom(size) && _y < _pageHeight - _margin - 1 && labelHeight + headerHeight + firstRow <= page) NewPage();
+            if (_y - labelHeight - headerHeight - firstRow < Bottom(size) && !AtTop && labelHeight + headerHeight + firstRow <= page) NewPage();
             if (label != null) Paragraph(label);
             DrawRow(header, widths, size, lead, pad, true, null);
             foreach (var cells in data)
             {
                 double h = RowHeight(cells, widths, size, lead, pad, false);
                 // A row that would fit on a fresh page moves there whole; only a row taller than that is split.
-                if (_y - h < Bottom(size) && _y < _pageHeight - _margin - 1 && h + (repeat != null ? headerHeight : 0) <= page)
+                if (_y - h < Bottom(size) && !AtTop && h + (repeat != null ? headerHeight : 0) <= page)
                 {
                     NewPage();
                     if (repeat != null) DrawRow(repeat, widths, size, lead, pad, true, null);
@@ -682,7 +697,9 @@ namespace ToolBelt.Documents
             if (_y - size < Bottom(size) && !AtTop) NewPage();
         }
 
-        private bool AtTop => _y >= _pageHeight - _margin - 1;
+        // Nothing placed on the page yet: _y starts at the top and only goes down. A 1-point slack let an element follow
+        // a line under a point tall (a 0.4-point paragraph) as if the page were empty, and end up to a point past the bottom.
+        private bool AtTop => _y >= _pageHeight - _margin;
 
         private void EmitText(string text, double x, double baseline, double size, bool bold) => EmitText(text, x, baseline, size, bold ? "F2" : "F1");
 

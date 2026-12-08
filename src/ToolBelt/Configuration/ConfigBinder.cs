@@ -736,12 +736,13 @@ namespace ToolBelt.Configuration
             if (s.Length == 0) return false;
             if (s.IndexOf(':') >= 0)
             {
-                // A '+' was taken by the unit form ("+5s") but not here: TimeSpan has no plus sign, so "+00:00:05" failed.
-                if (s[0] == '+')
+                // The sign as in the unit form ("+5s", "- 5s"): TimeSpan has no plus sign and no space after a minus, so
+                // "+00:00:05" and "- 00:00:05" failed. One sign only.
+                if (s[0] == '+' || s[0] == '-')
                 {
-                    s = s.Substring(1);
-                    string rest = s.TrimStart();
+                    string rest = s.Substring(1).TrimStart();
                     if (rest[0] == '-' || rest[0] == '+') return false;
+                    s = (s[0] == '-' ? "-" : "") + rest;
                 }
                 // Past 7 fractional digits the runtimes disagreed: .NET read "00:00:00.00000005" as 1 tick and refused
                 // ".12345678", .NET Framework read the first as 5 ticks (an 8-digit fraction under 10^7 was a tick count)
@@ -807,7 +808,8 @@ namespace ToolBelt.Configuration
                 double t = number * perUnit;
                 if (!(t < 1e19)) return false;
                 AddExact(token, perUnit, ref ticks, ref scale);
-                if (ticks > limit * BigInteger.Pow(10, scale)) return false;
+                // Against the truncated sum, as the result is: "922337203685.47758079s" truncates to the largest TimeSpan.
+                if (ticks >= (limit + 1) * BigInteger.Pow(10, scale)) return false;
                 sawTerm = true;
             }
             if (!sawTerm) return false;

@@ -311,7 +311,8 @@ namespace ToolBelt.Tests.Documents
         {
             var ex = Check.Throws<ArgumentOutOfRangeException>(() => new ReportBuilder("T").ToPdf(fontSize: 6000));
             Check.Equal("fontSize", ex.ParamName);
-            new ReportBuilder("T").ToPdf(fontSize: 5000);
+            // Round 311: a title too tall for the page is refused too, so the largest accepted size is now set by the page.
+            new ReportBuilder("T").ToPdf(fontSize: 200);
         }
 
         public void Report_AFigureKeepsItsOwnPng()
