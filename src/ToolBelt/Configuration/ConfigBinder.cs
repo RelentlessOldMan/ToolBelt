@@ -39,7 +39,8 @@ namespace ToolBelt.Configuration
     /// objects, <see cref="Uri"/>), a read-only property (one without a public setter), a list given one value
     /// ("Hosts=a,b", also alongside its indexed keys) or a non-numeric index, a section given a value of its own
     /// ("Server=localhost" beside "Server:Port"), a key given twice in different casing with different values ("Port",
-    /// "PORT"), or a setter that throws is reported as an error.</item>
+    /// "PORT"), a setter that throws, or any key given to a <c>Bind</c> whose type is not a class or struct with
+    /// properties (Bind&lt;Dictionary&lt;string, string&gt;&gt;) is reported as an error.</item>
     /// <item>A key whose value is null is unset: the property keeps its default.</item>
     /// <item>Keys and property names match case-insensitively by <see cref="ConfigLayers"/>' rule, the same on every runtime:
     /// ASCII and the Latin, Greek, Cyrillic, Armenian and fullwidth Latin letters with a simple upper/lower pair match their
@@ -50,7 +51,7 @@ namespace ToolBelt.Configuration
     /// <see cref="DateTime"/> with an offset (or "Z") is converted to UTC (<see cref="DateTimeKind.Utc"/>), not to the
     /// machine's zone; without one it is kept as written (<see cref="DateTimeKind.Unspecified"/>). Two properties whose
     /// names differ only in case cannot be told apart by keys: configuring one is an error. Only a
-    /// <see cref="char"/> setting keeps its whitespace; other scalars are trimmed.</item>
+    /// <see cref="string"/> or <see cref="char"/> setting keeps its whitespace; other scalars are trimmed.</item>
     /// </list>
     /// </summary>
     public static class ConfigBinder
@@ -94,7 +95,15 @@ namespace ToolBelt.Configuration
             // cannot be bound", and "Server:Port" = null created a Server that was meant to stay at its default.
             var scope = new List<string>();
             foreach (var kv in lookup) if (kv.Value != null) scope.Add(kv.Key);
-            BindInto(boxed, typeof(T), lookup, scope, "", separator, errors, 0);
+            // A root the binder can't bind into (a dictionary, a list, an int) had no properties to match, so every key
+            // was dropped without a word: Bind<Dictionary<string, string>> gave an empty dictionary.
+            Type root = typeof(T);
+            if (IsScalar(root) || Nullable.GetUnderlyingType(root) != null || !(root.IsValueType || IsBindableClass(root)))
+            {
+                if (scope.Count > 0)
+                    errors.Add($"{FriendlyName(root)} is not a supported type to bind into (a class or struct with properties is), so its {scope.Count} configured key(s) cannot be bound.");
+            }
+            else BindInto(boxed, root, lookup, scope, "", separator, errors, 0);
             if (errors.Count > 0) throw new ConfigBindingException(errors);
             return (T)boxed;
         }

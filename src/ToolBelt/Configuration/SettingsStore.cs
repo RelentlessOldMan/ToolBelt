@@ -423,17 +423,21 @@ namespace ToolBelt.Configuration
 
         /// <summary>Applies <paramref name="change"/> to the settings and saves. If <paramref name="change"/> or the save
         /// throws, the exception propagates and <see cref="Value"/> becomes a fresh copy of the settings as they were before
-        /// it; if that copy would differ from them, <see cref="Value"/> is left as it is and saving is refused until
-        /// <see cref="Reset"/>. Throws <see cref="InvalidOperationException"/>, without running the change, when saving is
-        /// refused.</summary>
+        /// it; if that copy would differ from them, or <see cref="Value"/> could not be written before the change, it is
+        /// left as it is and saving is refused until <see cref="Reset"/>. Throws <see cref="InvalidOperationException"/>,
+        /// without running the change, when saving is refused.</summary>
         public void Update(Action<T> change)
         {
             if (change is null) throw new ArgumentNullException(nameof(change));
             ThrowIfUpdating();
             // Checked first: a change run on a store that then refused to save left Value changed but never saved.
             ThrowIfCannotSave();
-            // A change that threw partway left Value half-changed, and the next Save wrote that.
-            string before = JsonSerializer.Serialize(Value, Options);
+            // A change that threw partway left Value half-changed, and the next Save wrote that. A Value that can't be
+            // written (a string with a lone surrogate) threw here, so the change that would have mended it never ran; with
+            // no copy to go back to, a change that throws leaves saving refused, as for a copy that would differ.
+            string? before;
+            try { before = JsonSerializer.Serialize(Value, Options); }
+            catch (Exception ex) when (!(ex is OutOfMemoryException)) { before = null; }
             try
             {
                 _updating = true;
@@ -443,7 +447,8 @@ namespace ToolBelt.Configuration
             }
             catch
             {
-                Restore(before);
+                if (before is null) _broken = true;
+                else Restore(before);
                 throw;
             }
         }

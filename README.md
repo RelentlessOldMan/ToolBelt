@@ -795,6 +795,7 @@ tests/
       DocumentsConfigReview217Tests.cs (round 217: net48 GetDouble rounding, long duration fractions, PDF break spaces, nested bullets and emoji code lines, root constructor exceptions, CodeBlock and ImageData checks, ConfigLayers key casing and null-only keys)
       DocumentsConfigReview222Tests.cs (round 222: empty and indented blocks after a list, fences and setext lines in items, metadata key white space, Comparison rounding against its threshold, SettingsStore saves racing in one process)
       DocumentsConfigReview242Tests.cs (fifteenth pass: duration exponents near long.MinValue, ConfigBinder folding case by ConfigLayers' rule on every runtime)
+      DocumentsConfigReview307Tests.cs (sixteenth pass: the page-number label clear of the body, PageNumbers frozen after content, table columns' least width, ConfigBinder roots it can't bind into, SettingsStore.Update mending an unwritable Value)
       DocumentsConfigReview155Tests.cs (round 155: a load during a slow save waits two seconds, then warns)
     Enums/
       EnumExtensionsTests.cs

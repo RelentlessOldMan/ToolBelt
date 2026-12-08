@@ -87,8 +87,33 @@ namespace ToolBelt.Documents
 
         public string? Author { get; set; }
 
-        /// <summary>Stamp "Page X of Y" at the bottom of every page.</summary>
-        public bool PageNumbers { get; set; }
+        /// <summary>
+        /// Stamp "Page X of Y" at the bottom of every page. When the bottom margin is too small to hold the label below the
+        /// text, the page body stops above it. Set it before adding content; changing it afterwards throws
+        /// <see cref="InvalidOperationException"/>.
+        /// </summary>
+        public bool PageNumbers
+        {
+            get => _pageNumbers;
+            set
+            {
+                // Content already placed can't be moved off the label: at a 10 pt margin the last line's baseline was at
+                // 13.65 and the label's at 12, drawn over it.
+                if (value != _pageNumbers && (_pages.Count > 1 || _y < _pageHeight - _margin))
+                    throw new InvalidOperationException("PageNumbers must be set before content is added.");
+                _pageNumbers = value;
+            }
+        }
+
+        private bool _pageNumbers;
+
+        // The label's baseline, and the most it can reach above it: its size only shrinks from this for a longer label.
+        private double FooterBaseline => Math.Max(12, _margin / 2);
+        private double FooterTop => FooterBaseline + Math.Min(Math.Max(6, _fontSize * 0.75), 0.9 * _pageWidth / Measure("Page 1 of 1", 1));
+
+        // The lowest a box may reach, or a line of text of the given size have its baseline, so its descenders clear the
+        // page-number label; the margin when there is none.
+        private double Bottom(double size) => _pageNumbers ? Math.Max(_margin, FooterTop + 0.25 * size) : _margin;
 
         /// <summary>Number of pages so far.</summary>
         public int PageCount => _pages.Count;
@@ -114,7 +139,7 @@ namespace ToolBelt.Documents
             if (text is null) throw new ArgumentNullException(nameof(text));
             if (level < 1) throw new ArgumentOutOfRangeException(nameof(level), level, "Level must be at least 1.");
             double s = RequireSize(size ?? _fontSize * 1.5, nameof(size));
-            if (_y - s - 3 * _leading < _margin && !AtTop) NewPage();
+            if (_y - s - 3 * _leading < Bottom(s) && !AtTop) NewPage();
             if (bookmark) _outline.Add((text, level, _pages.Count - 1, _y));
             WriteWrapped(text, s, bold: true, indent: 0);
             _y -= s * 0.5;
@@ -219,7 +244,7 @@ namespace ToolBelt.Documents
         {
             if (!(points >= 0) || double.IsInfinity(points)) throw new ArgumentOutOfRangeException(nameof(points), points, "Space must be finite and non-negative.");
             _y -= points;
-            if (_y - _fontSize < _margin && !AtTop) NewPage();
+            if (_y - _fontSize < Bottom(_fontSize) && !AtTop) NewPage();
             return this;
         }
 
@@ -227,7 +252,9 @@ namespace ToolBelt.Documents
         /// A bordered table with a shaded bold header row that repeats at the top of each page the table continues on.
         /// Columns are sized to their content (shrunk proportionally if too wide) unless <paramref name="columnWeights"/>
         /// gives relative widths that fill the text width. Cell text wraps; a row moves to the next page whole when it fits there
-        /// (one taller than a page continues on the next, under the repeated header).
+        /// (one taller than a page continues on the next, under the repeated header). Each row is padded or truncated to the
+        /// header's column count (a null row is empty). A column is never narrower than its widest character; columns that
+        /// can't all be that wide throw <see cref="ArgumentException"/>.
         /// </summary>
         public PdfWriter Table(IReadOnlyList<string> headers, IEnumerable<IReadOnlyList<string>> rows, IReadOnlyList<double>? columnWeights = null, double? fontSize = null)
         {
@@ -274,20 +301,40 @@ namespace ToolBelt.Documents
                 if (total > UsableWidth) for (int c = 0; c < n; c++) widths[c] *= UsableWidth / total;
             }
 
+            // Shrunk or weighted columns had no floor: at 150 columns a cell was 3.36 pt wide with its text starting 3 pt in,
+            // so every glyph ran over its neighbours. Each column keeps room for its widest character (text wraps down to
+            // one a line) and the others share what is left; columns that can't all have that are refused.
+            var least = new double[n];
+            double leastSum = 0;
+            for (int c = 0; c < n; c++)
+            {
+                double g = WidestGlyph(headers[c] ?? "", size, true);
+                foreach (var cells in data) g = Math.Max(g, WidestGlyph(cells[c], size, false));
+                least[c] = g + 2 * pad;
+                while (least[c] - 2 * pad < g) least[c] = NextUp(least[c]);
+                leastSum += least[c];
+            }
+            if (n > 1)   // one column is the whole width already; at a font too big for the page its text runs over
+            {
+                if (leastSum > UsableWidth)
+                    throw new ArgumentException($"The table's {n} columns don't fit the text width at {Num(size)} pt: use fewer columns or a smaller font size.", nameof(headers));
+                FloorWidths(widths, least);
+            }
+
             var header = new string[n];
             for (int c = 0; c < n; c++) header[c] = headers[c] ?? "";
-            double headerHeight = RowHeight(header, widths, size, lead, pad, true), page = _pageHeight - 2 * _margin;
+            double headerHeight = RowHeight(header, widths, size, lead, pad, true), page = _pageHeight - _margin - Bottom(size);
             // The header repeats on each page the table continues on, unless it would leave no room for a line of a row.
             string[]? repeat = headerHeight + lead + 2 * pad <= page ? header : null;
             // Keep the header with the first row: a header alone at the foot of a page would be orphaned (and squashed).
             double firstRow = data.Count > 0 ? RowHeight(data[0], widths, size, lead, pad, false) : 0;
-            if (_y - headerHeight - firstRow < _margin && _y < _pageHeight - _margin - 1 && headerHeight + firstRow <= page) NewPage();
+            if (_y - headerHeight - firstRow < Bottom(size) && _y < _pageHeight - _margin - 1 && headerHeight + firstRow <= page) NewPage();
             DrawRow(header, widths, size, lead, pad, true, null);
             foreach (var cells in data)
             {
                 double h = RowHeight(cells, widths, size, lead, pad, false);
                 // A row that would fit on a fresh page moves there whole; only a row taller than that is split.
-                if (_y - h < _margin && _y < _pageHeight - _margin - 1 && h + (repeat != null ? headerHeight : 0) <= page)
+                if (_y - h < Bottom(size) && _y < _pageHeight - _margin - 1 && h + (repeat != null ? headerHeight : 0) <= page)
                 {
                     NewPage();
                     if (repeat != null) DrawRow(repeat, widths, size, lead, pad, true, null);
@@ -319,7 +366,7 @@ namespace ToolBelt.Documents
             double dw = widthPoints ?? Math.Min(width * 0.75, UsableWidth);
             if (!(dw > 0)) throw new ArgumentOutOfRangeException(nameof(widthPoints), widthPoints, "Width must be positive.");
             dw = Math.Min(dw, UsableWidth);
-            double dh = dw * height / width, maxH = _pageHeight - 2 * _margin;
+            double dh = dw * height / width, maxH = _pageHeight - _margin - Bottom(0);
             if (dh > maxH) { dw *= maxH / dh; dh = maxH; }
             // A very thin image (1 × 2,000,000 px, or a 1e-9 pt width) would round to a zero, singular matrix: invisible,
             // and some viewers complain. Keep each side at least 0.01 pt.
@@ -327,7 +374,7 @@ namespace ToolBelt.Documents
             dh = Math.Max(dh, 0.01);
             // Not at the top of a page: an image scaled to the full usable height could round to just past the margin
             // and leave the page it started on blank.
-            if (_y - dh < _margin && !AtTop) NewPage();
+            if (_y - dh < Bottom(0) && !AtTop) NewPage();
 
             var img = new PdfImage { Width = width, Height = height, Rgb = new byte[width * height * 3] };
             bool anyAlpha = false;
@@ -475,7 +522,7 @@ namespace ToolBelt.Documents
                     string label = "Page " + (i + 1).ToString(CultureInfo.InvariantCulture) + " of " + pageCount.ToString(CultureInfo.InvariantCulture);
                     // Shrunk to fit the page: at a large font size the label was centred far off both edges.
                     double size = Math.Min(Math.Max(6, _fontSize * 0.75), 0.9 * _pageWidth / Measure(label, 1));
-                    content += "0.4 g BT /F1 " + Num(size) + " Tf " + Num((_pageWidth - Measure(label, size)) / 2) + " " + Num(Math.Max(12, _margin / 2))
+                    content += "0.4 g BT /F1 " + Num(size) + " Tf " + Num((_pageWidth - Measure(label, size)) / 2) + " " + Num(FooterBaseline)
                                + " Td (" + Escape(label) + ") Tj ET 0 g\n";
                 }
                 Stream(contentIds[i], "", Latin1.GetBytes(content));
@@ -598,7 +645,7 @@ namespace ToolBelt.Documents
         // 1,000-point heading on a Letter page started another empty page).
         private void EnsureRoom(double size)
         {
-            if (_y - size < _margin && !AtTop) NewPage();
+            if (_y - size < Bottom(size) && !AtTop) NewPage();
         }
 
         private bool AtTop => _y >= _pageHeight - _margin - 1;
@@ -690,6 +737,37 @@ namespace ToolBelt.Documents
 
         private static double NextUp(double x) => x == 0 ? double.Epsilon : BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(x) + 1);
 
+        private double WidestGlyph(string text, double size, bool bold)
+        {
+            double w = 0;
+            for (int i = 0; i < text.Length; i += IsPairStart(text, i) ? 2 : 1)
+                if (text[i] != '\r' && text[i] != '\n') w = Math.Max(w, Measure(text.Substring(i, IsPairStart(text, i) ? 2 : 1), size, bold));
+            return w;
+        }
+
+        // Raises each column below its least width to it and scales the others down to keep the total, repeating while
+        // that pushes another below its own.
+        private static void FloorWidths(double[] widths, double[] least)
+        {
+            int n = widths.Length;
+            var pinned = new bool[n];
+            double total = 0;
+            foreach (double w in widths) total += w;
+            while (true)
+            {
+                double pinnedSum = 0, freeSum = 0;
+                for (int c = 0; c < n; c++)
+                    if (pinned[c]) pinnedSum += least[c]; else freeSum += widths[c];
+                double scale = freeSum > 0 ? Math.Max(0, total - pinnedSum) / freeSum : 0;
+                bool more = false;
+                for (int c = 0; c < n; c++)
+                    if (!pinned[c] && widths[c] * scale < least[c]) { pinned[c] = true; more = true; }
+                if (more) continue;
+                for (int c = 0; c < n; c++) widths[c] = pinned[c] ? least[c] : widths[c] * scale;
+                return;
+            }
+        }
+
         private List<string> CellLines(string text, double width, double size, double pad, bool bold)
         {
             var lines = new List<string>();
@@ -710,7 +788,7 @@ namespace ToolBelt.Documents
             }
             for (int done = 0; ;)
             {
-                int fit = (int)Math.Max(0, Math.Min(int.MaxValue, Math.Floor((_y - _margin - 2 * pad) / lead + 1e-9)));
+                int fit = (int)Math.Max(0, Math.Min(int.MaxValue, Math.Floor((_y - Bottom(size) - 2 * pad) / lead + 1e-9)));
                 bool atTop = _y >= _pageHeight - _margin - 1;
                 if (fit == 0 && !atTop)
                 {
@@ -730,7 +808,7 @@ namespace ToolBelt.Documents
         private void DrawRowSlice(List<string>[] lines, double[] widths, double size, double lead, double pad, bool isHeader, int first, int count)
         {
             double h = count * lead + 2 * pad;
-            double top = _y, bottom = Math.Max(_margin, top - h), x = _margin;
+            double top = _y, bottom = Math.Max(Bottom(0), top - h), x = _margin;
             var sb = _current.Content;
             if (isHeader)
             {

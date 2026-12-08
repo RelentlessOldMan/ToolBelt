@@ -153,7 +153,8 @@ namespace ToolBelt.Documents
             return this;
         }
 
-        /// <summary>Adds a bordered table with a bold, repeating header row.</summary>
+        /// <summary>Adds a bordered table with a bold, repeating header row. Each row is padded or truncated to the header's
+        /// column count (a null row is empty).</summary>
         public DocxWriter Table(IReadOnlyList<string> headers, IEnumerable<IReadOnlyList<string>> rows)
         {
             if (headers is null) throw new ArgumentNullException(nameof(headers));
