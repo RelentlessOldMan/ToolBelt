@@ -30,7 +30,8 @@ namespace ToolBelt.Configuration
     /// <item>Booleans accept true/false, 1/0, yes/no, on/off (any case).</item>
     /// <item>Enumerations accept a member name or number, and [Flags] combinations such as "Read, Write"; a value
     /// that is not a defined member (or combination) is an error. A name matches its member's spelling exactly, else
-    /// the only member it matches ignoring case; one that matches several ignoring case and none exactly is an error.</item>
+    /// the only member it matches ignoring case (by the fixed rule keys use, the same on every runtime); one that matches
+    /// several ignoring case and none exactly is an error.</item>
     /// <item>Durations accept the human form ("1m 30s", "250ms", "2d") or a TimeSpan string with a colon
     /// ("00:05:00", "1.02:00:00"). A bare number is rejected as ambiguous (TimeSpan would read "30" as 30 days), as is an hour field past 23 ("24:00:00",
     /// which TimeSpan reads as 24 days). Either form takes a leading sign.</item>
@@ -688,7 +689,8 @@ namespace ToolBelt.Configuration
 
         // Each name in an enum value spelled as its member's: the one spelled exactly, else the only one matching ignoring
         // case. Enum.Parse(ignoreCase: true) took the first match, so "M" of { m, M } bound as m. Null when a name matches
-        // several members ignoring case and none exactly, which can't be told apart.
+        // several members ignoring case and none exactly, which can't be told apart. Case is matched as keys are (by
+        // KeyComparer), so both runtimes agree: OrdinalIgnoreCase bound "Μ" (Greek) as a member µ on .NET 8 only.
         private static string? MemberNames(string s, Type enumType)
         {
             string[] names = Enum.GetNames(enumType), parts = s.Split(',');
@@ -699,7 +701,7 @@ namespace ToolBelt.Configuration
                 string? only = null;
                 foreach (string name in names)
                 {
-                    if (!string.Equals(name, t, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!KeyComparer.Instance.Equals(name, t)) continue;
                     if (only != null) return null;
                     only = name;
                 }
@@ -906,7 +908,7 @@ namespace ToolBelt.Configuration
             return inner != null ? FriendlyName(inner) + "?" : type.Name;
         }
 
-        // Case-insensitive by a fixed rule (a copy of ConfigLayers'). A character folds to its uppercase only inside the ranges
+        // Case-insensitive by a fixed rule (a copy of ConfigLayers', and of EnvironmentVariables' SameIgnoringCase). A character folds to its uppercase only inside the ranges
         // below, and only when that uppercase lowers back to it; there .NET Framework 4.8 and .NET 8 agree on every pair.
         // Outside them (IPA, Georgian, Cherokee, newer additions) and for one-way mappings (µ, ς, ſ, Dž, the Kelvin sign) the
         // runtimes' tables differ, so a character matches only itself.

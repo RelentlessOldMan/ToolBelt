@@ -131,7 +131,7 @@ namespace ToolBelt.Documents
             if (code is null) throw new ArgumentNullException(nameof(code));
             // The fence must be longer than any backtick run in the code, or a ``` line inside would close it early.
             string fence = new string('`', Math.Max(3, LongestRun(code, '`') + 1));
-            string info = (language ?? "").Replace("`", "").Replace("\r", " ").Replace("\n", " ").Trim();
+            string info = InfoText((language ?? "").Replace("`", "").Replace("\r", " ").Replace("\n", " ").Trim());
             // Empty code wrote a blank line between the fences, which renders as one empty line of code.
             string body = code.TrimEnd('\r', '\n');
             Block(fence + info + "\n" + (body.Length == 0 ? "" : body + "\n") + fence);
@@ -431,6 +431,21 @@ namespace ToolBelt.Documents
                 else sb.Append(ch);
             }
             return EscapeEntities(sb.Append('>').ToString());
+        }
+
+        // A fence's language hint as written: a reader decodes backslash escapes and entities there, so "c\#" read as "c#"
+        // and "x&amp;y" as "x&y". A backslash before ASCII punctuation is doubled, and an entity-shaped '&' is escaped.
+        private static string InfoText(string info)
+        {
+            if (info.IndexOf('\\') < 0 && info.IndexOf('&') < 0) return info;
+            var sb = new StringBuilder(info.Length + 4);
+            for (int i = 0; i < info.Length; i++)
+            {
+                char c = info[i];
+                if (c == '\\' && i + 1 < info.Length && info[i + 1] < 0x80 && (char.IsPunctuation(info[i + 1]) || char.IsSymbol(info[i + 1]))) sb.Append('\\');
+                sb.Append(c);
+            }
+            return EscapeEntities(sb.ToString());
         }
 
         // Backslash-escapes each '&' that starts something entity-shaped ("&name;" or "&#...;"); others stay as written.

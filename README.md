@@ -804,6 +804,7 @@ tests/
       DocumentsConfigReview313Tests.cs (twenty-second pass: Comparison change signs and zeros by format section, nested list markers before indented code)
       DocumentsConfigReview314Tests.cs (twenty-third pass: Comparison change signs read from the format, list continuation lines led by a tab or four spaces)
       DocumentsConfigReview315Tests.cs (twenty-fourth pass: long-precision standard formats in Comparison, enum names differing only in case, HTML noncharacters)
+      DocumentsConfigReview316Tests.cs (twenty-fifth pass: enum names matched ignoring case the same on every runtime, code block language hints)
       DocumentsConfigReview155Tests.cs (round 155: a load during a slow save waits two seconds, then warns)
     Enums/
       EnumExtensionsTests.cs

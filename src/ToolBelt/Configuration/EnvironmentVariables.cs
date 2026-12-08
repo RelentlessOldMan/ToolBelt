@@ -18,7 +18,7 @@ namespace ToolBelt.Configuration
     /// ambiguous (TimeSpan would read "30" as 30 days), as is an hour field past 23 ("24:00:00"). Either form takes a
     /// leading '+'; a duration below zero is refused ("-0s" is zero). Enumerations accept a defined member, or a combination of
     /// defined bits for a [Flags] type; a name matches its member exactly, else the only one it matches ignoring case
-    /// (one matching several ignoring case and none exactly is refused). The variable source is injectable for tests.
+    /// by a fixed rule that is the same on every runtime (one matching several ignoring case and none exactly is refused). The variable source is injectable for tests.
     /// </summary>
     public sealed class EnvironmentVariables
     {
@@ -271,7 +271,8 @@ namespace ToolBelt.Configuration
 
         // Each name in an enum value spelled as its member's: the one spelled exactly, else the only one matching ignoring
         // case. Enum.Parse(ignoreCase: true) took the first match, so "M" of { m, M } bound as m. Null when a name matches
-        // several members ignoring case and none exactly, which can't be told apart.
+        // several members ignoring case and none exactly, which can't be told apart. Case is matched by SameIgnoringCase,
+        // so both runtimes agree: OrdinalIgnoreCase bound "Μ" (Greek) as a member µ on .NET 8 only.
         private static string? MemberNames(string s, Type enumType)
         {
             string[] names = Enum.GetNames(enumType), parts = s.Split(',');
@@ -282,13 +283,34 @@ namespace ToolBelt.Configuration
                 string? only = null;
                 foreach (string name in names)
                 {
-                    if (!string.Equals(name, t, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!SameIgnoringCase(name, t)) continue;
                     if (only != null) return null;
                     only = name;
                 }
                 if (only != null) parts[i] = only;
             }
             return string.Join(",", parts);
+        }
+
+        // Equal ignoring case by a fixed rule, a copy of ConfigBinder's KeyComparer (change both). A character folds to its
+        // uppercase only inside the ranges below, and only when that uppercase lowers back to it; there .NET Framework 4.8
+        // and .NET 8 agree on every pair. Elsewhere, and for one-way mappings (µ, ς, ſ, Dž), a character matches only itself.
+        private static bool SameIgnoringCase(string x, string y)
+        {
+            if (x.Length != y.Length) return false;
+            for (int i = 0; i < x.Length; i++)
+                if (x[i] != y[i] && Fold(x[i]) != Fold(y[i])) return false;
+            return true;
+        }
+
+        private static char Fold(char c)
+        {
+            if (c < 0x80) return c >= 'a' && c <= 'z' ? (char)(c - 32) : c;
+            bool inScope = c <= 0x023E || (c >= 0x0241 && c <= 0x024F) || (c >= 0x0370 && c <= 0x03F2)
+                || (c >= 0x03F4 && c <= 0x0523) || (c >= 0x0531 && c <= 0x0587) || (c >= 0xFF21 && c <= 0xFF5A);
+            if (!inScope) return c;
+            char u = char.ToUpperInvariant(c);
+            return u != c && char.ToLowerInvariant(u) == c ? u : c;
         }
 
         // Defined, or (for a [Flags] type) made only of defined bits — so "Read, Write" is accepted. A comma list is refused
