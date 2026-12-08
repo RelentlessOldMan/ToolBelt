@@ -315,13 +315,15 @@ namespace ToolBelt.Documents
             return p < 0 ? want + s : size.ToString(section.Insert(p, want.ToString()), CultureInfo.InvariantCulture);
         }
 
-        // A standard format: none, or one letter and up to three digits ("G6", "C", "E2").
+        // A standard format: none, or one letter and digits ("G6", "C", "E2") that .NET reads as one. How many digits it
+        // takes differs by runtime ("G0017" and "F1000" are standard on .NET 8), and a custom format writes its letter as
+        // text, so 1 formatted by a standard one never starts with the letter; a cap of three digits put "G+0217" for 1.5.
         private static bool Standard(string format)
         {
             if (string.IsNullOrEmpty(format)) return true;
-            if (!((format[0] >= 'A' && format[0] <= 'Z') || (format[0] >= 'a' && format[0] <= 'z')) || format.Length > 4) return false;
+            if (!((format[0] >= 'A' && format[0] <= 'Z') || (format[0] >= 'a' && format[0] <= 'z'))) return false;
             for (int i = 1; i < format.Length; i++) if (format[i] < '0' || format[i] > '9') return false;
-            return true;
+            return !1.0.ToString(format, CultureInfo.InvariantCulture).StartsWith(format.Substring(0, 1), StringComparison.Ordinal);
         }
 
         // A custom format's sections, split at each ';' outside quotes and escapes.

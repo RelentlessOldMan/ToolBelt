@@ -210,10 +210,17 @@ namespace ToolBelt.Documents
                         // parse errors: each becomes U+FFFD, as a parser would show it.
                         if (char.IsSurrogate(ch))
                         {
-                            if (char.IsHighSurrogate(ch) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1])) { sb.Append(ch).Append(text[++i]); break; }
+                            // A noncharacter (U+1FFFE, U+10FFFF) is a parse error too, as are U+FDD0 to U+FDEF and U+FFFE, U+FFFF below.
+                            if (char.IsHighSurrogate(ch) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
+                            {
+                                if ((char.ConvertToUtf32(ch, text[i + 1]) & 0xFFFE) == 0xFFFE) { sb.Append("&#xFFFD;"); i++; }
+                                else sb.Append(ch).Append(text[++i]);
+                                break;
+                            }
                             sb.Append("&#xFFFD;");
                         }
-                        else if ((ch < ' ' && ch != '\t' && ch != '\n' && ch != '\f' && ch != '\r') || (ch >= '\u007f' && ch <= '\u009f')) sb.Append("&#xFFFD;");
+                        else if ((ch < ' ' && ch != '\t' && ch != '\n' && ch != '\f' && ch != '\r') || (ch >= '\u007f' && ch <= '\u009f')
+                            || (ch >= '\uFDD0' && ch <= '\uFDEF') || ch >= '\uFFFE') sb.Append("&#xFFFD;");
                         else sb.Append(ch);
                         break;
                 }

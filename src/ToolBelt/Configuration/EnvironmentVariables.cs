@@ -17,7 +17,8 @@ namespace ToolBelt.Configuration
     /// "30s", "5m", "1.5h", "250ms", "2d" or a TimeSpan string with a colon ("00:05:00"); a bare number is rejected as
     /// ambiguous (TimeSpan would read "30" as 30 days), as is an hour field past 23 ("24:00:00"). Either form takes a
     /// leading '+'; a duration below zero is refused ("-0s" is zero). Enumerations accept a defined member, or a combination of
-    /// defined bits for a [Flags] type. The variable source is injectable for tests.
+    /// defined bits for a [Flags] type; a name matches its member exactly, else the only one it matches ignoring case
+    /// (one matching several ignoring case and none exactly is refused). The variable source is injectable for tests.
     /// </summary>
     public sealed class EnvironmentVariables
     {
@@ -206,7 +207,7 @@ namespace ToolBelt.Configuration
 
         public TEnum GetEnum<TEnum>(string name, TEnum defaultValue) where TEnum : struct, Enum
             => Parse(name, s => (s.IndexOf(',') < 0 || typeof(TEnum).GetCustomAttribute<FlagsAttribute>() != null)
-                    && Enum.TryParse(s, true, out TEnum v) && IsValidEnum(v) ? v : (TEnum?)null,
+                    && MemberNames(s, typeof(TEnum)) is string names && Enum.TryParse(names, false, out TEnum v) && IsValidEnum(v) ? v : (TEnum?)null,
                 "one of " + string.Join(", ", Enum.GetNames(typeof(TEnum)))) ?? defaultValue;
 
         /// <summary>A delimited list (default ',' or ';'), items trimmed, empties dropped; empty list when unset.</summary>
@@ -266,6 +267,28 @@ namespace ToolBelt.Configuration
             if (raw.Length <= 100) return raw;
             int n = char.IsHighSurrogate(raw[99]) ? 99 : 100;
             return raw.Substring(0, n) + "... (" + raw.Length.ToString(CultureInfo.InvariantCulture) + " characters)";
+        }
+
+        // Each name in an enum value spelled as its member's: the one spelled exactly, else the only one matching ignoring
+        // case. Enum.Parse(ignoreCase: true) took the first match, so "M" of { m, M } bound as m. Null when a name matches
+        // several members ignoring case and none exactly, which can't be told apart.
+        private static string? MemberNames(string s, Type enumType)
+        {
+            string[] names = Enum.GetNames(enumType), parts = s.Split(',');
+            for (int i = 0; i < parts.Length; i++)
+            {
+                string t = parts[i].Trim();
+                if (t.Length == 0 || (t[0] >= '0' && t[0] <= '9') || t[0] == '-' || t[0] == '+' || Array.IndexOf(names, t) >= 0) continue;
+                string? only = null;
+                foreach (string name in names)
+                {
+                    if (!string.Equals(name, t, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (only != null) return null;
+                    only = name;
+                }
+                if (only != null) parts[i] = only;
+            }
+            return string.Join(",", parts);
         }
 
         // Defined, or (for a [Flags] type) made only of defined bits — so "Read, Write" is accepted. A comma list is refused

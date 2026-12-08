@@ -29,7 +29,8 @@ namespace ToolBelt.Configuration
     /// <list type="bullet">
     /// <item>Booleans accept true/false, 1/0, yes/no, on/off (any case).</item>
     /// <item>Enumerations accept a member name or number, and [Flags] combinations such as "Read, Write"; a value
-    /// that is not a defined member (or combination) is an error.</item>
+    /// that is not a defined member (or combination) is an error. A name matches its member's spelling exactly, else
+    /// the only member it matches ignoring case; one that matches several ignoring case and none exactly is an error.</item>
     /// <item>Durations accept the human form ("1m 30s", "250ms", "2d") or a TimeSpan string with a colon
     /// ("00:05:00", "1.02:00:00"). A bare number is rejected as ambiguous (TimeSpan would read "30" as 30 days), as is an hour field past 23 ("24:00:00",
     /// which TimeSpan reads as 24 days). Either form takes a leading sign.</item>
@@ -685,12 +686,36 @@ namespace ToolBelt.Configuration
             }
         }
 
+        // Each name in an enum value spelled as its member's: the one spelled exactly, else the only one matching ignoring
+        // case. Enum.Parse(ignoreCase: true) took the first match, so "M" of { m, M } bound as m. Null when a name matches
+        // several members ignoring case and none exactly, which can't be told apart.
+        private static string? MemberNames(string s, Type enumType)
+        {
+            string[] names = Enum.GetNames(enumType), parts = s.Split(',');
+            for (int i = 0; i < parts.Length; i++)
+            {
+                string t = parts[i].Trim();
+                if (t.Length == 0 || (t[0] >= '0' && t[0] <= '9') || t[0] == '-' || t[0] == '+' || Array.IndexOf(names, t) >= 0) continue;
+                string? only = null;
+                foreach (string name in names)
+                {
+                    if (!string.Equals(name, t, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (only != null) return null;
+                    only = name;
+                }
+                if (only != null) parts[i] = only;
+            }
+            return string.Join(",", parts);
+        }
+
         // A member name or number; [Flags] enums also accept a combination of defined bits ("Read, Write" or 3).
         private static bool TryParseEnum(string s, Type enumType, out object? value)
         {
             value = null;
             object parsed;
-            try { parsed = Enum.Parse(enumType, s, ignoreCase: true); }
+            string? names = MemberNames(s, enumType);
+            if (names == null) return false;
+            try { parsed = Enum.Parse(enumType, names, ignoreCase: false); }
             catch (Exception ex) when (ex is ArgumentException || ex is OverflowException) { return false; }
 
             bool flags = enumType.GetCustomAttribute<FlagsAttribute>() != null;
