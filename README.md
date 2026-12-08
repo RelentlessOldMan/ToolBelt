@@ -800,6 +800,7 @@ tests/
       DocumentsConfigReview309Tests.cs (eighteenth pass: a column group's label kept with its table, hour fields past 23 refused, NULs in scalars refused)
       DocumentsConfigReview310Tests.cs (nineteenth pass: code-span edge spaces, a duration's sign in either form)
       DocumentsConfigReview311Tests.cs (twentieth pass: page-top slack, ToPdf title size, duration range ends and sign spacing)
+      DocumentsConfigReview312Tests.cs (twenty-first pass: nested list markers, span and cell edge white space, Comparison infinities, NaN and signed formats)
       DocumentsConfigReview155Tests.cs (round 155: a load during a slow save waits two seconds, then warns)
     Enums/
       EnumExtensionsTests.cs

@@ -1,6 +1,7 @@
 // ToolBelt drop-in — fully self-contained (BCL only).
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Text;
 
 namespace ToolBelt.Documents
@@ -249,8 +250,22 @@ namespace ToolBelt.Documents
             string core = text.Trim();
             if (core.Length == 0) return text;   // "****" would be a thematic break
             int lead = text.IndexOf(core, StringComparison.Ordinal);
-            return text.Substring(0, lead) + marker + Escape(core) + marker + text.Substring(lead + core.Length);
+            return Edge(text.Substring(0, lead)) + marker + Escape(core) + marker + Edge(text.Substring(lead + core.Length));
         }
+
+        // Edge white space other than a space, as numeric references. Raw, U+0085 and VT (white space to .NET, not to
+        // CommonMark) stood beside the markers as text, so a core ending in punctuation left them unflanked and the span
+        // never formed (Italic("\u0085\"") showed *"*); readers disagree on U+3000, and a leading tab began a code block.
+        // A reference's ';' or '&' is punctuation, which flanks a marker whatever the core starts or ends with.
+        private static string Edge(string ws)
+        {
+            if (ws.Trim(' ').Length == 0) return ws;
+            var sb = new StringBuilder();
+            foreach (char ch in ws) sb.Append(ch == ' ' ? " " : Reference(ch));
+            return sb.ToString();
+        }
+
+        private static string Reference(char ch) => "&#x" + ((int)ch).ToString("X", CultureInfo.InvariantCulture) + ";";
 
         private static bool RuleChars(string text)
         {
@@ -314,6 +329,15 @@ namespace ToolBelt.Documents
             // ("- ***"), or is a nested empty item ("- -"): the item became <hr> and its text was lost. A run of '=' made the
             // line above a heading, and a code fence ("```", "~~~ x") opened a code block that took the text with it.
             if (RuleChars(rest) || SetextEquals(rest) || FenceOpener(rest)) return lead + "\\" + rest;
+            // So did a marker followed by one of those ("2)\t---", "1.   ~~~x"): the nested item's rule or fence took the text.
+            // A quote marker needs no space after it (">---"), so it is a container too.
+            char m = rest[0] == '>' ? '>' : ListMarker(rest);
+            if (m != '\0')
+            {
+                int at = m == '.' || m == ')' ? rest.IndexOf(m) : 0;
+                string content = rest.Substring(at + 1).TrimStart(' ', '\t');
+                if (content.Length > 0 && ItemLine(content) != content) return lead + rest.Substring(0, at) + "\\" + rest.Substring(at);
+            }
             // A line of block markers alone ("+", "1.", "1)", "#", ">", "+ 2.") opened an empty list, heading or quote, and
             // the text was lost the same way.
             return lead + EscapeMarkerLine(rest);
@@ -449,9 +473,25 @@ namespace ToolBelt.Documents
 
         // Table cells additionally escape pipes and turn every line ending (CRLF, LF or a lone CR) into <br>:
         // a cell is single-line, and a raw CR would end the row.
+        // U+2028 and U+2029 break lines elsewhere in a report, so they do here too: a cell "1\u2028" lost the break.
         private static string EscapeCell(string text)
         {
-            return Escape(text).Replace("\r\n", "\n").Replace('\r', '\n').Replace("\n", "<br>").Replace("|", "\\|");
+            string s = Escape(text).Replace("\r\n", "\n").Replace('\r', '\n').Replace('\u2028', '\n').Replace('\u2029', '\n')
+                .Replace("\n", "<br>").Replace("|", "\\|");
+            // GFM readers trim a cell's edges, and not only of spaces: an edge form feed, NBSP, U+3000 or U+0085 was lost.
+            // Spaces are padding and may go; any other edge white space is written as a numeric reference, which is kept.
+            int a = 0, b = s.Length;
+            while (a < b && Trimmable(s[a])) a++;
+            while (b > a && Trimmable(s[b - 1])) b--;
+            if (a == 0 && b == s.Length) return s;
+            var sb = new StringBuilder();
+            for (int i = 0; i < a; i++) sb.Append(s[i] == ' ' ? " " : Reference(s[i]));
+            sb.Append(s, a, b - a);
+            for (int i = b; i < s.Length; i++) sb.Append(s[i] == ' ' ? " " : Reference(s[i]));
+            return sb.ToString();
         }
+
+        // White space to .NET (U+0085 among it, which markdown-it drops too) or to JavaScript's trim, which adds U+FEFF.
+        private static bool Trimmable(char ch) => char.IsWhiteSpace(ch) || ch == '\uFEFF';
     }
 }

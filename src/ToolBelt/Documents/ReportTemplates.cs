@@ -44,12 +44,14 @@ namespace ToolBelt.Documents
         public double B { get; }
         public string Unit { get; }
 
-        /// <summary>B − A.</summary>
-        public double Delta => B - A;
+        /// <summary>B − A, and 0 when they are equal (two equal infinities too).</summary>
+        // ∞ − ∞ is NaN: two equal infinities showed a change of "NaN".
+        public double Delta => A == B ? 0.0 : B - A;
 
-        /// <summary>(B − A) / |A| × 100, or NaN when A is zero.</summary>
+        /// <summary>(B − A) / |A| × 100, or NaN when A is zero; 0 when they are equal (two equal infinities too).</summary>
         // B − A overflowed to ∞ for values of opposite sign near ±MaxValue (a finite 200%); then each is scaled first.
         public double PercentChange => A == 0 ? double.NaN
+            : A == B ? 0.0
             : !double.IsInfinity(B - A) || double.IsInfinity(A) || double.IsInfinity(B) ? (B - A) / Math.Abs(A) * 100
             : (B / Math.Abs(A) - Math.Sign(A)) * 100;
     }
@@ -122,7 +124,7 @@ namespace ToolBelt.Documents
         /// <summary>
         /// Two runs side by side: a table of A, B, change and percent change per metric, and a summary naming the largest
         /// relative change. Metrics whose |change %| reaches <paramref name="flagPercent"/> are flagged in a warning callout;
-        /// 0 flags any change at all, including one from a baseline of 0 (which has no percent change). (Columns are spelled out rather than "Δ", which the PDF's base fonts can't show.)
+        /// 0 flags any change at all, including one from a baseline of 0 or infinity (which has no percent change). A change from 0 or infinity, or to or from NaN, is flagged at every threshold. (Columns are spelled out rather than "Δ", which the PDF's base fonts can't show.)
         /// </summary>
         public static ReportBuilder Comparison(
             string title,
@@ -156,6 +158,10 @@ namespace ToolBelt.Documents
                 // From a zero baseline there is no percent change, but any change is past every threshold: with a threshold
                 // above 0 (the default 5 among them), 0 -> 100 was never flagged and the callout said nothing changed.
                 if (r.A == 0 && r.B != 0 && !double.IsNaN(r.B)) flagged.Add(r.Metric + " (from 0)");
+                // Nor from an infinite one (its percent change is NaN): Infinity -> 1 was never flagged either.
+                else if (double.IsInfinity(r.A) && r.B != r.A && !double.IsNaN(r.B)) flagged.Add(r.Metric + " (from " + Plain(r.A, numberFormat) + ")");
+                // And a value that appears or goes missing (1 -> NaN, NaN -> 1) has changed, though by no percentage.
+                else if (double.IsNaN(r.A) != double.IsNaN(r.B)) flagged.Add(r.Metric + (double.IsNaN(r.A) ? " (from NaN)" : " (to NaN)"));
                 else if (!double.IsNaN(p) && (flagPercent > 0 ? Math.Abs(p) >= flagPercent : p != 0))
                     flagged.Add(r.Metric + " (" + SignedPercent(p, flagPercent) + "%)");
             }
@@ -277,8 +283,15 @@ namespace ToolBelt.Documents
         private static string Plain(double v, string format)
             => ShowsAsZero(v, format) ? 0.0.ToString(format, CultureInfo.InvariantCulture) : v.ToString(format, CultureInfo.InvariantCulture);
 
+        // A format that writes its own '+' ("+0.0;-0.0") keeps it: one more made "++1.5". NaN shows as it is.
         private static string Signed(double v, string format)
-            => ShowsAsZero(v, format) ? 0.0.ToString(format, CultureInfo.InvariantCulture) : (v > 0 ? "+" : "") + v.ToString(format, CultureInfo.InvariantCulture);
+        {
+            if (ShowsAsZero(v, format)) return 0.0.ToString(format, CultureInfo.InvariantCulture);
+            string s = v.ToString(format, CultureInfo.InvariantCulture);
+            // A format with no sign for negatives ("0.0;0.0") hid which way the change went; it gets a '-'.
+            if (v < 0) return s.IndexOf('-') >= 0 || s.IndexOf('(') >= 0 ? s : "-" + s;
+            return v > 0 && !s.StartsWith("+", StringComparison.Ordinal) ? "+" + s : s;
+        }
 
         // True when v prints as zero does: its size formatted like 0. Parsing the text back missed every format the parser
         // cannot read ("P0" gave "-0 %" and "+0 %", "C" gave "(0.00)", "0.0 ms" gave "-0.0 ms").
