@@ -319,7 +319,7 @@ src/
     Documents/
       MarkdownReport.cs     fluent GitHub-flavored Markdown (headings/lists/tables/code/quotes)
       HtmlReport.cs         self-contained HTML doc with embedded CSS; escaping; base64 image embed
-      PdfWriter.cs          hand-rolled PDF: exact base-14 metrics (font sizes ≤ 10,000 pt), wrapping, pagination, tables (header repeats),
+      PdfWriter.cs          hand-rolled PDF: exact base-14 metrics (font sizes ≤ 10,000 pt), wrapping, pagination, tables (header repeats; too wide: column groups),
                             PNG/RGBA images with alpha, bookmarks from headings, page numbers, code blocks, title
       DocxWriter.cs         Word .docx via OOXML zip: mixed-format runs, real nested bullet/numbered lists, tables
                             (up to Word's 63 columns, MaxColumns), PNG images, page breaks, header + "Page X of Y"
@@ -796,6 +796,7 @@ tests/
       DocumentsConfigReview222Tests.cs (round 222: empty and indented blocks after a list, fences and setext lines in items, metadata key white space, Comparison rounding against its threshold, SettingsStore saves racing in one process)
       DocumentsConfigReview242Tests.cs (fifteenth pass: duration exponents near long.MinValue, ConfigBinder folding case by ConfigLayers' rule on every runtime)
       DocumentsConfigReview307Tests.cs (sixteenth pass: the page-number label clear of the body, PageNumbers frozen after content, table columns' least width, ConfigBinder roots it can't bind into, SettingsStore.Update mending an unwritable Value)
+      DocumentsConfigReview308Tests.cs (seventeenth pass: too-wide PDF tables split into column groups, PageNumbers after a bare NewPage, SettingsStore strict after a byte-order mark)
       DocumentsConfigReview155Tests.cs (round 155: a load during a slow save waits two seconds, then warns)
     Enums/
       EnumExtensionsTests.cs

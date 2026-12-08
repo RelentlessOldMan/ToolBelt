@@ -100,15 +100,15 @@ namespace ToolBelt.Tests.Documents
             Check.Throws<InvalidOperationException>(() => pdf.PageNumbers = true);
             pdf.PageNumbers = false;   // unchanged: allowed
             var other = new PdfWriter { PageNumbers = true };
-            other.NewPage();
+            other.Paragraph("x").NewPage();
             Check.Throws<InvalidOperationException>(() => other.PageNumbers = false);
         }
 
         // ---------- PdfWriter: narrow table columns ----------
 
         // Shrunk or weighted columns had no least width: at 150 columns each was 3.36 pt wide with its text starting 3 pt
-        // in, so every glyph ran over its neighbours. Over random tables: either the columns can't all hold their widest
-        // character (then ArgumentException naming headers), or each cell's text keeps its 3 pt padding from the cell's
+        // in, so every glyph ran over its neighbours. Over random tables (columns that can't all hold their widest
+        // character are split into groups that can, round 308), each cell's text keeps its 3 pt padding from the cell's
         // edges: 6 pt from the next cell's text and 3 pt inside the text area (positions are written to 0.001 pt).
         private const double Slack = 2e-3;
 
@@ -125,27 +125,11 @@ namespace ToolBelt.Tests.Documents
                 var rows = Enumerable.Range(0, rng.Next(1, 4)).Select(_ => Enumerable.Range(0, n).Select(__ => Word()).ToArray()).ToList();
                 double[]? weights = rng.Next(3) == 0 ? Enumerable.Range(0, n).Select(_ => Math.Pow(10, rng.Next(0, 10))).ToArray() : null;
 
-                double size = fs * 0.9, least = 0;
-                for (int c = 0; c < n; c++)
-                {
-                    double g = headers[c].Max(ch => pdf.Measure(ch.ToString(), size, true));
-                    foreach (var r in rows) g = Math.Max(g, r[c].Max(ch => pdf.Measure(ch.ToString(), size, false)));
-                    least += g + 6;
-                }
-                bool fits = least <= 504 + 1e-9;
-                Exception? thrown = null;
-                try { pdf.Table(headers, rows, weights); }
-                catch (ArgumentException ex) { thrown = ex; }
-                if (!fits)
-                {
-                    Check.True(thrown != null, $"trial {trial}: {n} columns needing {least} pt were laid out");
-                    Check.Equal("headers", ((ArgumentException)thrown!).ParamName);
-                    continue;
-                }
-                Check.True(thrown == null, $"trial {trial}: {thrown?.Message}");
+                pdf.Table(headers, rows, weights);
                 foreach (string content in Streams(pdf.Build()))
                 {
-                    var shows = Show.Matches(content).Cast<Match>()
+                    // Table text only: a split table's "Columns 1-40 of 90" lines are body-size paragraphs.
+                    var shows = Show.Matches(content).Cast<Match>().Where(m => Math.Abs(D(m.Groups[2].Value) - fs * 0.9) < 1e-6)
                         .Select(m => (Y: D(m.Groups[4].Value), X: D(m.Groups[3].Value), W: pdf.Measure(m.Groups[5].Value, D(m.Groups[2].Value), m.Groups[1].Value == "F2")))
                         .ToList();
                     foreach (var line in shows.GroupBy(s => s.Y))

@@ -145,9 +145,9 @@ namespace ToolBelt.Configuration
             {
                 // Strict UTF-8: a file in another encoding (Latin-1 "café") loaded with U+FFFD in place of its bytes, and
                 // the next save made that permanent. It is set aside like any other unreadable file.
-                string text;
-                using (var reader = new StreamReader(new MemoryStream(bytes), Strict, detectEncodingFromByteOrderMarks: true))
-                    text = reader.ReadToEnd();
+                // StreamReader swapped in a forgiving decoder on a byte-order mark, so a UTF-8 BOM before Latin-1 bytes, or a
+                // UTF-16 file with a lone surrogate, loaded with U+FFFD and no warning: the mark picks a strict decoder here.
+                string text = Decode(bytes);
                 // A file holding only null is not settings: it loaded as defaults with no warning, and the next save
                 // replaced it. It is set aside like a corrupt one.
                 T value = JsonSerializer.Deserialize<T>(text, Options)
@@ -191,6 +191,17 @@ namespace ToolBelt.Configuration
             new System.Collections.Concurrent.ConcurrentDictionary<string, object>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
         private static readonly UTF8Encoding Strict = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
+        private static string Decode(byte[] b)
+        {
+            int n = b.Length;
+            if (n >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF) return Strict.GetString(b, 3, n - 3);
+            if (n >= 4 && b[0] == 0xFF && b[1] == 0xFE && b[2] == 0 && b[3] == 0) return new UTF32Encoding(false, false, true).GetString(b, 4, n - 4);
+            if (n >= 4 && b[0] == 0 && b[1] == 0 && b[2] == 0xFE && b[3] == 0xFF) return new UTF32Encoding(true, false, true).GetString(b, 4, n - 4);
+            if (n >= 2 && b[0] == 0xFF && b[1] == 0xFE) return new UnicodeEncoding(false, false, true).GetString(b, 2, n - 2);
+            if (n >= 2 && b[0] == 0xFE && b[1] == 0xFF) return new UnicodeEncoding(true, false, true).GetString(b, 2, n - 2);
+            return Strict.GetString(b);
+        }
 
         // The file a path names, through any symbolic links (the path itself when it is no link).
         private static string LinkTarget(string path)

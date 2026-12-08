@@ -28,7 +28,8 @@ namespace ToolBelt.Documents
     /// their captions always remain.</item>
     /// <item><b>PDF</b> (<see cref="ToPdf"/>): Helvetica text, bordered tables (header repeated across pages), PNG figures,
     /// monospace code, a bookmark outline and page numbers. SVG-only figures become captioned placeholders, the contents
-    /// list has no page numbers, and characters outside Windows-1252 print as '?' (base-14 fonts).</item>
+    /// list has no page numbers, characters outside Windows-1252 print as '?' (base-14 fonts), and a table whose columns
+    /// can't all fit the page is split into column groups, each labelled with its columns.</item>
     /// <item><b>Word</b> (<see cref="ToDocx"/>): headings, paragraphs, real lists and tables, monospace code, PNG figures
     /// embedded with captions, title in the document properties and "Page X of Y" footers. SVG-only figures become
     /// captioned placeholders (Word needs a raster), the contents list is a static nested list, and a table wider than

@@ -99,7 +99,8 @@ namespace ToolBelt.Documents
             {
                 // Content already placed can't be moved off the label: at a 10 pt margin the last line's baseline was at
                 // 13.65 and the label's at 12, drawn over it.
-                if (value != _pageNumbers && (_pages.Count > 1 || _y < _pageHeight - _margin))
+                // A bare NewPage draws nothing, so it doesn't count (it threw after one).
+                if (value != _pageNumbers && (_y < _pageHeight - _margin || _pages.Exists(p => p.Content.Length > 0 || p.Images.Count > 0)))
                     throw new InvalidOperationException("PageNumbers must be set before content is added.");
                 _pageNumbers = value;
             }
@@ -254,7 +255,7 @@ namespace ToolBelt.Documents
         /// gives relative widths that fill the text width. Cell text wraps; a row moves to the next page whole when it fits there
         /// (one taller than a page continues on the next, under the repeated header). Each row is padded or truncated to the
         /// header's column count (a null row is empty). A column is never narrower than its widest character; columns that
-        /// can't all be that wide throw <see cref="ArgumentException"/>.
+        /// can't all be that wide go in as consecutive tables of as many as fit, each after a "Columns 1-40 of 90" line.
         /// </summary>
         public PdfWriter Table(IReadOnlyList<string> headers, IEnumerable<IReadOnlyList<string>> rows, IReadOnlyList<double>? columnWeights = null, double? fontSize = null)
         {
@@ -303,7 +304,8 @@ namespace ToolBelt.Documents
 
             // Shrunk or weighted columns had no floor: at 150 columns a cell was 3.36 pt wide with its text starting 3 pt in,
             // so every glyph ran over its neighbours. Each column keeps room for its widest character (text wraps down to
-            // one a line) and the others share what is left; columns that can't all have that are refused.
+            // one a line) and the others share what is left. Columns that can't all have that go in as consecutive groups
+            // that can, each labelled with its columns (refusing them failed ReportBuilder.ToPdf on a 44-column table).
             var least = new double[n];
             double leastSum = 0;
             for (int c = 0; c < n; c++)
@@ -317,7 +319,33 @@ namespace ToolBelt.Documents
             if (n > 1)   // one column is the whole width already; at a font too big for the page its text runs over
             {
                 if (leastSum > UsableWidth)
-                    throw new ArgumentException($"The table's {n} columns don't fit the text width at {Num(size)} pt: use fewer columns or a smaller font size.", nameof(headers));
+                {
+                    for (int from = 0; from < n;)
+                    {
+                        int to = from + 1;
+                        for (double sum = least[from]; to < n && sum + least[to] <= UsableWidth; to++) sum += least[to];
+                        Paragraph("Columns " + (from + 1).ToString(CultureInfo.InvariantCulture) + "-" + to.ToString(CultureInfo.InvariantCulture)
+                                  + " of " + n.ToString(CultureInfo.InvariantCulture));
+                        var part = new string[to - from];
+                        for (int c = from; c < to; c++) part[c - from] = headers[c] ?? "";
+                        var partRows = new List<IReadOnlyList<string>>();
+                        foreach (var cells in data)
+                        {
+                            var cut = new string[to - from];
+                            Array.Copy(cells, from, cut, 0, to - from);
+                            partRows.Add(cut);
+                        }
+                        double[]? partWeights = null;
+                        if (columnWeights != null)
+                        {
+                            partWeights = new double[to - from];
+                            for (int c = from; c < to; c++) partWeights[c - from] = columnWeights[c];
+                        }
+                        Table(part, partRows, partWeights, size);
+                        from = to;
+                    }
+                    return this;
+                }
                 FloorWidths(widths, least);
             }
 
