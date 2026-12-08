@@ -225,15 +225,37 @@ namespace ToolBelt.Cli
         private static int Units(string s, int i)
         {
             if (s[i] == '\u001B') return Math.Max(1, Sgr(s, i));   // a colour sequence is one unit of no width
-            // A zero-width joiner and the character it joins are one unit of no width, and a pair of regional
-            // indicators (a flag) one unit of two: the family U+1F468 ZWJ U+1F469 ZWJ U+1F467 counted 6, a flag 4.
-            if (s[i] == '\u200D') return i + 1 < s.Length ? 1 + Single(s, i + 1) : 1;
+            // A zero-width joiner between two emoji and the emoji it joins are one unit of no width, and a pair of
+            // regional indicators (a flag) one unit of two: the family U+1F468 ZWJ U+1F469 ZWJ U+1F467 counted 6, a flag
+            // 4. Only an emoji sequence joins: any character after a ZWJ was taken as no width, so "a ZWJ b" and the
+            // Devanagari and Sinhala conjuncts counted one column short, and a colour sequence after one was cut in half.
+            if (s[i] == '\u200D') return i + 1 < s.Length && Emoji(s, i + 1) && EmojiBefore(s, i) ? 1 + Single(s, i + 1) : 1;
             int n = Single(s, i);
             if (n == 2 && IsRegional(s, i) && i + 3 < s.Length && Single(s, i + 2) == 2 && IsRegional(s, i + 2)) return 4;
             return n;
         }
 
         private static int Single(string s, int i) => char.IsHighSurrogate(s[i]) && i + 1 < s.Length && char.IsLowSurrogate(s[i + 1]) ? 2 : 1;
+
+        // An emoji starting at i: a wide pictograph of U+1F000-1FAFF, a BMP emoji, or a symbol shown as one by U+FE0F.
+        private static bool Emoji(string s, int i)
+        {
+            if (Single(s, i) == 2) return WideAstral(char.ConvertToUtf32(s[i], s[i + 1])) || EmojiStyle(s, i + 2, CharUnicodeInfo.GetUnicodeCategory(s, i));
+            char ch = s[i];
+            for (int k = 0; k < WideEmoji.Length; k += 2)
+                if (ch >= WideEmoji[k] && ch <= WideEmoji[k + 1]) return true;
+            return EmojiStyle(s, i + 1, CharUnicodeInfo.GetUnicodeCategory(ch));
+        }
+
+        // Whether the character before a ZWJ at i is an emoji, looking past a U+FE0F selector (a skin-tone modifier is one).
+        private static bool EmojiBefore(string s, int i)
+        {
+            int k = i - 1;
+            if (k >= 0 && s[k] == '\uFE0F') k--;
+            if (k < 0) return false;
+            if (k >= 1 && char.IsLowSurrogate(s[k]) && char.IsHighSurrogate(s[k - 1])) k--;
+            return Emoji(s, k);
+        }
 
         private static bool IsRegional(string s, int i) => s[i] == '\uD83C' && s[i + 1] >= '\uDDE6' && s[i + 1] <= '\uDDFF';
 

@@ -1249,6 +1249,7 @@ tests/
       LoggingReview226Tests.cs (round 226: deep and cyclic AggregateExceptions in every exception describer, ConsoleApp's Flatten replaced, an abandoned probe's token, a clock at MinValue in FirstChanceMonitor, a message ending in a line break, a huge progress bar width)
       LoggingReview239Tests.cs (round 239: the describers' size bound for nested aggregates, the aggregate guard at exactly 256, ConsoleSpinner.Stop on a broken writer, EnvironmentReport's names with '=' and blank lines, RateLimitedSink's handed-over order)
       LoggingReview247Tests.cs (round 247: RateLimitedSink keeping a thread's events behind one handed over, MetricsRegistry's uniform reservoir slot past 2³¹ samples, Sparkline's exact level near a half, HealthCheck's sub-millisecond timeout message)
+      LoggingReview317Tests.cs (round 317: ConsoleSpinner joining only emoji at a zero-width joiner)
   ToolBelt.Windows.Tests/   Windows-only integration tests for the platform satellite (net8.0-windows)
     PowerStatusTests.cs
     SingleInstanceTests.cs
