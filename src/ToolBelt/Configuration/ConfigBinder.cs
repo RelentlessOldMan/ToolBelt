@@ -32,7 +32,7 @@ namespace ToolBelt.Configuration
     /// that is not a defined member (or combination) is an error.</item>
     /// <item>Durations accept the human form ("1m 30s", "250ms", "2d") or a TimeSpan string with a colon
     /// ("00:05:00", "1.02:00:00"). A bare number is rejected as ambiguous (TimeSpan would read "30" as 30 days), as is an hour field past 23 ("24:00:00",
-    /// which TimeSpan reads as 24 days).</item>
+    /// which TimeSpan reads as 24 days). Either form takes a leading sign.</item>
     /// <item>Lists may be typed as arrays, <see cref="List{T}"/> or the list/collection/enumerable interfaces; their
     /// indexes must run 0, 1, 2, ... without gaps. A get-only list property is filled in place.</item>
     /// <item>Numbers are invariant: "0,5" is an error, not 5.</item>
@@ -736,6 +736,13 @@ namespace ToolBelt.Configuration
             if (s.Length == 0) return false;
             if (s.IndexOf(':') >= 0)
             {
+                // A '+' was taken by the unit form ("+5s") but not here: TimeSpan has no plus sign, so "+00:00:05" failed.
+                if (s[0] == '+')
+                {
+                    s = s.Substring(1);
+                    string rest = s.TrimStart();
+                    if (rest[0] == '-' || rest[0] == '+') return false;
+                }
                 // Past 7 fractional digits the runtimes disagreed: .NET read "00:00:00.00000005" as 1 tick and refused
                 // ".12345678", .NET Framework read the first as 5 ticks (an 8-digit fraction under 10^7 was a tick count)
                 // and refused others. The fraction is cut to whole ticks first, truncated as the unit form is.
@@ -756,8 +763,7 @@ namespace ToolBelt.Configuration
             }
             int i = 0;
             bool negative = s[0] == '-';
-            if (negative) { if (!allowNegative) return false; i++; }
-            else if (s[0] == '+') i++;
+            if (negative || s[0] == '+') i++;
             BigInteger ticks = 0;                                               // the sum so far is ticks / 10^scale
             int scale = 0;
             // TimeSpan.MinValue's magnitude is one past long.MaxValue: "-922337203685.4775808s" was refused.
@@ -806,6 +812,8 @@ namespace ToolBelt.Configuration
             }
             if (!sawTerm) return false;
             BigInteger whole = ticks / BigInteger.Pow(10, scale);
+            // A refused negative is one below zero, as in the colon form: "-0s" failed where "-00:00:00" gave zero.
+            if (negative && !whole.IsZero && !allowNegative) return false;
             value = TimeSpan.FromTicks((long)(negative ? -whole : whole));
             return true;
 

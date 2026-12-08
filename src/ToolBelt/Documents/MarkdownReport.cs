@@ -340,12 +340,13 @@ namespace ToolBelt.Documents
         {
             // Backslash escapes don't work inside a code span: use a longer delimiter, padded when the text touches a
             // backtick (CommonMark strips one space from each side).
-            // A blank line inside ended the paragraph, leaving stray backticks.
+            // A blank line inside ended the paragraph, leaving stray backticks. "Entirely spaces" means U+0020 only: with
+            // Trim(), " \t " went unpadded and rendered as "\t".
             text = OneLine(text);
             if (text.Length == 0) return "";   // two backticks are not a code span
             string fence = new string('`', LongestRun(text, '`') + 1);
             bool pad = text.Length > 0 && (text[0] == '`' || text[text.Length - 1] == '`'
-                       || (text[0] == ' ' && text[text.Length - 1] == ' ' && text.Trim().Length > 0));
+                       || (text[0] == ' ' && text[text.Length - 1] == ' ' && text.Trim(' ').Length > 0));
             return pad ? fence + " " + text + " " + fence : fence + text + fence;
         }
         /// <summary>Inline link.</summary>
