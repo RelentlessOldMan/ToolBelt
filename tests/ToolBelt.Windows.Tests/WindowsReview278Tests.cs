@@ -176,11 +176,17 @@ namespace ToolBelt.Windows.Tests
 
                 var big = new StringBuilder("9");
                 for (int i = 1; i < 4_000_000; i++) big.Append((char)('0' + (i * 7 + i / 13) % 10));
+                // Timed against the same digits without the NULs, which take the fast path: a fixed limit failed on a
+                // busy machine. The quadratic parse took four times as long as the fast path.
+                RegistryUtils.SetValue(hive, key, "plain", big.ToString(), RegistryValueKind.String);
                 RegistryUtils.SetValue(hive, key, "big", big.Append("\0\0").ToString(), RegistryValueKind.String);
                 var clock = Stopwatch.StartNew();
+                RegistryUtils.GetValue<System.Numerics.BigInteger>(hive, key, "plain", 0);
+                double plain = clock.Elapsed.TotalSeconds;
+                clock.Restart();
                 System.Numerics.BigInteger read = RegistryUtils.GetValue<System.Numerics.BigInteger>(hive, key, "big", 0);
                 clock.Stop();
-                Check.True(clock.Elapsed.TotalSeconds < 16, $"4,000,000 digits and NULs took {clock.Elapsed.TotalSeconds:F1} s");
+                Check.True(clock.Elapsed.TotalSeconds < 2 * plain + 1, $"4,000,000 digits and NULs took {clock.Elapsed.TotalSeconds:F1} s, without the NULs {plain:F1} s");
                 Check.True(read.Sign > 0 && read >= System.Numerics.BigInteger.Pow(10, 3_999_999), "the value");
             }
             finally { try { Registry.CurrentUser.DeleteSubKeyTree(key, false); } catch (Exception) { } }

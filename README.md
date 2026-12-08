@@ -797,6 +797,7 @@ tests/
       DocumentsConfigReview242Tests.cs (fifteenth pass: duration exponents near long.MinValue, ConfigBinder folding case by ConfigLayers' rule on every runtime)
       DocumentsConfigReview307Tests.cs (sixteenth pass: the page-number label clear of the body, PageNumbers frozen after content, table columns' least width, ConfigBinder roots it can't bind into, SettingsStore.Update mending an unwritable Value)
       DocumentsConfigReview308Tests.cs (seventeenth pass: too-wide PDF tables split into column groups, PageNumbers after a bare NewPage, SettingsStore strict after a byte-order mark)
+      DocumentsConfigReview309Tests.cs (eighteenth pass: a column group's label kept with its table, hour fields past 23 refused, NULs in scalars refused)
       DocumentsConfigReview155Tests.cs (round 155: a load during a slow save waits two seconds, then warns)
     Enums/
       EnumExtensionsTests.cs

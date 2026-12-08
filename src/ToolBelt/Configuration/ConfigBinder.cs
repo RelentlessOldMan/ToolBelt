@@ -31,7 +31,8 @@ namespace ToolBelt.Configuration
     /// <item>Enumerations accept a member name or number, and [Flags] combinations such as "Read, Write"; a value
     /// that is not a defined member (or combination) is an error.</item>
     /// <item>Durations accept the human form ("1m 30s", "250ms", "2d") or a TimeSpan string with a colon
-    /// ("00:05:00", "1.02:00:00"). A bare number is rejected as ambiguous (TimeSpan would read "30" as 30 days).</item>
+    /// ("00:05:00", "1.02:00:00"). A bare number is rejected as ambiguous (TimeSpan would read "30" as 30 days), as is an hour field past 23 ("24:00:00",
+    /// which TimeSpan reads as 24 days).</item>
     /// <item>Lists may be typed as arrays, <see cref="List{T}"/> or the list/collection/enumerable interfaces; their
     /// indexes must run 0, 1, 2, ... without gaps. A get-only list property is filled in place.</item>
     /// <item>Numbers are invariant: "0,5" is an error, not 5.</item>
@@ -593,6 +594,9 @@ namespace ToolBelt.Configuration
             }
 
             string s = raw.Trim();
+            // Number parsing stops at a NUL, so "5" followed by NULs bound as 5 (and as an enum's 5), where "Red" so
+            // followed was refused. A NUL is never part of a scalar.
+            if (s.IndexOf((char)0) >= 0) return false;
             if (t != targetType && s.Length == 0) return true;                       // empty → null for Nullable<T>
             CultureInfo inv = CultureInfo.InvariantCulture;
             if (t == typeof(TimeSpan))
@@ -742,6 +746,12 @@ namespace ToolBelt.Configuration
                     while (end < s.Length && s[end] >= '0' && s[end] <= '9') end++;
                     if (end - dot - 1 > 7 && end == s.Length) s = s.Substring(0, dot + 8);
                 }
+                // An hour field past 23 made TimeSpan read "hh:mm:ss" as "d:hh:mm": "24:00:00" bound as 24 days, the trap a
+                // bare number is refused for. It is refused, as "24:00" is.
+                int sign = s[0] == '-' || s[0] == '+' ? 1 : 0, colon = s.IndexOf(':');
+                string first = s.Substring(sign, colon - sign).Trim();
+                if (s.IndexOf(':', colon + 1) >= 0 && s.IndexOf(':', s.IndexOf(':', colon + 1) + 1) < 0 && first.IndexOf('.') < 0
+                    && long.TryParse(first, NumberStyles.None, CultureInfo.InvariantCulture, out long hours) && hours > 23) return false;
                 return TimeSpan.TryParse(s, CultureInfo.InvariantCulture, out value) && (allowNegative || value >= TimeSpan.Zero);
             }
             int i = 0;

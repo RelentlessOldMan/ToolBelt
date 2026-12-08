@@ -258,6 +258,10 @@ namespace ToolBelt.Documents
         /// can't all be that wide go in as consecutive tables of as many as fit, each after a "Columns 1-40 of 90" line.
         /// </summary>
         public PdfWriter Table(IReadOnlyList<string> headers, IEnumerable<IReadOnlyList<string>> rows, IReadOnlyList<double>? columnWeights = null, double? fontSize = null)
+            => Table(headers, rows, columnWeights, fontSize, null);
+
+        // label: a column group's "Columns a-b of n" line, kept on the page with the group's header and first row.
+        private PdfWriter Table(IReadOnlyList<string> headers, IEnumerable<IReadOnlyList<string>> rows, IReadOnlyList<double>? columnWeights, double? fontSize, string? label)
         {
             if (headers is null) throw new ArgumentNullException(nameof(headers));
             if (rows is null) throw new ArgumentNullException(nameof(rows));
@@ -324,8 +328,6 @@ namespace ToolBelt.Documents
                     {
                         int to = from + 1;
                         for (double sum = least[from]; to < n && sum + least[to] <= UsableWidth; to++) sum += least[to];
-                        Paragraph("Columns " + (from + 1).ToString(CultureInfo.InvariantCulture) + "-" + to.ToString(CultureInfo.InvariantCulture)
-                                  + " of " + n.ToString(CultureInfo.InvariantCulture));
                         var part = new string[to - from];
                         for (int c = from; c < to; c++) part[c - from] = headers[c] ?? "";
                         var partRows = new List<IReadOnlyList<string>>();
@@ -341,7 +343,8 @@ namespace ToolBelt.Documents
                             partWeights = new double[to - from];
                             for (int c = from; c < to; c++) partWeights[c - from] = columnWeights[c];
                         }
-                        Table(part, partRows, partWeights, size);
+                        Table(part, partRows, partWeights, size, "Columns " + (from + 1).ToString(CultureInfo.InvariantCulture) + "-"
+                              + to.ToString(CultureInfo.InvariantCulture) + " of " + n.ToString(CultureInfo.InvariantCulture));
                         from = to;
                     }
                     return this;
@@ -356,7 +359,10 @@ namespace ToolBelt.Documents
             string[]? repeat = headerHeight + lead + 2 * pad <= page ? header : null;
             // Keep the header with the first row: a header alone at the foot of a page would be orphaned (and squashed).
             double firstRow = data.Count > 0 ? RowHeight(data[0], widths, size, lead, pad, false) : 0;
-            if (_y - headerHeight - firstRow < Bottom(size) && _y < _pageHeight - _margin - 1 && headerHeight + firstRow <= page) NewPage();
+            // A column group's label goes with them: drawn first, it was left alone at the foot of the page they moved off.
+            double labelHeight = label is null ? 0 : Wrap(label, UsableWidth, _fontSize, false).Count * _fontSize * 1.35 + _leading * 0.5;
+            if (_y - labelHeight - headerHeight - firstRow < Bottom(size) && _y < _pageHeight - _margin - 1 && labelHeight + headerHeight + firstRow <= page) NewPage();
+            if (label != null) Paragraph(label);
             DrawRow(header, widths, size, lead, pad, true, null);
             foreach (var cells in data)
             {

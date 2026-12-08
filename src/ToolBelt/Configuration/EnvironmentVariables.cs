@@ -15,7 +15,7 @@ namespace ToolBelt.Configuration
     /// <see cref="FormatException"/> naming it (never silently falling back to the default — that hides typos in
     /// deployment config); an empty value counts as unset. Booleans accept true/false/1/0/yes/no/on/off; durations accept
     /// "30s", "5m", "1.5h", "250ms", "2d" or a TimeSpan string with a colon ("00:05:00"); a bare number is rejected as
-    /// ambiguous (TimeSpan would read "30" as 30 days). Enumerations accept a defined member, or a combination of
+    /// ambiguous (TimeSpan would read "30" as 30 days), as is an hour field past 23 ("24:00:00"). Enumerations accept a defined member, or a combination of
     /// defined bits for a [Flags] type. The variable source is injectable for tests.
     /// </summary>
     public sealed class EnvironmentVariables
@@ -252,7 +252,10 @@ namespace ToolBelt.Configuration
         {
             string? raw = Get(name);
             if (raw == null) return null;
-            return parse(raw.Trim()) ?? throw new FormatException($"Environment variable '{name}' is '{Shown(raw)}', which is not {expected}.");
+            // Number parsing stops at a NUL, so "5" followed by NULs read as 5 (and as an enum's 5), where "Red" so
+            // followed was refused. A NUL is never part of a value.
+            string t = raw.Trim();
+            return (t.IndexOf((char)0) < 0 ? parse(t) : null) ?? throw new FormatException($"Environment variable '{name}' is '{Shown(raw)}', which is not {expected}.");
         }
 
         // At most 100 characters of a value in an error message, never splitting a surrogate pair: a 1,000,000-character
@@ -318,6 +321,12 @@ namespace ToolBelt.Configuration
                     while (end < s.Length && s[end] >= '0' && s[end] <= '9') end++;
                     if (end - dot - 1 > 7 && end == s.Length) s = s.Substring(0, dot + 8);
                 }
+                // An hour field past 23 made TimeSpan read "hh:mm:ss" as "d:hh:mm": "24:00:00" bound as 24 days, the trap a
+                // bare number is refused for. It is refused, as "24:00" is.
+                int sign = s[0] == '-' || s[0] == '+' ? 1 : 0, colon = s.IndexOf(':');
+                string first = s.Substring(sign, colon - sign).Trim();
+                if (s.IndexOf(':', colon + 1) >= 0 && s.IndexOf(':', s.IndexOf(':', colon + 1) + 1) < 0 && first.IndexOf('.') < 0
+                    && long.TryParse(first, NumberStyles.None, CultureInfo.InvariantCulture, out long hours) && hours > 23) return false;
                 return TimeSpan.TryParse(s, CultureInfo.InvariantCulture, out value) && (allowNegative || value >= TimeSpan.Zero);
             }
             int i = 0;
