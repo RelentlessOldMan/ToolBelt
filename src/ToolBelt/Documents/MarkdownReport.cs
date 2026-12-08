@@ -335,8 +335,11 @@ namespace ToolBelt.Documents
             if (m != '\0')
             {
                 int at = m == '.' || m == ')' ? rest.IndexOf(m) : 0;
-                string content = rest.Substring(at + 1).TrimStart(' ', '\t');
-                if (content.Length > 0 && ItemLine(content) != content) return lead + rest.Substring(0, at) + "\\" + rest.Substring(at);
+                string after = rest.Substring(at + 1), content = after.TrimStart(' ', '\t');
+                string gap = after.Substring(0, after.Length - content.Length);
+                // A tab or five spaces after the marker made the content an indented code block ("-\t\t_=").
+                bool code = gap.IndexOf('\t') >= 0 || gap.Length >= 5;
+                if (content.Length > 0 && (code || ItemLine(content) != content)) return lead + rest.Substring(0, at) + "\\" + rest.Substring(at);
             }
             // A line of block markers alone ("+", "1.", "1)", "#", ">", "+ 2.") opened an empty list, heading or quote, and
             // the text was lost the same way.

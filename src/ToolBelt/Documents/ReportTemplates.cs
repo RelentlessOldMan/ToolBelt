@@ -125,6 +125,8 @@ namespace ToolBelt.Documents
         /// Two runs side by side: a table of A, B, change and percent change per metric, and a summary naming the largest
         /// relative change. Metrics whose |change %| reaches <paramref name="flagPercent"/> are flagged in a warning callout;
         /// 0 flags any change at all, including one from a baseline of 0 or infinity (which has no percent change). A change from 0 or infinity, or to or from NaN, is flagged at every threshold. (Columns are spelled out rather than "Δ", which the PDF's base fonts can't show.)
+        /// The change column always shows its sign: a '+', '-' or '(' that <paramref name="numberFormat"/> writes right
+        /// beside the number (or a '-' right after it) is kept, and a missing one is put just before the number.
         /// </summary>
         public static ReportBuilder Comparison(
             string title,
@@ -283,19 +285,62 @@ namespace ToolBelt.Documents
         private static string Plain(double v, string format)
             => ShowsAsZero(v, format) ? 0.0.ToString(format, CultureInfo.InvariantCulture) : v.ToString(format, CultureInfo.InvariantCulture);
 
-        // A format that writes its own '+' ("+0.0;-0.0") keeps it: one more made "++1.5". NaN shows as it is.
+        // A format that writes its own '+' ("+0.0;-0.0", "'d='+0.0") keeps it: one more made "++1.5". A format with no sign
+        // for negatives ("0.0;0.0") hid which way the change went; it gets a '-'. NaN shows as it is.
         private static string Signed(double v, string format)
         {
             if (ShowsAsZero(v, format)) return 0.0.ToString(format, CultureInfo.InvariantCulture);
             string s = v.ToString(format, CultureInfo.InvariantCulture);
-            // A format with no sign for negatives ("0.0;0.0") hid which way the change went; it gets a '-'.
-            if (v < 0) return s.IndexOf('-') >= 0 || s.IndexOf('(') >= 0 ? s : "-" + s;
-            return v > 0 && !s.StartsWith("+", StringComparison.Ordinal) ? "+" + s : s;
+            if (!(v < 0 || v > 0)) return s;
+            // .NET writes the '-' itself for a format with no negative section (and for infinities); "+0.0" made "-+1.5".
+            if (v < 0)
+            {
+                string size = (-v).ToString(format, CultureInfo.InvariantCulture);
+                if (s == "-" + size)
+                {
+                    if (SignBefore(size) != '+') return s;
+                    s = size;
+                }
+            }
+            // A sign is the format's own only beside the number: searching the whole text took an exponent's '-'
+            // ("2.0E-3"), or a '-' or '(' in a label ("m-s", "(ms)"), for the sign, and missed a '+' after a label.
+            int a = NumberStart(s);
+            if (a < 0) return (v < 0 ? "-" : "+") + s;
+            char before = SignBefore(s), after = SignAfter(s);
+            char sign = v < 0 ? '-' : '+', other = v < 0 ? '+' : '-';
+            if (before == sign || after == sign || (v < 0 && (before == '(' || before == '\u2212'))) return s;
+            return before == other ? s.Substring(0, a - 1) + sign + s.Substring(a) : s.Substring(0, a) + sign + s.Substring(a);
         }
 
-        // True when v prints as zero does: its size formatted like 0. Parsing the text back missed every format the parser
-        // cannot read ("P0" gave "-0 %" and "+0 %", "C" gave "(0.00)", "0.0 ms" gave "-0.0 ms").
+        // Where the number starts in formatted text (its first digit, or a '.' just before it), or -1 if it has none.
+        private static int NumberStart(string s)
+        {
+            int a = 0;
+            while (a < s.Length && (s[a] < '0' || s[a] > '9')) a++;
+            if (a == s.Length) return -1;
+            return a > 0 && s[a - 1] == '.' ? a - 1 : a;
+        }
+
+        private static char SignBefore(string s)
+        {
+            int a = NumberStart(s);
+            return a > 0 ? s[a - 1] : '\0';
+        }
+
+        // The character after the last digit ("1.5-" is an accounting minus).
+        private static char SignAfter(string s)
+        {
+            int b = s.Length;
+            while (b > 0 && (s[b - 1] < '0' || s[b - 1] > '9')) b--;
+            return b > 0 && b < s.Length ? s[b] : '\0';
+        }
+
+        // True when v prints as zero does: like the smallest double of its sign, which takes the same section and rounds to
+        // zero in it. Parsing the text back missed every format the parser cannot read ("P0" gave "-0 %" and "+0 %", "C"
+        // gave "(0.00)", "0.0 ms" gave "-0.0 ms"); formatting the size used the positive section, so "0;0.000" showed a
+        // change of -0.4 as "0" and "0.000;0" showed one as "-0".
         private static bool ShowsAsZero(double v, string format)
-            => !double.IsNaN(v) && Math.Abs(v).ToString(format, CultureInfo.InvariantCulture) == 0.0.ToString(format, CultureInfo.InvariantCulture);
+            => v == 0 || (!double.IsNaN(v) && !double.IsInfinity(v)
+                && v.ToString(format, CultureInfo.InvariantCulture) == (v < 0 ? -double.Epsilon : double.Epsilon).ToString(format, CultureInfo.InvariantCulture));
     }
 }
