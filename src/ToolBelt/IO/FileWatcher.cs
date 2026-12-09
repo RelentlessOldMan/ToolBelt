@@ -186,6 +186,14 @@ namespace ToolBelt.IO
             return list;
         }
 
+        // Whether a pending rename moves a file away from the path.
+        internal bool IsRenameSource(string path)
+        {
+            foreach (Entry e in _pending.Values)
+                if (e.Kind == FileChangeKind.Renamed && _comparer.Equals(e.OldPath, path)) return true;
+            return false;
+        }
+
         // The old names of pending renames: a rescan sees each as a deletion, which the rename already reports.
         internal HashSet<string> PendingRenameSources()
         {
@@ -397,16 +405,33 @@ namespace ToolBelt.IO
             return new DirectorySnapshot(files);
         }
 
-        /// <summary>Created, Changed (size or last-write time differ) and Deleted files going from <paramref name="before"/> to <paramref name="after"/>.</summary>
+        /// <summary>
+        /// Created, Changed (size or last-write time differ) and Deleted files going from <paramref name="before"/> to
+        /// <paramref name="after"/>. Where paths are compared ignoring case (Windows), a file whose path changed only in case
+        /// is Renamed, followed by Changed if its size or time differ too.
+        /// </summary>
         public static IReadOnlyList<FileChange> Diff(DirectorySnapshot before, DirectorySnapshot after)
         {
             if (before is null) throw new ArgumentNullException(nameof(before));
             if (after is null) throw new ArgumentNullException(nameof(after));
             var changes = new List<FileChange>();
+            // Each of before's paths as it is spelt, found through the case-insensitive comparer: a.txt renamed to A.txt (while
+            // stopped, or in an overflow) matched itself and was never reported, where the live watcher reports Renamed.
+            Dictionary<string, string>? spelling = null;
             foreach (var kv in after._files)
             {
-                if (!before._files.TryGetValue(kv.Key, out var old)) changes.Add(new FileChange(FileChangeKind.Created, kv.Key));
-                else if (old != kv.Value) changes.Add(new FileChange(FileChangeKind.Changed, kv.Key));
+                if (!before._files.TryGetValue(kv.Key, out var old)) { changes.Add(new FileChange(FileChangeKind.Created, kv.Key)); continue; }
+                if (!ReferenceEquals(before._files.Comparer, StringComparer.Ordinal))
+                {
+                    if (spelling is null)
+                    {
+                        spelling = new Dictionary<string, string>(before._files.Comparer);
+                        foreach (string path in before._files.Keys) spelling[path] = path;
+                    }
+                    string was = spelling[kv.Key];
+                    if (!string.Equals(was, kv.Key, StringComparison.Ordinal)) changes.Add(new FileChange(FileChangeKind.Renamed, kv.Key, was));
+                }
+                if (old != kv.Value) changes.Add(new FileChange(FileChangeKind.Changed, kv.Key));
             }
             foreach (string path in before._files.Keys)
                 if (!after._files.ContainsKey(path)) changes.Add(new FileChange(FileChangeKind.Deleted, path));
@@ -623,8 +648,9 @@ namespace ToolBelt.IO
                     int found = 0;
                     foreach (FileChange c in diff)
                     {
-                        // A pending rename already reports both ends: its source as gone, its target as present.
-                        if (c.Kind == FileChangeKind.Deleted && renamedAway.Contains(c.FullPath)) continue;
+                        // A pending rename already reports both ends: its source as gone, its target as present. A file at the
+                        // source now is a new one, reported below.
+                        if (c.Kind != FileChangeKind.Created && renamedAway.Contains(c.FullPath)) continue;
                         if (c.Kind == FileChangeKind.Created && _coalescer.IsPending(c.FullPath)) continue;
                         // The listing was taken outside the lock: a file created (or deleted) and reported since then is in
                         // (or gone from) the snapshot already, and the stale listing read as the opposite change.
@@ -634,26 +660,50 @@ namespace ToolBelt.IO
                         _coalescer.Add(c, now);
                         found++;
                     }
-                    // What is pending is checked against the disk too: a change still pending is in neither listing (the snapshot
-                    // follows only what was reported), so a file created then deleted while stopped, or in an overflow, was
-                    // still reported as Created, and one deleted then put back with the same size and time as Deleted.
-                    foreach (KeyValuePair<string, bool> p in _coalescer.PendingPresence())
-                    {
-                        bool exists = File.Exists(DirectoryUtils.Exact(p.Key));
-                        if (exists == p.Value) continue;
-                        _coalescer.Add(new FileChange(exists ? FileChangeKind.Created : FileChangeKind.Deleted, p.Key, null), now);
-                        found++;
-                    }
+                    found += SettlePending(renamedAway, now);
                     _snapshot = fresh;
                     return found;
                 }
             }
         }
 
-        /// <summary>Reports everything pending now, ignoring the debounce and stability wait. Returns what was reported.</summary>
+        // What is pending is checked against the disk: a change still pending is in neither listing a rescan compares (the
+        // snapshot follows only what was reported), so a file created then deleted while stopped, or in an overflow, was
+        // still reported as Created, and one deleted then put back with the same size and time as Deleted. Callers hold
+        // _gate.
+        private int SettlePending(HashSet<string> renamedAway, DateTime now)
+        {
+            int found = 0;
+            foreach (KeyValuePair<string, bool> p in _coalescer.PendingPresence())
+            {
+                bool exists = File.Exists(DirectoryUtils.Exact(p.Key));
+                if (exists == p.Value) continue;
+                _coalescer.Add(new FileChange(exists ? FileChangeKind.Created : FileChangeKind.Deleted, p.Key, null), now);
+                found++;
+            }
+            // And a pending rename's source: the snapshot still holds the file renamed away, so a new file there (made while
+            // stopped, or in an overflow) read as Changed, or as nothing with the old size and time, where the live watcher
+            // reports Created.
+            foreach (string source in renamedAway)
+            {
+                if (_coalescer.IsPending(source) || !File.Exists(DirectoryUtils.Exact(source))) continue;
+                _coalescer.Add(new FileChange(FileChangeKind.Created, source), now);
+                found++;
+            }
+            return found;
+        }
+
+        /// <summary>
+        /// Reports everything pending now, ignoring the debounce and stability wait. Returns what was reported. Pending
+        /// changes are checked against the disk first; while running, a rescan still due (after a restart or an overflow)
+        /// runs first.
+        /// </summary>
         public IReadOnlyList<FileChange> Flush()
         {
             ThrowIfDisposed();
+            // Released unchecked, a file created and then deleted while stopped went out as Created.
+            if (IsRunning && _rescanRequested) { _rescanRequested = false; Rescan(); }
+            else if (!IsRunning) lock (_gate) SettlePending(_coalescer.PendingRenameSources(), DateTime.UtcNow);
             IReadOnlyList<FileChange> batch;
             lock (_raiseGate)                                       // take and raise together, so batches stay in order
             {
@@ -719,7 +769,18 @@ namespace ToolBelt.IO
                     // handled after the rename, and dropping it lost the edit ("Renamed a -> b" without "Changed b").
                     if (kind == FileChangeKind.Changed && _snapshot != null && !_snapshot.Contains(path) && !_coalescer.IsPending(path)
                         && !File.Exists(DirectoryUtils.Exact(path))) return;
-                    _coalescer.Add(new FileChange(kind, path, oldPath), DateTime.UtcNow);
+                    DateTime now = DateTime.UtcNow;
+                    // An event the snapshot contradicts follows a change that was missed (made while stopped, or lost in an
+                    // overflow, with the rescan still to run on the next tick, which then skips the path as pending): a file
+                    // created while stopped and edited right after Start was reported as Changed, and one deleted while
+                    // stopped and written again as Created, for a file the consumer already had.
+                    if (_snapshot != null && !_coalescer.IsPending(path) && (kind == FileChangeKind.Changed || kind == FileChangeKind.Created))
+                    {
+                        bool known = _snapshot.Contains(path) && !_coalescer.IsRenameSource(path);
+                        if (kind == FileChangeKind.Changed && !known && File.Exists(DirectoryUtils.Exact(path))) kind = FileChangeKind.Created;
+                        else if (kind == FileChangeKind.Created && known) _coalescer.Add(new FileChange(FileChangeKind.Deleted, path), now);
+                    }
+                    _coalescer.Add(new FileChange(kind, path, oldPath), now);
                 }
             }
             catch (Exception ex) when (!IsOutOfMemory(ex))

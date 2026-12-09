@@ -204,7 +204,7 @@ namespace ToolBelt.IO
             while ((line = ReadRecordLine(reader, sb)) != null)
             {
                 lineNumber++;
-                if (string.IsNullOrWhiteSpace(line)) continue;
+                if (IsBlank(line)) continue;
                 yield return ParseLine<T>(line, lineNumber, options);
             }
         }
@@ -230,9 +230,18 @@ namespace ToolBelt.IO
                 // was ignored until the buffer ran dry.
                 cancellationToken.ThrowIfCancellationRequested();
                 lineNumber++;
-                if (string.IsNullOrWhiteSpace(line)) continue;
+                if (IsBlank(line)) continue;
                 yield return ParseLine<T>(line, lineNumber, options);
             }
+        }
+
+        // A line of JSON white space only (space, tab, CR). IsNullOrWhiteSpace also skipped a line of NBSP, U+2028 or
+        // U+3000, which is no JSON value, so a damaged record was dropped without an error.
+        private static bool IsBlank(string line)
+        {
+            foreach (char c in line)
+                if (c != ' ' && c != '\t' && c != '\r') return false;
+            return true;
         }
 
         // Records end at '\n' (a '\r' before it is JSON white space). ReadLine also ended a line at a lone '\r', so a record

@@ -414,7 +414,7 @@ src/
       CsvLine.cs            RFC 4180 CSV line parse + format (an unterminated quote throws)
       CsvDialect.cs         delimiter/decimal/header presets (Excel European, tab, pipe) + Detect sniffing
       FileRetention.cs      prune by count/age/total size (+ dry run), numbered rotation, timestamped names
-      JsonFile.cs           JSON load/save with shared options and atomic writes + JsonLines (NDJSON; records end at \n only; a null record, which reading refuses, is refused on write) (net8)
+      JsonFile.cs           JSON load/save with shared options and atomic writes + JsonLines (NDJSON; records end at \n only; a blank line is space, tab or CR only; a null record, which reading refuses, is refused on write) (net8)
       DotEnv.cs             .env key=value parser (comments, quotes + inline comments, export, BOM)
       FixedWidth.cs         fixed column-width record parse + format
       HexDump.cs            classic offset/hex/ascii hex dump
@@ -427,7 +427,7 @@ src/
       TarUtils.cs           tar/.tar.gz create/extract/list (keeps empty dirs, total size cap); traversal rejected, links never created or followed (net8)
       DirectoryUtils.cs     tree copy (overwrite/filter policies), delete w/ read-only + cancellable lock retry, never follows links (re-checked per file); CopyOptions.CancellationToken
       ChecksumManifest.cs   SHA-256 tree manifest in sha256sum format: create/save/verify/compare directories (with a file filter; a name with an unpaired surrogate is refused)
-      FileWatcher.cs        debounced, coalescing FileSystemWatcher (batches replay in order); wait-until-stable; rescans on overflow/restart/dir moves
+      FileWatcher.cs        debounced, coalescing FileSystemWatcher (batches replay in order); wait-until-stable; rescans on overflow/restart/dir moves; snapshot diffs report case-only renames
     Numerics/
       Angle.cs              degree normalize / shortest-diff / lerp / deg-rad
       Anova.cs              one-way ANOVA (F-test table) + F-distribution tail probability
@@ -955,6 +955,7 @@ tests/
       IOReview320Tests.cs    (twenty-first pass: watcher edit then rename, rename-edit-rename, restart checks pending changes against the disk, old GNU sparse entries, AtomicFile and JsonFile write through file links, TempFile extension length)
       IOReview321Tests.cs    (twenty-second pass: zip names in code page 437 listed, read, extracted and replaced exactly, a short central directory, CopyWithProgress buffer limit)
       IOReview322Tests.cs    (twenty-third pass: read-only and long-path copies on .NET Framework, writes through links to missing targets, the zip Unicode Path field, self-extractors kept)
+      IOReview323Tests.cs    (twenty-fourth pass: case-only renames, a new file at a pending rename's source, events before the restart rescan, Flush checks the disk, TempFile's limit message, JsonLines Unicode-space lines)
       CoverageGapTests.cs   (behaviour behind coverage holes found by a coverlet run)
     Numerics/
       AngleTests.cs

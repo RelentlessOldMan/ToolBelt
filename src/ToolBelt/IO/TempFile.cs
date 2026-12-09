@@ -9,7 +9,7 @@ namespace ToolBelt.IO
     /// A uniquely named temporary file that is deleted when the scope is disposed. Use with
     /// <c>using</c> so the file is cleaned up even on exceptions. Deletion is best-effort — a file that
     /// cannot be removed (e.g. still open elsewhere) does not throw from <see cref="Dispose"/>. The extension may not
-    /// hold a path separator, ':' or another character a file name cannot have, and is at most 214 characters.
+    /// hold a path separator, ':' or another character a file name cannot have, and is at most 214 characters counting its leading dot (213 without one).
     /// </summary>
     public sealed class TempFile : IDisposable
     {
@@ -59,7 +59,9 @@ namespace ToolBelt.IO
             string normalized = extension.StartsWith(".", StringComparison.Ordinal) ? extension : "." + extension;
             // A name longer than a file system allows threw IOException ("syntax is incorrect") from the create.
             if (Prefix + normalized.Length > 255)
-                throw new ArgumentException($"The extension is {normalized.Length} characters; a temporary file name allows at most {255 - Prefix}.", nameof(extension));
+                // The message counted the dot added to an extension given without one, so a 214-character extension was
+                // "215 characters"; it now gives the caller's length and says where the dot goes.
+                throw new ArgumentException($"The extension is {extension.Length} characters; a temporary file name allows at most {255 - Prefix} counting its leading dot ({254 - Prefix} without one).", nameof(extension));
             return normalized;
         }
 
