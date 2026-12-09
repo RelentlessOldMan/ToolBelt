@@ -70,7 +70,7 @@ namespace ToolBelt.Tests.Documents
                         int pages = 0;
                         foreach (string content in Streams(pdf.Build()))
                         {
-                            Match footer = Show.Matches(content).Cast<Match>().LastOrDefault(m => m.Groups[5].Value.StartsWith("Page ", StringComparison.Ordinal));
+                            Match? footer = Show.Matches(content).Cast<Match>().LastOrDefault(m => m.Groups[5].Value.StartsWith("Page ", StringComparison.Ordinal));
                             if (footer == null) continue;
                             pages++;
                             double top = D(footer.Groups[4].Value) + 0.718 * D(footer.Groups[2].Value);

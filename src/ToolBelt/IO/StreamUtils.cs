@@ -11,14 +11,18 @@ namespace ToolBelt.IO
     /// </summary>
     public static class StreamUtils
     {
-        /// <summary>Copies <paramref name="source"/> to <paramref name="destination"/>, reporting cumulative bytes copied.</summary>
+        /// <summary>
+        /// Copies <paramref name="source"/> to <paramref name="destination"/>, reporting cumulative bytes copied.
+        /// <paramref name="bufferSize"/> is 1 to 0x7FFFFFC7 (the largest byte array) and is allocated in full.
+        /// </summary>
         public static long CopyWithProgress(
             Stream source, Stream destination,
             Action<long>? progress = null, int bufferSize = 81920, CancellationToken cancellationToken = default)
         {
             if (source is null) throw new ArgumentNullException(nameof(source));
             if (destination is null) throw new ArgumentNullException(nameof(destination));
-            if (bufferSize < 1) throw new ArgumentOutOfRangeException(nameof(bufferSize), bufferSize, "Buffer size must be positive.");
+            // Past the largest byte array the allocation threw OutOfMemoryException, not this.
+            if (bufferSize < 1 || bufferSize > MaxByteArray) throw new ArgumentOutOfRangeException(nameof(bufferSize), bufferSize, "Buffer size must be from 1 to 0x7FFFFFC7.");
 
             var buffer = new byte[bufferSize];
             long total = 0;

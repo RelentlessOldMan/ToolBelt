@@ -953,6 +953,7 @@ tests/
       IOReview318Tests.cs    (nineteenth pass: zip entries checked against their CRC-32 and size, AtomicFile's read-only backup named, TimestampedName past nine collisions)
       IOReview319Tests.cs    (twentieth pass: JsonLines append after an unterminated line, Copy reads a file link's target time, PAX times out of range, no Changed for a deleted folder)
       IOReview320Tests.cs    (twenty-first pass: watcher edit then rename, rename-edit-rename, restart checks pending changes against the disk, old GNU sparse entries, AtomicFile and JsonFile write through file links, TempFile extension length)
+      IOReview321Tests.cs    (twenty-second pass: zip names in code page 437 listed, read, extracted and replaced exactly, a short central directory, CopyWithProgress buffer limit)
       CoverageGapTests.cs   (behaviour behind coverage holes found by a coverlet run)
     Numerics/
       AngleTests.cs

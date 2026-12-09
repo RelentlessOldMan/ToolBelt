@@ -109,7 +109,7 @@ namespace ToolBelt.Tests.Time
             Check.True(m != null, "ConstantTime does not hide object.Equals(object, object)");
             var obsolete = m!.GetCustomAttribute<ObsoleteAttribute>();
             Check.True(obsolete != null && obsolete.IsError, "the hiding method is not an obsolete error");
-            var ex = Check.Throws<TargetInvocationException>(() => m.Invoke(null, new object[] { new ArraySegment<byte>(new byte[1]), new ArraySegment<byte>(new byte[1]) }));
+            var ex = Check.Throws<TargetInvocationException>(() => m!.Invoke(null, new object[] { new ArraySegment<byte>(new byte[1]), new ArraySegment<byte>(new byte[1]) }));
             Check.Equal(typeof(NotSupportedException), ex.InnerException!.GetType());
         }
     }

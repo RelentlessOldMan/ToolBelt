@@ -14,6 +14,7 @@ namespace ToolBelt.IO
     /// add or replace a single entry, and read one entry without extracting. The escape check lives here, in
     /// one audited place, because <c>../</c> and absolute entry names are the classic way a malicious archive
     /// writes outside its target directory — and a junction or symbolic link already inside the target is the other.
+    /// Reading, listing and extracting take a name stored without the UTF-8 flag as code page 437, as the format says.
     /// </summary>
     public static class ZipUtils
     {
@@ -108,6 +109,7 @@ namespace ToolBelt.IO
                 ? root : root + Path.DirectorySeparatorChar;
 
             using var fs = new FileStream(zipPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            List<string?>? codePage = CodePageNames(fs);
             using var archive = OpenArchive(fs, ZipArchiveMode.Read);
             // After the archive opens: a missing or corrupt one left the new (possibly nested) folders behind.
             Directory.CreateDirectory(root);
@@ -116,16 +118,18 @@ namespace ToolBelt.IO
             // Files this extraction wrote: a later entry of the same name replaces one (as ReadEntryBytes finds the last), where
             // without overwrite it threw part way, leaving the first.
             var written = new HashSet<string>(PathComparison == StringComparison.Ordinal ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
-            foreach (ZipArchiveEntry entry in EntriesOf(archive))
+            foreach (KeyValuePair<ZipArchiveEntry, string> named in NamedEntries(archive, codePage))
             {
-                string target = SafeTarget(root, rootWithSeparator, entry.FullName);
-                EnsureNoLinks(rootWithSeparator, target, entry.FullName);
-                EnsureNoShortAliases(rootWithSeparator, entry.FullName);
+                ZipArchiveEntry entry = named.Key;
+                string name = named.Value;
+                string target = SafeTarget(root, rootWithSeparator, name);
+                EnsureNoLinks(rootWithSeparator, target, name);
+                EnsureNoShortAliases(rootWithSeparator, name);
 
                 // Directory entry (name ends with a separator, no file name). On Windows a trailing \ is one too: in an
                 // archive made on Unix, Name is then the whole "a\", so the folder was made and then refused as a file.
-                if (entry.FullName.EndsWith("/", StringComparison.Ordinal) || entry.Name.Length == 0
-                    || (Path.DirectorySeparatorChar == '\\' && entry.FullName.EndsWith("\\", StringComparison.Ordinal)))
+                if (name.EndsWith("/", StringComparison.Ordinal) || entry.Name.Length == 0
+                    || (Path.DirectorySeparatorChar == '\\' && name.EndsWith("\\", StringComparison.Ordinal)))
                 {
                     Directory.CreateDirectory(target);
                     // A later entry for the same directory wins, as it does for files: the first one's time was kept.
@@ -135,19 +139,19 @@ namespace ToolBelt.IO
                     continue;
                 }
                 if (target.Equals(root, PathComparison) || target.Equals(rootWithSeparator, PathComparison))
-                    throw new IOException($"Zip entry '{entry.FullName}' resolves to the target directory itself.");
+                    throw new IOException($"Zip entry '{name}' resolves to the target directory itself.");
                 // A Unix symbolic link is stored as a file holding the link's target: it was written as that file.
                 if (IsLinkEntry(entry))
                 {
                     if (skipLinks) continue;
-                    throw new InvalidDataException($"Zip entry '{entry.FullName}' is a link; links are not extracted (pass skipLinks to ignore them).");
+                    throw new InvalidDataException($"Zip entry '{name}' is a link; links are not extracted (pass skipLinks to ignore them).");
                 }
 
                 string? dir = Path.GetDirectoryName(target);
                 if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
                 // A folder is never replaced: the move threw a bare UnauthorizedAccessException naming nothing.
                 if (Directory.Exists(target))
-                    throw new IOException($"Archive entry '{entry.FullName}' is a file, but a folder has its path: {target}");
+                    throw new IOException($"Archive entry '{name}' is a file, but a folder has its path: {target}");
                 bool again = written.Contains(target);
                 if (File.Exists(target) && !overwrite && !again)
                     throw new IOException($"Destination file already exists: {target}");
@@ -165,7 +169,7 @@ namespace ToolBelt.IO
                         while ((read = entryStream.Read(buffer, 0, buffer.Length)) > 0)
                         {
                             if (read > budget)
-                                throw new InvalidDataException($"Extracting '{entry.FullName}' passed the {maxTotalBytes}-byte limit.");
+                                throw new InvalidDataException($"Extracting '{name}' passed the {maxTotalBytes}-byte limit.");
                             budget -= read;
                             output.Write(buffer, 0, read);
                         }
@@ -181,7 +185,7 @@ namespace ToolBelt.IO
                     catch (IOException) { }
                     catch (UnauthorizedAccessException) { }
                 }
-                onEntry?.Invoke(entry.FullName);
+                onEntry?.Invoke(name);
             }
             // Last, and deepest first: writing into a directory sets its last-write time.
             for (int i = directoryTimes.Count - 1; i >= 0; i--)
@@ -220,8 +224,9 @@ namespace ToolBelt.IO
             if (zipPath is null) throw new ArgumentNullException(nameof(zipPath));
             var names = new List<string>();
             using var fs = new FileStream(zipPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            List<string?>? codePage = CodePageNames(fs);
             using var archive = OpenArchive(fs, ZipArchiveMode.Read);
-            foreach (ZipArchiveEntry entry in EntriesOf(archive)) names.Add(entry.FullName);
+            foreach (KeyValuePair<ZipArchiveEntry, string> e in NamedEntries(archive, codePage)) names.Add(e.Value);
             return names;
         }
 
@@ -339,7 +344,8 @@ namespace ToolBelt.IO
             if (File.Exists(zipFull))
                 using (var original = new FileStream(zipFull, FileMode.Open, FileAccess.Read, FileShare.Read))
                     original.CopyTo(fs);
-            fs.Position = 0;
+            // Matched by the names ListEntries gives: a code-page name was missed and the new entry added beside it.
+            List<string?>? codePage = CodePageNames(fs);
 #if NET7_0_OR_GREATER
             using var archive = OpenArchive(fs, ZipArchiveMode.Update);
 #else
@@ -349,8 +355,8 @@ namespace ToolBelt.IO
             using var _ = archive;
 #endif
             var stale = new List<ZipArchiveEntry>();
-            foreach (ZipArchiveEntry e in EntriesOf(archive))
-                if (string.Equals(e.FullName, entryName, StringComparison.Ordinal)) stale.Add(e);
+            foreach (KeyValuePair<ZipArchiveEntry, string> e in NamedEntries(archive, codePage))
+                if (string.Equals(e.Value, entryName, StringComparison.Ordinal)) stale.Add(e.Key);
             foreach (ZipArchiveEntry e in stale) e.Delete();
             ZipArchiveEntry entry = archive.CreateEntry(entryName, level);
             using Stream entryStream = entry.Open();
@@ -366,26 +372,19 @@ namespace ToolBelt.IO
         {
             if (!File.Exists(zipFull)) return null;
             Encoding latin1 = Encoding.GetEncoding(28591);
+            // From the flags: comparing the default (ANSI) reading with Latin-1's missed a code-page name whose bytes are all
+            // from 0xA0, where code page 1252 and Latin-1 agree, so it was taken for UTF-8 and rewritten as another name.
+            List<KeyValuePair<int, byte[]>>? records;
+            using (var fs = new FileStream(zipFull, FileMode.Open, FileAccess.Read, FileShare.Read))
+                records = CentralNames(fs);
+            if (records is null) return null;
             bool codePage = false, utf8 = false;
-            using (var a = new FileStream(zipFull, FileMode.Open, FileAccess.Read, FileShare.Read))
-            using (var b = new FileStream(zipFull, FileMode.Open, FileAccess.Read, FileShare.Read))
-            using (ZipArchive byDefault = OpenArchive(a, ZipArchiveMode.Read))
-            {
-                ZipArchive byBytes;
-                try { byBytes = new ZipArchive(b, ZipArchiveMode.Read, leaveOpen: false, entryNameEncoding: latin1); }
-                catch (ArgumentException ex) { throw UnreadableName(ex); }
-                using (byBytes)
+            foreach (KeyValuePair<int, byte[]> r in records)
+                if (!IsAsciiBytes(r.Value))
                 {
-                    var x = EntriesOf(byDefault);
-                    var y = EntriesOf(byBytes);
-                    for (int i = 0; i < x.Count && i < y.Count; i++)
-                    {
-                        // A flagged name reads as UTF-8 either way; an unflagged one past ASCII reads differently.
-                        if (!string.Equals(x[i].FullName, y[i].FullName, StringComparison.Ordinal)) codePage = true;
-                        else if (!IsAscii(x[i].FullName)) utf8 = true;
-                    }
+                    if ((r.Key & 0x800) == 0) codePage = true;
+                    else utf8 = true;
                 }
-            }
             if (!codePage) return null;
             if (utf8 || !IsAscii(entryName))
                 throw new NotSupportedException("The zip holds names stored in a code page, which .NET Framework cannot rewrite beside UTF-8 names without losing one.");
@@ -411,21 +410,21 @@ namespace ToolBelt.IO
             {
                 List<ushort>? madeBy = MadeBy(fs, null);
                 if (madeBy is null) return;
-                fs.Position = 0;
+                List<string?>? codePage = CodePageNames(fs);
                 using var archive = new ZipArchive(fs, ZipArchiveMode.Read, leaveOpen: true);
-                var entries = EntriesOf(archive);
+                var entries = NamedEntries(archive, codePage);
                 if (entries.Count != madeBy.Count) return;
                 for (int i = 0; i < entries.Count; i++)
-                    if (!string.Equals(entries[i].FullName, entryName, StringComparison.Ordinal)) keep.Add(madeBy[i]);
+                    if (!string.Equals(entries[i].Value, entryName, StringComparison.Ordinal)) keep.Add(madeBy[i]);
             }
             using (var fs = new FileStream(temp, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
                 MadeBy(fs, keep);
         }
 
-        // Reads each central-directory record's "version made by" (patch null), or writes patch's values over the first ones.
-        // Null if the central directory cannot be found.
-        private static List<ushort>? MadeBy(Stream s, List<ushort>? patch)
+        // The central directory's bytes, with its record count and offset; null if it cannot be found.
+        private static byte[]? CentralDirectory(Stream s, out long count, out long offset)
         {
+            count = offset = 0;
             long length = s.Length;
             int tail = (int)Math.Min(length, 22 + 65535);
             var end = new byte[tail];
@@ -435,7 +434,9 @@ namespace ToolBelt.IO
             for (int i = tail - 22; i >= 0; i--)
                 if (end[i] == 0x50 && end[i + 1] == 0x4B && end[i + 2] == 5 && end[i + 3] == 6) { eocd = i; break; }
             if (eocd < 0) return null;
-            long count = BitConverter.ToUInt16(end, eocd + 10), size = BitConverter.ToUInt32(end, eocd + 12), offset = BitConverter.ToUInt32(end, eocd + 16);
+            count = BitConverter.ToUInt16(end, eocd + 10);
+            long size = BitConverter.ToUInt32(end, eocd + 12);
+            offset = BitConverter.ToUInt32(end, eocd + 16);
             if (count == 0xFFFF || size == 0xFFFFFFFF || offset == 0xFFFFFFFF)
             {
                 // Zip64: the locator sits just before the end record and points at the zip64 end record.
@@ -460,6 +461,15 @@ namespace ToolBelt.IO
             var cd = new byte[size];
             s.Position = offset;
             ReadFully(s, cd, (int)size);
+            return cd;
+        }
+
+        // Reads each central-directory record's "version made by" (patch null), or writes patch's values over the first ones.
+        // Null if the central directory cannot be found.
+        private static List<ushort>? MadeBy(Stream s, List<ushort>? patch)
+        {
+            byte[]? cd = CentralDirectory(s, out long count, out long offset);
+            if (cd is null) return null;
             var values = new List<ushort>();
             for (int at = 0, i = 0; i < count && at + 46 <= cd.Length; i++)
             {
@@ -535,12 +545,13 @@ namespace ToolBelt.IO
             long cap = Math.Min(maxBytes, 0x7FFFFFC7L);   // the largest byte array the runtime allows
 
             using var fs = new FileStream(zipPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            List<string?>? codePage = CodePageNames(fs);
             using var archive = OpenArchive(fs, ZipArchiveMode.Read);
             // The last entry of that name, as extraction leaves it: GetEntry took the first, so a check read one content
             // and extraction wrote another.
             ZipArchiveEntry? entry = null;
-            foreach (ZipArchiveEntry e in EntriesOf(archive))
-                if (string.Equals(e.FullName, entryName, StringComparison.Ordinal)) entry = e;
+            foreach (KeyValuePair<ZipArchiveEntry, string> e in NamedEntries(archive, codePage))
+                if (string.Equals(e.Value, entryName, StringComparison.Ordinal)) entry = e.Key;
             if (entry is null) return null;
             if (entry.Length > cap)
                 throw new InvalidDataException($"Zip entry '{entryName}' is {entry.Length} bytes, over the {cap}-byte limit.");
@@ -658,6 +669,77 @@ namespace ToolBelt.IO
             try { return new ZipArchive(stream, mode); }
             catch (ArgumentException ex) { throw UnreadableName(ex); }
         }
+
+        // Each entry with its name. One stored without the UTF-8 flag (bit 11) is in code page 437, as the format says and
+        // Python and unzip read it, but .NET read every byte past ASCII as U+FFFD (.NET Framework: as the ANSI code page), so
+        // "é1.txt" and "è1.txt" both became "�1.txt": listed twice, read as one, and extraction kept only the second.
+        // ZipArchive cannot be given code page 437 for those alone (.NET 8 applies a given encoding to flagged names too), so
+        // they are decoded here from the central directory, which lists the entries in the same order.
+        private static List<KeyValuePair<ZipArchiveEntry, string>> NamedEntries(ZipArchive archive, List<string?>? codePage)
+        {
+            var entries = EntriesOf(archive);
+            if (codePage != null && codePage.Count != entries.Count) codePage = null;
+            var named = new List<KeyValuePair<ZipArchiveEntry, string>>(entries.Count);
+            for (int i = 0; i < entries.Count; i++)
+                named.Add(new KeyValuePair<ZipArchiveEntry, string>(entries[i], codePage?[i] ?? entries[i].FullName));
+            return named;
+        }
+
+        // Each central-directory record's general-purpose flags and stored name bytes; null if the central directory cannot be
+        // read. Leaves the stream at its start.
+        private static List<KeyValuePair<int, byte[]>>? CentralNames(Stream s)
+        {
+            byte[]? cd = CentralDirectory(s, out long count, out _);
+            s.Position = 0;
+            if (cd is null) return null;
+            var records = new List<KeyValuePair<int, byte[]>>();
+            for (int at = 0, i = 0; i < count && at + 46 <= cd.Length; i++)
+            {
+                if (BitConverter.ToUInt32(cd, at) != 0x02014B50) return null;
+                int length = BitConverter.ToUInt16(cd, at + 28);
+                if (at + 46 + length > cd.Length) return null;
+                var name = new byte[length];
+                Array.Copy(cd, at + 46, name, 0, length);
+                records.Add(new KeyValuePair<int, byte[]>(BitConverter.ToUInt16(cd, at + 8), name));
+                at += 46 + length + BitConverter.ToUInt16(cd, at + 30) + BitConverter.ToUInt16(cd, at + 32);
+            }
+            return records;
+        }
+
+        // The name of each record stored in code page 437 (flag bit 11 clear, a byte past ASCII), null for the rest; null if
+        // the central directory cannot be read. Leaves the stream at its start.
+        private static List<string?>? CodePageNames(Stream s)
+        {
+            List<KeyValuePair<int, byte[]>>? records = CentralNames(s);
+            if (records is null) return null;
+            var names = new List<string?>(records.Count);
+            foreach (KeyValuePair<int, byte[]> r in records)
+            {
+                byte[] name = r.Value;
+                if ((r.Key & 0x800) != 0 || IsAsciiBytes(name)) { names.Add(null); continue; }
+                var chars = new char[name.Length];
+                for (int n = 0; n < name.Length; n++) chars[n] = name[n] < 0x80 ? (char)name[n] : Cp437High[name[n] - 0x80];
+                names.Add(new string(chars));
+            }
+            return names;
+        }
+
+        private static bool IsAsciiBytes(byte[] bytes)
+        {
+            foreach (byte b in bytes) if (b >= 0x80) return false;
+            return true;
+        }
+
+        // Code page 437 from 0x80 (below that it is ASCII), without the provider .NET Core needs for Encoding.GetEncoding(437).
+        private const string Cp437High =
+            "\u00C7\u00FC\u00E9\u00E2\u00E4\u00E0\u00E5\u00E7\u00EA\u00EB\u00E8\u00EF\u00EE\u00EC\u00C4\u00C5" +
+            "\u00C9\u00E6\u00C6\u00F4\u00F6\u00F2\u00FB\u00F9\u00FF\u00D6\u00DC\u00A2\u00A3\u00A5\u20A7\u0192" +
+            "\u00E1\u00ED\u00F3\u00FA\u00F1\u00D1\u00AA\u00BA\u00BF\u2310\u00AC\u00BD\u00BC\u00A1\u00AB\u00BB" +
+            "\u2591\u2592\u2593\u2502\u2524\u2561\u2562\u2556\u2555\u2563\u2551\u2557\u255D\u255C\u255B\u2510" +
+            "\u2514\u2534\u252C\u251C\u2500\u253C\u255E\u255F\u255A\u2554\u2569\u2566\u2560\u2550\u256C\u2567" +
+            "\u2568\u2564\u2565\u2559\u2558\u2552\u2553\u256B\u256A\u2518\u250C\u2588\u2584\u258C\u2590\u2580" +
+            "\u03B1\u00DF\u0393\u03C0\u03A3\u03C3\u00B5\u03C4\u03A6\u0398\u03A9\u03B4\u221E\u03C6\u03B5\u2229" +
+            "\u2261\u00B1\u2265\u2264\u2320\u2321\u00F7\u2248\u00B0\u2219\u00B7\u221A\u207F\u00B2\u25A0\u00A0";
 
         private static System.Collections.ObjectModel.ReadOnlyCollection<ZipArchiveEntry> EntriesOf(ZipArchive archive)
         {
