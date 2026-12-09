@@ -94,6 +94,8 @@ Written as rules a future session can apply.
 - `Check.Close` passes NaN against NaN but must fail when only one side is NaN (fixed in round 18); write any new
   tolerance helper the same way.
 - Timing-sensitive tests (pause/race, job objects) flake under load. Widen margins or remove the race; don't retry.
+  A "not quadratic" check of single-threaded work times the process's processor time, not the wall clock, which a busy
+  machine stretches (SignalReview241 and WindowsReview276 failed that way at round 318).
 - When a fix rewrites an algorithm (streaming instead of buffering, a new clipper), run the whole suite before
   writing up: old guard tests catch what the rewrite gave up. Streaming PNG decode into a pre-allocated image broke
   the "tiny file claiming a huge image" guard, and only the full verify showed it.

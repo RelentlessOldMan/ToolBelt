@@ -333,19 +333,21 @@ namespace ToolBelt.Tests.Signal
         }
 
         // A sorted array moved O(w) values per slide: 15 s for 400,000 samples with a window of 200,001, 16 s for Hampel with
-        // a half-window of 100,000.
+        // a half-window of 100,000. Timed in processor time: on a busy machine the wall clock passed 6 s with the fix in place.
         public void WideWindows_AreNotQuadratic()
         {
             var rng = new Random(2416);
             var x = new double[400_000];
             for (int i = 0; i < x.Length; i++) x[i] = rng.NextDouble();
-            var sw = Stopwatch.StartNew();
+            using var process = System.Diagnostics.Process.GetCurrentProcess();
+            TimeSpan Cpu() { process.Refresh(); return process.TotalProcessorTime; }
+            TimeSpan start = Cpu();
             MedianFilter.Apply(x, 200_001);
-            double median = sw.Elapsed.TotalSeconds;
-            sw.Restart();
+            double median = (Cpu() - start).TotalSeconds;
+            start = Cpu();
             Hampel.Filter(x, 100_000);
-            double hampel = sw.Elapsed.TotalSeconds;
-            Check.True(median < 6 && hampel < 6, $"median {median:F2} s, Hampel {hampel:F2} s");
+            double hampel = (Cpu() - start).TotalSeconds;
+            Check.True(median < 6 && hampel < 6, $"median {median:F2} s, Hampel {hampel:F2} s of processor time");
         }
     }
 }

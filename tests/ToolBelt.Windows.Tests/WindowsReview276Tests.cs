@@ -139,14 +139,17 @@ namespace ToolBelt.Windows.Tests
                     Check.True(want == RegistryUtils.GetValue<BigInteger>(hive, key, "v", -1), $"trial {t}: {n} digits, '{text.Substring(0, Math.Min(12, text.Length))}…'");
                 }
 
-                // 4 million digits: what took 35 s.
+                // 4 million digits: what took 35 s. Timed in processor time: on a busy machine the wall clock passed 15 s with
+                // the fix in place.
                 var big = new StringBuilder("-9");
                 for (int i = 1; i < 4_000_000; i++) big.Append((char)('0' + (i * 7 + i / 13) % 10));
                 RegistryUtils.SetValue(hive, key, "big", big.ToString(), RegistryValueKind.String);
-                var clock = Stopwatch.StartNew();
+                using var process = Process.GetCurrentProcess();
+                TimeSpan start = process.TotalProcessorTime;
                 BigInteger read = RegistryUtils.GetValue<BigInteger>(hive, key, "big", 0);
-                clock.Stop();
-                Check.True(clock.Elapsed.TotalSeconds < 15, $"4,000,000 digits took {clock.Elapsed.TotalSeconds:F1} s");
+                process.Refresh();
+                double cpu = (process.TotalProcessorTime - start).TotalSeconds;
+                Check.True(cpu < 15, $"4,000,000 digits took {cpu:F1} s of processor time");
                 // Checked without ToString, which is quadratic too: the first and last 50 digits, and the size.
                 Check.True(read.Sign < 0, "sign");
                 BigInteger abs = BigInteger.Negate(read), head = BigInteger.Pow(10, 4_000_000 - 50);
