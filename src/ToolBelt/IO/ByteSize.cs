@@ -113,6 +113,15 @@ namespace ToolBelt.IO
             if (multiplier < 0)
                 return false;
 
+            // BigInteger's parse, power and division take time growing with the square of the digit count, so a million
+            // digits took seconds (minutes on .NET Framework) to say false. Leading zeros change nothing, more than 20 whole
+            // digits is past the range whatever the unit (and its half step), and a long fraction is handled digit by digit.
+            whole = whole.TrimStart('0');
+            if (whole.Length > 20)
+                return false;
+            if (fraction.Length > LongFraction)
+                return TryParseLongFraction(whole, fraction, (ulong)multiplier, negative, out bytes);
+
             // Exactly, in integers: through a double, byte counts past 2^53 lost their low digits; through decimal, which
             // rounds to 28 or 29 digits, "0.49999999999999999999999999999999" became 0.5 and then 1 byte.
             BigInteger numerator = BigInteger.Parse("0" + whole + fraction, NumberStyles.None, CultureInfo.InvariantCulture) * new BigInteger(multiplier);
@@ -126,6 +135,33 @@ namespace ToolBelt.IO
             BigInteger limit = negative ? BigInteger.One << 63 : long.MaxValue;
             if (scaled > limit && 2 * numerator - new BigInteger(multiplier) <= 2 * limit * denominator)
                 scaled = limit;
+            if (scaled > limit)
+                return false;
+            bytes = negative ? (long)-scaled : (long)scaled;
+            return true;
+        }
+
+        private const int LongFraction = 64;
+
+        // whole.fraction times the unit, rounded half away from zero, in time linear in the digits. The fraction times the
+        // unit is worked from its last digit up, as by hand: the carry out of the first digit is its whole bytes, and the
+        // first digit of the remaining part says whether that rounds up. (A unit is at most 2^60, so a digit times it plus
+        // a carry below it fits a ulong.) The end-of-range rule never applies: past 64 digits the last digit's half step is
+        // far below one byte, and so is any rounding that reaches past the end.
+        private static bool TryParseLongFraction(string whole, string fraction, ulong unit, bool negative, out long bytes)
+        {
+            bytes = 0;
+            ulong carry = 0, digit = 0;
+            for (int i = fraction.Length - 1; i >= 0; i--)
+            {
+                ulong t = (ulong)(fraction[i] - '0') * unit + carry;
+                digit = t % 10;
+                carry = t / 10;
+            }
+            BigInteger scaled = (whole.Length == 0 ? BigInteger.Zero : BigInteger.Parse(whole, NumberStyles.None, CultureInfo.InvariantCulture)) * unit + carry;
+            if (digit >= 5)
+                scaled += 1;
+            BigInteger limit = negative ? BigInteger.One << 63 : long.MaxValue;
             if (scaled > limit)
                 return false;
             bytes = negative ? (long)-scaled : (long)scaled;

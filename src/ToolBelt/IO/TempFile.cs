@@ -53,9 +53,10 @@ namespace ToolBelt.IO
                 || extension.IndexOf('/') >= 0 || extension.IndexOf('\\') >= 0)
                 throw new ArgumentException($"'{extension}' is not a file extension.", nameof(extension));
             // Windows drops a trailing dot or space from a name, so Path named a file that did not exist ("x." for "x").
+            // .NET Framework's path handling also drops a trailing U+0085 or U+00A0: ".log\u00A0" made "...log".
             char last = extension[extension.Length - 1];
-            if (System.IO.Path.DirectorySeparatorChar == '\\' && (last == '.' || last == ' '))
-                throw new ArgumentException($"'{extension}' ends in a dot or space, which Windows drops from a file name.", nameof(extension));
+            if (System.IO.Path.DirectorySeparatorChar == '\\' && (last == '.' || last == ' ' || last == '\u0085' || last == '\u00A0'))
+                throw new ArgumentException($"'{extension}' ends in a dot, a space, U+0085 or U+00A0, which Windows or .NET Framework drops from a file name.", nameof(extension));
             string normalized = extension.StartsWith(".", StringComparison.Ordinal) ? extension : "." + extension;
             // A name longer than a file system allows threw IOException ("syntax is incorrect") from the create.
             if (Prefix + normalized.Length > 255)

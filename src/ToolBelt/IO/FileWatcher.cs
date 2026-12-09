@@ -49,6 +49,11 @@ namespace ToolBelt.IO
         private long _sequence;
         private string? _heldDelete;   // a Deleted not yet applied (see Add)
         private DateTime _heldAt;
+        // A held Deleted applied before its next event, by a query or a take, and how to undo it (see Add).
+        private string? _early;
+        private Entry? _earlyBefore, _earlyAfter;
+        private FileChangeKind _earlyKind;
+        private DateTime _earlyActivity;
 
         /// <param name="ignoreCase">Treat paths case-insensitively (default: true on Windows).</param>
         public FileChangeCoalescer(bool? ignoreCase = null)
@@ -67,13 +72,35 @@ namespace ToolBelt.IO
             // Windows raises a case-only rename as "Deleted a" and then "Renamed a -> A". Applied alone, the Deleted ended
             // what was pending at a ("R c->a; D a; R a->A" reported c gone and then a rename from a, which a consumer no
             // longer had), so a Deleted waits for the next event, and is dropped if that is the rest of the pair.
+            string? early = _early;
+            _early = null;
             if (_heldDelete != null)
             {
-                string held = _heldDelete;
-                if (change.Kind == FileChangeKind.Renamed && string.Equals(change.OldFullPath, held, StringComparison.Ordinal)
-                    && !string.Equals(change.FullPath, held, StringComparison.Ordinal) && _comparer.Equals(change.FullPath, held))
-                    _heldDelete = null;
+                if (IsRestOfPair(change, _heldDelete)) _heldDelete = null;
                 else ApplyHeld();
+                _early = null;
+            }
+            else if (early != null && IsRestOfPair(change, early))
+            {
+                // The Deleted was applied before the rest of the pair came (a tick, Flush, PendingCount or a watcher query
+                // between them): "D a; Flush; R a->A" then released a rename from a, which the consumer had just deleted,
+                // and "M B; D B; PendingCount; R B->b" lost the edit. Undone where nothing has touched it since; otherwise
+                // the file is new under its new spelling (its deletion already said, or pending).
+                _pending.TryGetValue(early, out Entry? current);
+                if (_earlyAfter != null && ReferenceEquals(current, _earlyAfter) && _earlyBefore == _earlyAfter)
+                {
+                    _earlyAfter.Kind = _earlyKind;
+                    _earlyAfter.LastActivity = _earlyActivity;
+                }
+                else if (_earlyAfter != null && ReferenceEquals(current, _earlyAfter) && _earlyBefore is null)
+                    _pending.Remove(early);
+                else if (current is null && _earlyAfter is null && _earlyBefore != null)
+                    Put(_earlyBefore.Path, _earlyBefore);
+                else if (current is null || current.Kind == FileChangeKind.Deleted)
+                {
+                    OnCreated(change.FullPath, now);
+                    return;
+                }
             }
             if (change.Kind == FileChangeKind.Deleted && _comparer == StringComparer.OrdinalIgnoreCase)
             {
@@ -207,12 +234,26 @@ namespace ToolBelt.IO
         // Applies a held Deleted first (it can end what is pending): the watcher asks only for an event that applies it anyway.
         internal bool IsPending(string path) { ApplyHeld(); return _pending.ContainsKey(path); }
 
+        // Windows' pair for a case-only rename: "Deleted a", then "Renamed a -> A".
+        private bool IsRestOfPair(FileChange change, string deleted) =>
+            change.Kind == FileChangeKind.Renamed && string.Equals(change.OldFullPath, deleted, StringComparison.Ordinal)
+            && !string.Equals(change.FullPath, deleted, StringComparison.Ordinal) && _comparer.Equals(change.FullPath, deleted);
+
         private void ApplyHeld()
         {
             if (_heldDelete is null) return;
             string held = _heldDelete;
             _heldDelete = null;
+            // Kept so the Deleted can be undone if the rest of the pair comes next. Only an entry the deletion changes in
+            // place (or adds, or removes) can be; a rename's deletion also reports its original gone, and is not undone.
+            _pending.TryGetValue(held, out Entry? before);
+            _early = held;
+            _earlyBefore = before;
+            _earlyKind = before?.Kind ?? FileChangeKind.Deleted;
+            _earlyActivity = before?.LastActivity ?? default;
             OnDeleted(held, _heldAt);
+            _pending.TryGetValue(held, out _earlyAfter);
+            if (before != null && before.Kind == FileChangeKind.Renamed) { _earlyBefore = null; _earlyAfter = null; }
         }
 
         // Each pending path and whether its change says the file is there now (every kind but Deleted).

@@ -75,11 +75,12 @@ namespace ToolBelt.Tests.Threading
         public void ProcessRunner_NoTimeout_GrandchildHoldingThePipes_DoesNotKeepTheRunWaiting()
         {
             if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) return;
-            // The grandchild inherits the pipes and is quiet for eight seconds: the run waited for it.
+            // The grandchild inherits the pipes and is quiet for thirty seconds: the run waited for it. (Eight seconds against a
+            // six-second limit failed once at 6.2 s on a loaded machine without waiting.)
             var sw = Stopwatch.StartNew();
-            var r = ProcessRunner.Run("cmd.exe", "/c start \"\" /b cmd /c \"ping -n 9 127.0.0.1 >nul\" & echo hi");
+            var r = ProcessRunner.Run("cmd.exe", "/c start \"\" /b cmd /c \"ping -n 31 127.0.0.1 >nul\" & echo hi");
             sw.Stop();
-            Check.True(sw.Elapsed < TimeSpan.FromSeconds(6), $"took {sw.Elapsed}: waited for the grandchild");
+            Check.True(sw.Elapsed < TimeSpan.FromSeconds(20), $"took {sw.Elapsed}: waited for the grandchild");
             Check.False(r.TimedOut, "no timeout was set");
             Check.Equal(0, r.ExitCode);
             Check.True(r.StandardOutput.Contains("hi"), "output: " + r.StandardOutput);
@@ -89,9 +90,9 @@ namespace ToolBelt.Tests.Threading
         {
             if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) return;
             var sw = Stopwatch.StartNew();
-            var r = ProcessRunner.RunAsync("cmd.exe", "/c start \"\" /b cmd /c \"ping -n 9 127.0.0.1 >nul\" & echo hi").GetAwaiter().GetResult();
+            var r = ProcessRunner.RunAsync("cmd.exe", "/c start \"\" /b cmd /c \"ping -n 31 127.0.0.1 >nul\" & echo hi").GetAwaiter().GetResult();
             sw.Stop();
-            Check.True(sw.Elapsed < TimeSpan.FromSeconds(6), $"took {sw.Elapsed}: waited for the grandchild");
+            Check.True(sw.Elapsed < TimeSpan.FromSeconds(20), $"took {sw.Elapsed}: waited for the grandchild");
             Check.False(r.TimedOut, "no timeout was set");
             Check.Equal(0, r.ExitCode);
             Check.True(r.StandardOutput.Contains("hi"), "output: " + r.StandardOutput);

@@ -39,8 +39,20 @@ namespace ToolBelt.IO
         private static readonly JsonSerializerOptions Indented = CreateOptions(true);
         private static readonly JsonSerializerOptions Compact = CreateOptions(false);
 
-        public static string Serialize<T>(T value, bool indented = true, JsonSerializerOptions? options = null)
-            => JsonSerializer.Serialize(value, options ?? (indented ? Indented : Compact));
+        /// <summary>
+        /// Serializes with the shared options, or <paramref name="options"/>. <paramref name="indented"/>, when given,
+        /// decides the layout either way; left out, it is indented, or as <paramref name="options"/> say.
+        /// </summary>
+        public static string Serialize<T>(T value, bool? indented = null, JsonSerializerOptions? options = null)
+            => JsonSerializer.Serialize(value, Pick(indented, options));
+
+        // Passing options made indented do nothing: Serialize(x, indented: false, options) wrote indented JSON.
+        private static JsonSerializerOptions Pick(bool? indented, JsonSerializerOptions? options)
+        {
+            if (options is null) return indented ?? true ? Indented : Compact;
+            if (indented is null || options.WriteIndented == indented.Value) return options;
+            return new JsonSerializerOptions(options) { WriteIndented = indented.Value };
+        }
 
         public static T Deserialize<T>(string json, JsonSerializerOptions? options = null)
         {
@@ -131,9 +143,9 @@ namespace ToolBelt.IO
             throw new IOException($"The link '{full}' cannot be resolved: it loops, or passes 63 steps.");
         }
 
-        /// <summary>Serializes and writes atomically (temp file in the same directory, then rename), creating the directory if needed.
+        /// <summary>Serializes (<paramref name="indented"/> as for <see cref="Serialize"/>) and writes atomically (temp file in the same directory, then rename), creating the directory if needed.
         /// A path that is a symbolic link to a file is written through to its final target, keeping the link.</summary>
-        public static void Save<T>(string path, T value, bool indented = true, JsonSerializerOptions? options = null)
+        public static void Save<T>(string path, T value, bool? indented = null, JsonSerializerOptions? options = null)
         {
             if (path is null) throw new ArgumentNullException(nameof(path));
             // Load refuses 'null' (but for a Nullable<T>), so a saved null could not be loaded back.
@@ -145,7 +157,7 @@ namespace ToolBelt.IO
             string temp = Path.Combine(dir, ".json-" + Guid.NewGuid().ToString("N") + ".tmp");
             try
             {
-                var o = options ?? (indented ? Indented : Compact);
+                var o = Pick(indented, options);
                 byte[] json = JsonSerializer.SerializeToUtf8Bytes(value, o);
                 RefuseNull<T>(json.Length == 4 ? Encoding.UTF8.GetString(json) : "", o, nameof(value));
                 using (var fs = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
