@@ -237,9 +237,11 @@ namespace ToolBelt.IO
         /// archive. An in-memory rewrite, which keeps every other entry's bytes as they were, is used instead when the
         /// streamed copy could not be exact: an entry this runtime cannot read (an unsupported compression method), a name
         /// or comment that is not stored as UTF-8 (or ASCII), or on netstandard2.0, which cannot copy attributes or comments.
+        /// A self-extractor keeps its program, the data before the first entry.
         /// </summary>
         /// <exception cref="NotSupportedException">On .NET Framework, the zip holds names stored in a code page beside UTF-8
-        /// names, or a name past ASCII is added beside code-page names: its update mode could keep only one kind.</exception>
+        /// names, or a name past ASCII is added beside code-page names: its update mode could keep only one kind. Or the zip
+        /// has data before its first entry (a self-extractor's program) and the rewritten archive would need zip64.</exception>
         public static void AddOrReplaceEntry(string zipPath, string entryName, byte[] content, CompressionLevel level = CompressionLevel.Optimal)
         {
             if (zipPath is null) throw new ArgumentNullException(nameof(zipPath));
@@ -254,10 +256,21 @@ namespace ToolBelt.IO
             string temp = Path.Combine(Path.GetDirectoryName(zipFull)!, ".zip-" + Guid.NewGuid().ToString("N") + ".tmp");
             try
             {
+                long stub = 0;
+                if (File.Exists(zipFull))
+                    using (var original = new FileStream(zipFull, FileMode.Open, FileAccess.Read, FileShare.Read))
+                        stub = StubLength(original);
                 bool streamed;
                 try { streamed = RewriteStreaming(zipFull, temp, entryName, content, level); }
                 catch (Exception ex) when (ex is NotSupportedException || ex is InvalidDataException) { streamed = false; }
                 if (!streamed) RewriteInMemory(zipFull, temp, entryName, content, level);
+                if (stub > 0)
+                {
+                    long kept;
+                    using (var written = new FileStream(temp, FileMode.Open, FileAccess.Read, FileShare.Read))
+                        kept = StubLength(written);
+                    if (kept == 0) PutStubBack(zipFull, temp, stub);
+                }
                 KeepMadeBy(zipFull, temp, entryName);
                 MoveOver(temp, zipFull);
             }
@@ -323,6 +336,10 @@ namespace ToolBelt.IO
         private static bool WritesBackExactly(string zipFull)
         {
             using var a = new FileStream(zipFull, FileMode.Open, FileAccess.Read, FileShare.Read);
+            // A name given by a Unicode Path field (beside its stored form) would be written as the stored form, field dropped.
+            List<string?>? named = CodePageNames(a);
+            if (named != null)
+                foreach (string? n in named) if (n != null) return false;
             using var b = new FileStream(zipFull, FileMode.Open, FileAccess.Read, FileShare.Read);
             using var utf8 = OpenArchive(a, ZipArchiveMode.Read);
             using var bytes = new ZipArchive(b, ZipArchiveMode.Read, leaveOpen: false, entryNameEncoding: Encoding.Latin1);
@@ -685,9 +702,9 @@ namespace ToolBelt.IO
             return named;
         }
 
-        // Each central-directory record's general-purpose flags and stored name bytes; null if the central directory cannot be
-        // read. Leaves the stream at its start.
-        private static List<KeyValuePair<int, byte[]>>? CentralNames(Stream s)
+        // Each central-directory record's general-purpose flags and stored name bytes (and, given a list, its extra field);
+        // null if the central directory cannot be read. Leaves the stream at its start.
+        private static List<KeyValuePair<int, byte[]>>? CentralNames(Stream s, List<byte[]>? extras = null)
         {
             byte[]? cd = CentralDirectory(s, out long count, out _);
             s.Position = 0;
@@ -701,27 +718,147 @@ namespace ToolBelt.IO
                 var name = new byte[length];
                 Array.Copy(cd, at + 46, name, 0, length);
                 records.Add(new KeyValuePair<int, byte[]>(BitConverter.ToUInt16(cd, at + 8), name));
+                if (extras != null)
+                {
+                    int size = BitConverter.ToUInt16(cd, at + 30);
+                    var extra = new byte[Math.Max(0, Math.Min(size, cd.Length - at - 46 - length))];
+                    Array.Copy(cd, at + 46 + length, extra, 0, extra.Length);
+                    extras.Add(extra);
+                }
                 at += 46 + length + BitConverter.ToUInt16(cd, at + 30) + BitConverter.ToUInt16(cd, at + 32);
             }
             return records;
         }
 
-        // The name of each record stored in code page 437 (flag bit 11 clear, a byte past ASCII), null for the rest; null if
-        // the central directory cannot be read. Leaves the stream at its start.
+        // The name of each record stored without the UTF-8 flag (bit 11) that an Info-ZIP Unicode Path field gives, or that
+        // is in code page 437 (a byte past ASCII); null for the rest; null if the central directory cannot be read. Leaves
+        // the stream at its start.
         private static List<string?>? CodePageNames(Stream s)
         {
-            List<KeyValuePair<int, byte[]>>? records = CentralNames(s);
+            var extras = new List<byte[]>();
+            List<KeyValuePair<int, byte[]>>? records = CentralNames(s, extras);
             if (records is null) return null;
             var names = new List<string?>(records.Count);
-            foreach (KeyValuePair<int, byte[]> r in records)
+            for (int i = 0; i < records.Count; i++)
             {
+                KeyValuePair<int, byte[]> r = records[i];
                 byte[] name = r.Value;
-                if ((r.Key & 0x800) != 0 || IsAsciiBytes(name)) { names.Add(null); continue; }
+                if ((r.Key & 0x800) != 0) { names.Add(null); continue; }
+                if (UnicodePath(extras[i], name) is string unicode) { names.Add(unicode); continue; }
+                if (IsAsciiBytes(name)) { names.Add(null); continue; }
                 var chars = new char[name.Length];
                 for (int n = 0; n < name.Length; n++) chars[n] = name[n] < 0x80 ? (char)name[n] : Cp437High[name[n] - 0x80];
                 names.Add(new string(chars));
             }
             return names;
+        }
+
+        // Info-ZIP's Unicode Path field (0x7075: version 1, the CRC-32 of the stored name, then the name in UTF-8), which
+        // zip tools write beside a name stored without the UTF-8 flag. It was ignored, so such a name read in code page 437
+        // ("├⌐.txt" for "é.txt") where unzip and Python read the field, and the entry could not be found by its
+        // name. Used, as they use it, only while its CRC matches the stored name (a tool that renamed the entry without
+        // knowing the field left it stale) and it is valid UTF-8.
+        private static string? UnicodePath(byte[] extra, byte[] name)
+        {
+            for (int at = 0; at + 4 <= extra.Length;)
+            {
+                int id = BitConverter.ToUInt16(extra, at), size = BitConverter.ToUInt16(extra, at + 2);
+                if (at + 4 + size > extra.Length) return null;
+                if (id == 0x7075 && size > 5 && extra[at + 4] == 1 && BitConverter.ToUInt32(extra, at + 5) == Crc32(name))
+                {
+                    try { return new UTF8Encoding(false, true).GetString(extra, at + 9, size - 5); }
+                    catch (ArgumentException) { return null; }
+                }
+                at += 4 + size;
+            }
+            return null;
+        }
+
+        private static uint Crc32(byte[] bytes)
+        {
+            uint c = 0xFFFFFFFF;
+            foreach (byte b in bytes)
+            {
+                c ^= b;
+                for (int k = 0; k < 8; k++) c = (c & 1) != 0 ? 0xEDB88320 ^ (c >> 1) : c >> 1;
+            }
+            return c ^ 0xFFFFFFFF;
+        }
+
+        // The bytes before the first entry: a self-extractor's program, with the entries' offsets counted from the file's
+        // start (as every reader here takes them). 0 for a zip that starts with an entry or cannot be read.
+        private static long StubLength(Stream s)
+        {
+            byte[]? cd = CentralDirectory(s, out long count, out long offset);
+            s.Position = 0;
+            if (cd is null || s.Length < 4) return 0;
+            var head = new byte[4];
+            ReadFully(s, head, 4);
+            if (BitConverter.ToUInt32(head, 0) == 0x04034B50) return 0;
+            long first = offset;
+            for (int at = 0, i = 0; i < count && at + 46 <= cd.Length; i++)
+            {
+                if (BitConverter.ToUInt32(cd, at) != 0x02014B50) return 0;
+                uint local = BitConverter.ToUInt32(cd, at + 42);
+                if (local != 0xFFFFFFFF) first = Math.Min(first, local);   // a zip64 offset lies past 4 GiB
+                at += 46 + BitConverter.ToUInt16(cd, at + 28) + BitConverter.ToUInt16(cd, at + 30) + BitConverter.ToUInt16(cd, at + 32);
+            }
+            return first;
+        }
+
+        // Both rewrites write a fresh archive from its first byte, so a self-extractor lost its program and became a plain
+        // zip, silently. The stub goes back in front, and every offset in the new central directory moves past it. A zip64
+        // result (or one the stub would push past 4 GiB) is refused before the original is touched.
+        private static void PutStubBack(string zipFull, string temp, long stub)
+        {
+            using var fs = new FileStream(temp, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            byte[]? cd = CentralDirectory(fs, out long count, out long offset);
+            if (cd is null) return;
+            const string Zip64 = "The zip has data before its first entry (a self-extractor) and the rewrite needs zip64, which this rewrite cannot keep it with.";
+            if (count == 0xFFFF || offset + stub > 0xFFFFFFFE || cd.Length + offset + stub > 0xFFFFFFFE) throw new NotSupportedException(Zip64);
+            for (int at = 0, i = 0; i < count && at + 46 <= cd.Length; i++)
+            {
+                if (BitConverter.ToUInt32(cd, at) != 0x02014B50) return;
+                long local = BitConverter.ToUInt32(cd, at + 42);
+                if (local + stub > 0xFFFFFFFE) throw new NotSupportedException(Zip64);
+                BitConverter.GetBytes((uint)(local + stub)).CopyTo(cd, at + 42);
+                at += 46 + BitConverter.ToUInt16(cd, at + 28) + BitConverter.ToUInt16(cd, at + 30) + BitConverter.ToUInt16(cd, at + 32);
+            }
+            long length = fs.Length;
+            int tail = (int)Math.Min(length - offset - cd.Length, 22 + 65535);
+            var end = new byte[tail];
+            fs.Position = length - tail;
+            ReadFully(fs, end, tail);
+            int eocd = -1;
+            for (int i = tail - 22; i >= 0; i--)
+                if (end[i] == 0x50 && end[i + 1] == 0x4B && end[i + 2] == 5 && end[i + 3] == 6) { eocd = i; break; }
+            if (eocd < 0) return;
+            BitConverter.GetBytes((uint)(offset + stub)).CopyTo(end, eocd + 16);
+
+            // Everything moves up by the stub's length, copied from the end so nothing is overwritten before it is read.
+            var buffer = new byte[81920];
+            for (long from = length; from > 0;)
+            {
+                int n = (int)Math.Min(buffer.Length, from);
+                from -= n;
+                fs.Position = from;
+                ReadFully(fs, buffer, n);
+                fs.Position = from + stub;
+                fs.Write(buffer, 0, n);
+            }
+            using (var original = new FileStream(zipFull, FileMode.Open, FileAccess.Read, FileShare.Read))
+                for (long done = 0; done < stub;)
+                {
+                    int n = (int)Math.Min(buffer.Length, stub - done);
+                    ReadFully(original, buffer, n);
+                    fs.Position = done;
+                    fs.Write(buffer, 0, n);
+                    done += n;
+                }
+            fs.Position = offset + stub;
+            fs.Write(cd, 0, cd.Length);
+            fs.Position = length + stub - tail;
+            fs.Write(end, 0, tail);
         }
 
         private static bool IsAsciiBytes(byte[] bytes)

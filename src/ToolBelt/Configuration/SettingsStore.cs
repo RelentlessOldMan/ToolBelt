@@ -207,9 +207,27 @@ namespace ToolBelt.Configuration
         private static string LinkTarget(string path)
         {
             var file = new FileInfo(path);
-            if (file.Directory is { Exists: true } && file.LinkTarget != null
-                && file.ResolveLinkTarget(returnFinalTarget: true) is FileSystemInfo resolved) return resolved.FullName;
+            if (file.Directory is { Exists: true } && file.LinkTarget != null)
+                return file.ResolveLinkTarget(returnFinalTarget: true) is { Exists: true } resolved ? resolved.FullName : LinkChain(path);
             return path;
+        }
+
+        // A link chain followed step by step. ResolveLinkTarget finds an existing final target by opening it, but for a
+        // missing one it joined a target rooted on the drive ("\dir\file") onto the link's folder, so the write went to a
+        // path under that folder (made there, or failing as not found).
+        private static string LinkChain(string full)
+        {
+            string path = full;
+            for (int step = 0; step <= 63; step++)
+            {
+                string? target = new FileInfo(path).LinkTarget;
+                if (target is null) return path;
+                string directory = System.IO.Path.GetDirectoryName(path)!;
+                if (System.IO.Path.DirectorySeparatorChar == '\\' && target.Length > 0 && (target[0] == '\\' || target[0] == '/') && !(target.Length > 1 && (target[1] == '\\' || target[1] == '/')))
+                    target = System.IO.Path.GetPathRoot(directory)!.TrimEnd('\\', '/') + target;   // rooted on the link's own drive
+                path = System.IO.Path.GetFullPath(System.IO.Path.Combine(directory, target));
+            }
+            throw new IOException($"The link '{full}' cannot be resolved: it loops, or passes 63 steps.");
         }
 
         // Thrown by System.Text.Json itself (not by the settings type's own code, which a bad value can trigger).

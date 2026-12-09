@@ -423,7 +423,7 @@ src/
       StreamUtils.cs        copy-with-progress (+ cancellation) / read-exactly (memory grows with the data)
       StreamWrappers.cs     CountingStream (bytes read/written) and TeeStream (duplicate reads or writes); closed after Dispose even when leaving the inner open
       TempFile.cs           disposable temp file & directory scopes (extension checked; iterative delete, any depth; links lose only the link)
-      ZipUtils.cs           zip create/extract/list/read (entry and total size caps, keeps empty dirs and times; update via a streamed copy that keeps modes and comments); Zip-Slip guarded, links never created (refused or skipped) or followed
+      ZipUtils.cs           zip create/extract/list/read (entry and total size caps, keeps empty dirs and times; update via a streamed copy that keeps modes, comments and a self-extractor's program; reads Info-ZIP Unicode Path names); Zip-Slip guarded, links never created (refused or skipped) or followed
       TarUtils.cs           tar/.tar.gz create/extract/list (keeps empty dirs, total size cap); traversal rejected, links never created or followed (net8)
       DirectoryUtils.cs     tree copy (overwrite/filter policies), delete w/ read-only + cancellable lock retry, never follows links (re-checked per file); CopyOptions.CancellationToken
       ChecksumManifest.cs   SHA-256 tree manifest in sha256sum format: create/save/verify/compare directories (with a file filter; a name with an unpaired surrogate is refused)
@@ -954,6 +954,7 @@ tests/
       IOReview319Tests.cs    (twentieth pass: JsonLines append after an unterminated line, Copy reads a file link's target time, PAX times out of range, no Changed for a deleted folder)
       IOReview320Tests.cs    (twenty-first pass: watcher edit then rename, rename-edit-rename, restart checks pending changes against the disk, old GNU sparse entries, AtomicFile and JsonFile write through file links, TempFile extension length)
       IOReview321Tests.cs    (twenty-second pass: zip names in code page 437 listed, read, extracted and replaced exactly, a short central directory, CopyWithProgress buffer limit)
+      IOReview322Tests.cs    (twenty-third pass: read-only and long-path copies on .NET Framework, writes through links to missing targets, the zip Unicode Path field, self-extractors kept)
       CoverageGapTests.cs   (behaviour behind coverage holes found by a coverlet run)
     Numerics/
       AngleTests.cs
@@ -1361,6 +1362,7 @@ tests/
     WinFormsReview176Tests.cs (round 176: other buttons during a pan, a zoom by 1, typed text in SetSelectedEnum, AutoSizeColumns on a Fill grid)
     WinFormsReview204Tests.cs (round 204: smooth boundaries at deep zoom, a repeated shortcut modifier)
     WinFormsReview290Tests.cs (round 290: smooth placement at zoom 1 or below, Ctrl+LineFeed refused)
+    WinFormsReview322Tests.cs (round 322: SaveCsv through a link to a missing target rooted on the drive)
   ToolBelt.MathChecks/      differential cross-check satellite: grades the from-scratch numerics
                             (FFT, distributions, special functions, hypothesis tests, linear algebra,
                             fits, root-finding, statistics)

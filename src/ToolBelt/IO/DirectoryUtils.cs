@@ -207,12 +207,19 @@ namespace ToolBelt.IO
         // through to its other name (which may be outside the destination).
         private static void CopyFile(string file, string to, bool replace, bool preserveTimestamps)
         {
-            string temp = Path.Combine(Path.GetDirectoryName(to)!, ".copy-" + Guid.NewGuid().ToString("N") + ".tmp");
+            // The temp's name is longer than most, so it can pass .NET Framework's limit where the target does not.
+            string temp = Exact(Path.Combine(Path.GetDirectoryName(to)!, ".copy-" + Guid.NewGuid().ToString("N") + ".tmp"));
             try
             {
                 File.Copy(file, temp, overwrite: false);
-                // File.Copy keeps the source's last-write time on Windows, so a fresh one must be set explicitly.
+                // File.Copy keeps the source's last-write time on Windows, so a fresh one must be set explicitly. It also keeps
+                // ReadOnly, and .NET Framework sets the time through a handle opened for writing, so every read-only source
+                // file failed there: the flag is lifted for the time and put back.
+                FileAttributes attributes = File.GetAttributes(temp);
+                bool readOnly = (attributes & FileAttributes.ReadOnly) != 0;
+                if (readOnly) File.SetAttributes(temp, attributes & ~FileAttributes.ReadOnly);
                 File.SetLastWriteTimeUtc(temp, preserveTimestamps ? LastWriteThrough(file) : DateTime.UtcNow);
+                if (readOnly) File.SetAttributes(temp, attributes);
                 // netstandard2.0 deleted the target and then moved, so a failed move lost both copies.
                 if (replace) MoveOver(temp, to);
                 else File.Move(temp, to);
@@ -724,14 +731,15 @@ namespace ToolBelt.IO
             return plain[0] == '\\' ? @"\\?\UNC\" + plain.Substring(2) : @"\\?\" + plain;
         }
 
-        // A full path ("C:\..." or "\\server\share\...") with a name ending in a dot or space, and no "." or ".." to resolve.
+        // A full path ("C:\..." or "\\server\share\...") with a name ending in a dot or space, or on netstandard2.0 one too
+        // long for .NET Framework to reach without the exact form, and no "." or ".." to resolve.
         private static bool NeedsExact(string path)
         {
             bool drive = path.Length >= 3 && path[1] == ':' && (path[2] == '\\' || path[2] == '/');
             bool unc = path.Length >= 3 && (path[0] == '\\' || path[0] == '/') && (path[1] == '\\' || path[1] == '/') && path[2] != '?' && path[2] != '.';
             if (!drive && !unc) return false;
             int start = drive ? 3 : 2;
-            bool found = false;
+            bool found = false, empty = false;
             for (int i = start; i <= path.Length; i++)
             {
                 if (i < path.Length && path[i] != '\\' && path[i] != '/') continue;
@@ -743,10 +751,20 @@ namespace ToolBelt.IO
                     if (dots) return false;   // left to Path.GetFullPath, which resolves it
                     if (last == '.' || last == ' ') found = true;
                 }
+                else if (i < path.Length) empty = true;   // a doubled separator, which the exact form keeps as an empty name
                 start = i + 1;
             }
+            if (path.Length >= LongPath && !empty) return true;
             return found;
         }
+
+        // .NET Framework reached nothing from 260 characters (248 for a folder) without the exact form, so a deep tree was
+        // left behind by TempDirectory, listed short and refused by Delete as "not empty". .NET 8 reaches them as they are.
+#if NET6_0_OR_GREATER
+        private const int LongPath = int.MaxValue;
+#else
+        private const int LongPath = 248;
+#endif
 
         // Path.GetFullPath, except that a name ending in a dot or space (as listed by Walk) keeps it, in a relative path too.
         private static string FullExact(string path)

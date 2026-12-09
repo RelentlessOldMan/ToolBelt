@@ -48,7 +48,7 @@ folders). "Prior" is the confirmed-fix count from the 2026-10-05 sweep. That swe
 | 5  | Charts | `Visualization/` charts: SvgChart, Annotations, Waterfall, TimingDiagram, HexBin, MultiPanel, AxisTicks, ScatterMatrix, BoxPlot, LinePlot, PlotFrame, Histogram, BandChart, ErrorBarChart, HeatMap, Colorbar, Colormap, Palettes | 3,750 | ~3 | 23 | 2 / 272 | clean (2 bugs, none severe) |
 | 6  | Binary formats & images | `Binary/*`, `Visualization/` PngReader, PngWriter, Bmp, ImageBuffer, SvgDocument, SvgUtils | 3,500 | ~3 | 13 | 2 / 99 | clean (2 bugs, none severe) |
 | 7  | Documents & config | `Documents/*` (PDF, DOCX, report templates), `Configuration/*` | 2,900 | ~6 | 25 | 2 / 265 | clean (2 bugs, none severe) |
-| 8  | IO | `IO/*` (tar, directory copy, FileWatcher, atomic writes…) | 4,900 | ~3 | 22 | 4 / 250 | re-queued (4 bugs, none severe) |
+| 8  | IO | `IO/*` (tar, directory copy, FileWatcher, atomic writes…) | 4,900 | ~3 | 23 | 8 / 258 | re-queued (8 bugs, none severe) |
 | 9  | Collections | `Collections/*` | 6,000 | ~1 | 18 | 1 / 167 | clean (1 bug, none severe) |
 | 10 | Concurrency | `Threading/*`, `Resilience/*`, `Process/*`, `Runtime/*` | 3,100 | ~2 | 20 | 1 / 188 | clean (1 bug, none severe) |
 | 11 | Text & small types | `Text/*`, `Identifiers/*`, `Enums/*`, `Guards/*` | 4,300 | ~2 | 11 | 1 / 114 | clean (1 bug, none severe) |
@@ -63,7 +63,7 @@ After all 17: re-run the sections flagged by the re-review rule, worst first. Re
 5 (done, round 19), 14 (done, round 20), 10 (done, round 21), 15 (done, round 22), 3 (done, round 23), 8 (done, round 24), 9 (done, round 25), 7 (done, round 26), 13 (done, round 27), 6 (done, round 28), 12 (done, round 29), then the 1-severe sections (1 (done, round 30), 2 (done, round 31), 11 (done, round 32), 16 (done, round 33), 17 (done, round 34)).
 
 Third pass (every section was re-queued by its second pass), worst first: severe count, then bugs in the last pass:
-7 (done, round 35), 4 (done, round 36), 5 (done, round 37), 14 (done, round 38), 2 (done, round 39), 8 (done, round 40), 15 (done, round 41), 10 (done, round 42), 12 (done, round 43), 9 (done, round 44), 3 (done, round 45), 13 (done, round 48), 16 (done, round 49), 11 (done, round 50), 17 (done, round 51), 6 (done, round 52), 1 (done, round 53); cross-cutting: throwing callbacks (done, round 54); cross-cutting: cancellation and dispose races (done, round 55); cross-cutting: non-finite and extreme numerics (done, round 56); cross-cutting: the whole suite on .NET Framework 4.8 and in the checked build (done, round 57). Fourth pass, every section re-queued, worst first (severe count, then bugs in the last pass): 8 (done, round 58), 14 (done, round 59), 17 (done, round 60), 4 (done, round 61), 5 (done, round 62), 7 (done, round 63), 13 (done, round 64), 15 (done, round 65), 3 (done, round 66), 1 (done, round 67), 6 (done, round 68), 12 (done, round 69), 2 (done, round 70), 9 (done, round 71), 10 (done, round 72), 16 (done, round 73), 11 (done, round 74). Fifth pass, same rule and order (severe count, then bugs in the fourth pass): 8 (done, round 75); 7 (done, round 76); 14 (done, round 77); 12 (done, round 78); 15 (done, round 79); 5 (done, round 80); 10 (done, round 81); 16 (done, round 82); 1 (done, round 83); 6 (done, round 84); 4 (done, round 85); 2 (done, round 86); 3 (done, round 87); 17 (done, round 88); 11 (done, round 89); 9 (done, round 90); 13 (done, round 91). Sixth pass, same rule and order (severe count, then bugs in the fifth pass): 13 (done, round 92); 14 (done, round 93); 8 (done, round 94); 4 (done, round 95); 9 (done, round 96); 10 (done, round 97); 11 (done, round 98); 6 (done, round 99); 7 (done, round 100); 5 (done, round 101); 16 (done, round 102); 12 (done, round 103); 2 (done, round 104); 17 (done, round 105); 15 (done, round 106); 1 (done, round 107); 3 (done, round 108). Seventh pass, same rule and order (severe count, then bugs in the sixth pass; ties by section number): 7 (done, round 109); 15 (done, round 110); 9 (done, round 111); 8 (done, round 112); 6 (done, round 113); 10 (done, round 114); 2 (done, round 115); 12 (done, round 116); 16 (done, round 117); 3 (done, round 118); 1 (done, round 119); 17 (done, round 120); 5 (done, round 121); 4 (done, round 122); 11 (done, round 123); 13 (done, round 124); 14 (done, round 125). Eighth pass, same rule and order (severe count, then bugs in the seventh pass; ties by section number): 7 (done, round 126); 9 (done, round 127); 10 (done, round 128); 6 (done, round 129); 4 (done, round 130); 15 (done, round 131); 17 (done, round 132); 1 (done, round 133); 5 (done, round 134); 12 (done, round 135); 14 (done, round 136); 2 (done, round 137); 8 (done, round 138); 16 (done, round 139); 3 (done, round 140); 11 (done, round 141); 13 (done, round 142). Ninth pass, same rule and order (severe count, then bugs in the eighth pass; ties by section number): 8 (done, round 143); 15 (done, round 144); 14 (done, round 145); 3 (done, round 146); 10 (done, round 147); 5 (done, round 148); 13 (done, round 149); 1 (done, round 150); 7 (done, round 151); 12 (done, round 152); 2 (done, round 153); 11 (done, round 154); 17 (done, round 155); 4 (done, round 156); 9 (done, round 157); 16 (done, round 158); 6 (done, round 159). Tenth pass, same rule and order (severe count, then bugs in the ninth pass; ties by section number): 7 (done, round 160), 12 (done, round 161), 4 (done, round 162), 14 (done, round 163), 15 (done, round 164), 10 (done, round 165), 13 (done, round 166), 5 (done, round 167), 2 (done, round 168), 6 (done, round 169), 1 (done, round 170), 3 (done, round 171), 8 (done, round 172), 9 (done, round 173), 11 (done, round 174: clean), 16 (done, round 175), 17 (done, round 176). Eleventh pass, same rule and order (severe count, then bugs in the tenth pass; ties by section number; 11 is clean): 4 (done, round 177), 5 (done, round 178), 14 (done, round 179: clean), 12 (done, round 180), 7 (done, round 181), 16 (done, round 182), 10 (done, round 183), 15 (done, round 184), 17 (done, round 185), 3 (done, round 186), 2 (done, round 187), 8 (done, round 188), 9 (done, round 189), 1 (done, round 190), 6 (done, round 191), 13 (done, round 192). Twelfth pass, same rule and order (severe count, then bugs in the eleventh pass; ties by section number; 11 and 14 are clean): 13 (done, round 193), 7 (done, round 194), 8 (done, round 195), 5 (done, round 196), 4 (done, round 197), 2 (done, round 198), 9 (done, round 199), 1 (done, round 200), 3 (done, round 201), 12 (done, round 202), 16 (done, round 203), 17 (done, round 204), 6 (done, round 205), 10 (done, round 206), 15 (done, round 207). Thirteenth pass, same rule and order (severe count, then bugs in the twelfth pass; ties by section number; 6, 11, 14 and 17 are clean): 2 (done, round 208), 4 (done, round 209), 5 (done, round 210), 15 (done, round 211), 8 (done, round 212), 12 (done, round 213), 16 (done, round 214), 1 (done, round 215), 3 (done, round 216), 7 (done, round 217), 13 (done, round 218), 10 (done, round 219), 9 (done, round 220). Fourteenth pass, same rule and order (severe count, then bugs in the thirteenth pass; ties by section number; 1, 3, 6, 11, 14 and 17 are clean): 15 (done, round 221), 7 (done, round 222), 8 (done, round 223), 5 (done, round 224), 10 (done, round 225), 12 (done, round 226), 16 (done, round 227), 2 (done, round 228), 4 (done, round 229), 9 (done, round 230), 13 (done, round 231), 9 (done, round 232), 4 (done, round 233), 13 (done, round 234), 9 (done, round 235), 4 (done, round 236), 9 (done, round 237: clean), 4 (done, round 238), 12 (done, round 239), 8 (done, round 240), 2 (done, round 241), 7 (done, round 242), 16 (done, round 243), 15 (done, round 244), 5 (done, round 245), 4 (done, round 246), 12 (done, round 247), 8 (done, round 248), 2 (done, round 249), 16 (done, round 250), 15 (done, round 251), 5 (done, round 252), 4 (done, round 253), 12 (done, round 254, now clean), 8 (done, round 255), 2 (done, round 256), 16 (done, round 257), 15 (done, round 258), 5 (done, round 259), 4 (done, round 260), 8 (done, round 261, clean), 2 (done, round 262), 16 (done, round 263), 15 (done, round 264), 5 (done, round 265), 4 (done, round 266), 2 (done, round 267), 16 (done, round 268), 15 (done, round 269), 5 (done, round 270), 4 (done, round 271); sixteenth pass of the re-queued sections, worst first: 5 (done, round 272), 15 (done, round 273), 4 (done, round 274, clean), 5 (done, round 275), 15 (done, round 276), 5 (done, round 277), 15 (done, round 278), 5 (done, round 279, clean), 15 (done, round 280, clean): every section is clean. Confirmation pass, every section once more (the reviews have sharpened since the sections cleaned long ago were last read), the sections longest since their last review first: 11 (last round 174), 14, 17, 6, 1, 3, 10, 13, 9, 7, 12, 8, 16, 2, 4, 5, 15: 11 (done, round 281, clean); 14 (round 282, re-queue; round 283, re-queue; round 284, its fixes; round 285, re-queue; round 286, re-queue; round 287, re-queue; round 288, re-queue; round 289, clean); 17 (done, round 290, clean); 6 (done, round 291, clean); 1 (round 292, re-queue); 1 (round 293, clean); 3 (done, round 294, clean); 10 (round 295, re-queue); 10 (round 296, re-queue); 10 (round 297, re-queue); 10 (round 298, re-queue); 10 (round 299, re-queue); 10 (done, round 300, clean); 13 (round 301, re-queue); 13 (round 302, re-queue); 13 (round 303, re-queue); 13 (round 304, re-queue); 13 (done, round 305, clean); 9 (done, round 306, clean); 7 (round 307, re-queue); 7 (round 308, re-queue); 7 (round 309, re-queue); 7 (round 310, re-queue); 7 (round 311, re-queue); 7 (round 312, re-queue); 7 (round 313, re-queue); 7 (round 314, re-queue); 7 (round 315, re-queue); 7 (done, round 316, clean); 12 (done, round 317, clean); 8 (round 318, re-queue); 8 (round 319, re-queue); 8 (round 320, re-queue); 8 (round 321, re-queue); **next: 8** (round 46 was a cross-section round on flaky-test root
+7 (done, round 35), 4 (done, round 36), 5 (done, round 37), 14 (done, round 38), 2 (done, round 39), 8 (done, round 40), 15 (done, round 41), 10 (done, round 42), 12 (done, round 43), 9 (done, round 44), 3 (done, round 45), 13 (done, round 48), 16 (done, round 49), 11 (done, round 50), 17 (done, round 51), 6 (done, round 52), 1 (done, round 53); cross-cutting: throwing callbacks (done, round 54); cross-cutting: cancellation and dispose races (done, round 55); cross-cutting: non-finite and extreme numerics (done, round 56); cross-cutting: the whole suite on .NET Framework 4.8 and in the checked build (done, round 57). Fourth pass, every section re-queued, worst first (severe count, then bugs in the last pass): 8 (done, round 58), 14 (done, round 59), 17 (done, round 60), 4 (done, round 61), 5 (done, round 62), 7 (done, round 63), 13 (done, round 64), 15 (done, round 65), 3 (done, round 66), 1 (done, round 67), 6 (done, round 68), 12 (done, round 69), 2 (done, round 70), 9 (done, round 71), 10 (done, round 72), 16 (done, round 73), 11 (done, round 74). Fifth pass, same rule and order (severe count, then bugs in the fourth pass): 8 (done, round 75); 7 (done, round 76); 14 (done, round 77); 12 (done, round 78); 15 (done, round 79); 5 (done, round 80); 10 (done, round 81); 16 (done, round 82); 1 (done, round 83); 6 (done, round 84); 4 (done, round 85); 2 (done, round 86); 3 (done, round 87); 17 (done, round 88); 11 (done, round 89); 9 (done, round 90); 13 (done, round 91). Sixth pass, same rule and order (severe count, then bugs in the fifth pass): 13 (done, round 92); 14 (done, round 93); 8 (done, round 94); 4 (done, round 95); 9 (done, round 96); 10 (done, round 97); 11 (done, round 98); 6 (done, round 99); 7 (done, round 100); 5 (done, round 101); 16 (done, round 102); 12 (done, round 103); 2 (done, round 104); 17 (done, round 105); 15 (done, round 106); 1 (done, round 107); 3 (done, round 108). Seventh pass, same rule and order (severe count, then bugs in the sixth pass; ties by section number): 7 (done, round 109); 15 (done, round 110); 9 (done, round 111); 8 (done, round 112); 6 (done, round 113); 10 (done, round 114); 2 (done, round 115); 12 (done, round 116); 16 (done, round 117); 3 (done, round 118); 1 (done, round 119); 17 (done, round 120); 5 (done, round 121); 4 (done, round 122); 11 (done, round 123); 13 (done, round 124); 14 (done, round 125). Eighth pass, same rule and order (severe count, then bugs in the seventh pass; ties by section number): 7 (done, round 126); 9 (done, round 127); 10 (done, round 128); 6 (done, round 129); 4 (done, round 130); 15 (done, round 131); 17 (done, round 132); 1 (done, round 133); 5 (done, round 134); 12 (done, round 135); 14 (done, round 136); 2 (done, round 137); 8 (done, round 138); 16 (done, round 139); 3 (done, round 140); 11 (done, round 141); 13 (done, round 142). Ninth pass, same rule and order (severe count, then bugs in the eighth pass; ties by section number): 8 (done, round 143); 15 (done, round 144); 14 (done, round 145); 3 (done, round 146); 10 (done, round 147); 5 (done, round 148); 13 (done, round 149); 1 (done, round 150); 7 (done, round 151); 12 (done, round 152); 2 (done, round 153); 11 (done, round 154); 17 (done, round 155); 4 (done, round 156); 9 (done, round 157); 16 (done, round 158); 6 (done, round 159). Tenth pass, same rule and order (severe count, then bugs in the ninth pass; ties by section number): 7 (done, round 160), 12 (done, round 161), 4 (done, round 162), 14 (done, round 163), 15 (done, round 164), 10 (done, round 165), 13 (done, round 166), 5 (done, round 167), 2 (done, round 168), 6 (done, round 169), 1 (done, round 170), 3 (done, round 171), 8 (done, round 172), 9 (done, round 173), 11 (done, round 174: clean), 16 (done, round 175), 17 (done, round 176). Eleventh pass, same rule and order (severe count, then bugs in the tenth pass; ties by section number; 11 is clean): 4 (done, round 177), 5 (done, round 178), 14 (done, round 179: clean), 12 (done, round 180), 7 (done, round 181), 16 (done, round 182), 10 (done, round 183), 15 (done, round 184), 17 (done, round 185), 3 (done, round 186), 2 (done, round 187), 8 (done, round 188), 9 (done, round 189), 1 (done, round 190), 6 (done, round 191), 13 (done, round 192). Twelfth pass, same rule and order (severe count, then bugs in the eleventh pass; ties by section number; 11 and 14 are clean): 13 (done, round 193), 7 (done, round 194), 8 (done, round 195), 5 (done, round 196), 4 (done, round 197), 2 (done, round 198), 9 (done, round 199), 1 (done, round 200), 3 (done, round 201), 12 (done, round 202), 16 (done, round 203), 17 (done, round 204), 6 (done, round 205), 10 (done, round 206), 15 (done, round 207). Thirteenth pass, same rule and order (severe count, then bugs in the twelfth pass; ties by section number; 6, 11, 14 and 17 are clean): 2 (done, round 208), 4 (done, round 209), 5 (done, round 210), 15 (done, round 211), 8 (done, round 212), 12 (done, round 213), 16 (done, round 214), 1 (done, round 215), 3 (done, round 216), 7 (done, round 217), 13 (done, round 218), 10 (done, round 219), 9 (done, round 220). Fourteenth pass, same rule and order (severe count, then bugs in the thirteenth pass; ties by section number; 1, 3, 6, 11, 14 and 17 are clean): 15 (done, round 221), 7 (done, round 222), 8 (done, round 223), 5 (done, round 224), 10 (done, round 225), 12 (done, round 226), 16 (done, round 227), 2 (done, round 228), 4 (done, round 229), 9 (done, round 230), 13 (done, round 231), 9 (done, round 232), 4 (done, round 233), 13 (done, round 234), 9 (done, round 235), 4 (done, round 236), 9 (done, round 237: clean), 4 (done, round 238), 12 (done, round 239), 8 (done, round 240), 2 (done, round 241), 7 (done, round 242), 16 (done, round 243), 15 (done, round 244), 5 (done, round 245), 4 (done, round 246), 12 (done, round 247), 8 (done, round 248), 2 (done, round 249), 16 (done, round 250), 15 (done, round 251), 5 (done, round 252), 4 (done, round 253), 12 (done, round 254, now clean), 8 (done, round 255), 2 (done, round 256), 16 (done, round 257), 15 (done, round 258), 5 (done, round 259), 4 (done, round 260), 8 (done, round 261, clean), 2 (done, round 262), 16 (done, round 263), 15 (done, round 264), 5 (done, round 265), 4 (done, round 266), 2 (done, round 267), 16 (done, round 268), 15 (done, round 269), 5 (done, round 270), 4 (done, round 271); sixteenth pass of the re-queued sections, worst first: 5 (done, round 272), 15 (done, round 273), 4 (done, round 274, clean), 5 (done, round 275), 15 (done, round 276), 5 (done, round 277), 15 (done, round 278), 5 (done, round 279, clean), 15 (done, round 280, clean): every section is clean. Confirmation pass, every section once more (the reviews have sharpened since the sections cleaned long ago were last read), the sections longest since their last review first: 11 (last round 174), 14, 17, 6, 1, 3, 10, 13, 9, 7, 12, 8, 16, 2, 4, 5, 15: 11 (done, round 281, clean); 14 (round 282, re-queue; round 283, re-queue; round 284, its fixes; round 285, re-queue; round 286, re-queue; round 287, re-queue; round 288, re-queue; round 289, clean); 17 (done, round 290, clean); 6 (done, round 291, clean); 1 (round 292, re-queue); 1 (round 293, clean); 3 (done, round 294, clean); 10 (round 295, re-queue); 10 (round 296, re-queue); 10 (round 297, re-queue); 10 (round 298, re-queue); 10 (round 299, re-queue); 10 (done, round 300, clean); 13 (round 301, re-queue); 13 (round 302, re-queue); 13 (round 303, re-queue); 13 (round 304, re-queue); 13 (done, round 305, clean); 9 (done, round 306, clean); 7 (round 307, re-queue); 7 (round 308, re-queue); 7 (round 309, re-queue); 7 (round 310, re-queue); 7 (round 311, re-queue); 7 (round 312, re-queue); 7 (round 313, re-queue); 7 (round 314, re-queue); 7 (round 315, re-queue); 7 (done, round 316, clean); 12 (done, round 317, clean); 8 (round 318, re-queue); 8 (round 319, re-queue); 8 (round 320, re-queue); 8 (round 321, re-queue); 8 (round 322, re-queue); **next: 8** (round 46 was a cross-section round on flaky-test root
 causes; its fixes are counted in the totals of 3, 10 and 15. Round 47 was the incomplete beta/gamma differential
 harness; its 4 fixes are counted in section 3.)
 
@@ -392,11 +392,120 @@ version. From round 57 versions are date-based, `YYYY.M.D.N` (see CLAUDE.md, "Gi
 | v2026.12.8.6 | 319 | IO, twentieth pass | 4 | (see tag) |
 | v2026.12.8.7 | 320 | IO, twenty-first pass | 9 | (see tag) |
 | v2026.12.8.8 | 321 | IO, twenty-second pass | 4 | (see tag) |
+| v2026.12.8.9 | 322 | IO, twenty-third pass | 8 | (see tag) |
 
 ## Round log
 
 <!-- One entry per round: date, section, findings raised / confirmed bugs / docs-or-hardening / rejected, the
      severe ones in a line each, and whether the section is re-queued. -->
+### Round 322: IO, twenty-third pass (v2026.12.8.9)
+
+The correctness reviewer confirmed three bugs, all on .NET Framework, and the robustness reviewer two in ZipUtils.
+Fixing the link one found the same flaw on .NET 8 in four places, two of them outside the section (SettingsStore in
+section 7, the WinForms SaveCsv in section 17). They are counted here, as cross-section fixes are: 8 in all. None is
+severe, but the count is 3 or more, so section 8 re-queues.
+
+The tests are in `IOReview322Tests` (6) and `WinFormsReview322Tests` (1). All fail on the released code, run by name
+under a time limit: the link, zip and SaveCsv tests on .NET 8, and the copy, long-path, link and zip tests on .NET
+Framework 4.8 against the netstandard2.0 build.
+- The copy test copies 8 random trees with read-only files (and random times) into fresh and existing destinations,
+  with and without PreserveTimestamps, and checks contents, the kept ReadOnly flag and the times.
+- The long-path test builds 4 trees 7 to 10 folders deep with names of 25 to 49 characters (past 300 characters), and
+  checks EnumerateFiles, Summarize, a path with a doubled separator, Copy, Delete and TempDirectory's cleanup.
+- The AtomicFile test writes through 10 file links to missing targets (absolute, relative, rooted on the drive, and a
+  link to a link), checks the target, the kept link and the backup on a second write, and that a loop fails naming it.
+- The JsonFile and SettingsStore test saves through 6 links to a missing target rooted on the drive.
+- The SaveCsv test saves through a link to a missing target in the same three forms.
+- These three tests move the current directory to another fixed drive while they run, where there is one: a target
+  rooted on the drive is on the link's drive, and a path resolved against the current directory is only caught when
+  that is elsewhere.
+- The Unicode Path test builds 16 zips byte by byte, each with a name stored as UTF-8 without the flag, as an ASCII
+  stand-in, with a stale field (a wrong CRC, or version 2), or with the flag set beside a different field. It checks
+  ListEntries, ReadEntryBytes and ExtractToDirectory, then the same after AddOrReplaceEntry rewrites the zip.
+- The self-extractor test writes 8 programs of 64 to 6,000 random bytes, each with a zip after it (half with a
+  code-page name, which takes the in-memory rewrite on .NET 8). It makes 3 updates and checks that the program is
+  kept once, the first entry starts right after it, and every entry still reads.
+
+Mutants that still compile were caught:
+- on .NET 8:
+  - each of the four link resolutions trusting ResolveLinkTarget again;
+  - each copy of the chain walk without its drive-root step;
+  - the Unicode Path field's CRC check, its version check and the flag check each dropped;
+  - the field not looked up at all;
+  - the streamed rewrite's refusal of such names dropped;
+  - the program not put back, put back when a stub was already kept, or put back without moving the entry offsets or
+    the central directory's offset;
+  - a plain zip taken for a self-extractor;
+- on .NET Framework 4.8:
+  - the read-only flag not lifted for the time, or not put back;
+  - the copy's temp name used without the exact form;
+  - the long-path test dropped in DirectoryUtils and in TempFile;
+  - a doubled separator not noticed;
+  - the broken link falling back to the link itself;
+  - the stored target's `\??\` prefix kept;
+  - the relative flag inverted;
+  - the drive-root step dropped;
+  - a loop returning the link instead of throwing;
+  - the program not put back;
+  - the Unicode Path field not looked up.
+
+Not tested: a link whose stored target is `\??\UNC\...`, since a link to a share needs one. The prefix is stripped the
+way .NET 8 strips it.
+
+- **DirectoryUtils.Copy failed on every read-only source file on .NET Framework (correctness reviewer):** File.Copy keeps
+  ReadOnly on the copy, and .NET Framework sets a file's time through a handle opened for writing, so setting the time
+  threw UnauthorizedAccessException, into a fresh destination or over one. The flag is now lifted for the time and put
+  back.
+- **Nothing from 260 characters was reachable on .NET Framework (correctness reviewer):** without the `\\?\` form,
+  TempDirectory left the tree behind, EnumerateFiles and Summarize came back short, Copy failed and Delete threw "The
+  directory is not empty". DirectoryUtils and TempDirectory now use the exact form from 248 characters on
+  netstandard2.0, unless the path has a doubled separator, which Path.GetFullPath removes and the exact form would
+  keep. The copy's temp name is exact too: it is longer than most names, so it could pass the limit where the target
+  did not (found while fixing).
+- **AtomicFile failed on a file link to a missing target on .NET Framework (correctness reviewer):** it could not open
+  through the link, fell back to the link itself, and File.Replace refused it: "does not support the current operation
+  on symbolic links". .NET 8 writes through and keeps the link. The netstandard2.0 build now reads each link's stored
+  target (FSCTL_GET_REPARSE_POINT) and follows the chain, up to 63 steps. A loop fails with "cannot be resolved: it
+  loops", where the message blamed "this application".
+- **On .NET 8, AtomicFile and JsonFile wrote to the wrong place through a link to a missing target rooted on the drive
+  (found while fixing):** ResolveLinkTarget(true) is right when the final target exists, because it opens it, but for a
+  missing one it joined a target like `\dir\file` onto the link's folder. AtomicFile failed, and JsonFile.Save made that
+  folder tree under the link's folder and wrote the file there. Both now trust ResolveLinkTarget only for a target that
+  exists and otherwise walk the chain, resolving a drive-rooted target on the link's own drive.
+- **SettingsStore.Save had the same flaw (section 7, found while fixing):** fixed the same way, with its own copy of
+  the walk.
+- **DataGridViewExtensions.SaveCsv had the same flaw (section 17, found while fixing):** it failed with
+  DirectoryNotFoundException. Fixed the same way.
+- **ZipUtils ignored Info-ZIP's Unicode Path field (robustness reviewer, a regression from round 321):** a name stored
+  without the UTF-8 flag beside a 0x7075 field read in code page 437, so `é.txt` became `├⌐.txt`: extracted under that
+  name, and ReadEntryBytes("é.txt") returned null. unzip and Python read the field. It is now used as they use it: only
+  with the flag clear, version 1, a CRC that matches the stored name, and valid UTF-8. The streamed rewrite would write
+  the stored name and drop the field, so such an archive takes the in-memory rewrite, which keeps it.
+- **AddOrReplaceEntry dropped a self-extractor's program (robustness reviewer):** both rewrites write a fresh archive,
+  so the data before the first entry was lost and a 4,205-byte self-extractor became a 198-byte zip. The program is
+  now put back in front, and every offset in the new central directory moves past it. A result that would need zip64
+  is refused before the original is touched.
+
+Plausible, not counted (logged as R322-1):
+- DirectoryUtils.Copy with IfNewer on a FAT or SMB destination, whose coarse times may make every run copy again.
+- TempFile's extension limit counts UTF-16 units, where ext4 limits a name to 255 UTF-8 bytes (Unix only).
+- A tar file entry `x` followed by a folder entry `x/` gives a bare IOException naming nothing.
+- Tar archives keep no time for non-empty folders.
+- A UTF-8 name stored without the flag and without a 0x7075 field reads as code page 437 (Python agrees; .NET does
+  not). This is a design call.
+- A self-extractor made by `cat`, with offsets not adjusted, fails in .NET's ZipArchive (loudly).
+- ExtractToDirectory on 65,540 empty entries did not finish within 60 seconds at one core.
+
+Checked clean: CsvBinder round trips on net8.0 and .NET Framework 4.8 (TimeSpan, decimal, double and float extremes,
+DateTime and DateTimeOffset at both ends in every kind, odd chars, flags enums, 200,000 random bit patterns, every hour
+of 2026 through the DST changes); DirectoryUtils.Copy on net8.0 with read-only and hidden sources; a zip64 central
+directory with a code-page name (65,540 entries).
+
+Not covered: the round 320 FileWatcher fixes, TarUtils with hostile headers, TempFile and TempDirectory races, and the
+open suspects one by one.
+
+Gates: the full verify, the overflow-checked build and the IO tests on .NET Framework 4.8 were green.
+
 ### Round 321: IO, twenty-second pass (v2026.12.8.8)
 
 Two fresh reviewers (correctness, robustness) each confirmed one bug, and fixing the zip one found two more: 4 in all.

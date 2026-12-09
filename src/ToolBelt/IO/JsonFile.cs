@@ -109,7 +109,26 @@ namespace ToolBelt.IO
         {
             var info = new FileInfo(full);
             if (info.LinkTarget is null) return full;
-            return info.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? full;
+            if (info.ResolveLinkTarget(returnFinalTarget: true) is { Exists: true } final) return final.FullName;
+            return LinkChain(full);
+        }
+
+        // A link chain followed step by step. ResolveLinkTarget finds an existing final target by opening it, but for a
+        // missing one it joined a target rooted on the drive ("\dir\file") onto the link's folder, so the write went to a
+        // path under that folder (made there, or failing as not found).
+        private static string LinkChain(string full)
+        {
+            string path = full;
+            for (int step = 0; step <= 63; step++)
+            {
+                string? target = new FileInfo(path).LinkTarget;
+                if (target is null) return path;
+                string directory = Path.GetDirectoryName(path)!;
+                if (Path.DirectorySeparatorChar == '\\' && target.Length > 0 && (target[0] == '\\' || target[0] == '/') && !(target.Length > 1 && (target[1] == '\\' || target[1] == '/')))
+                    target = Path.GetPathRoot(directory)!.TrimEnd('\\', '/') + target;   // rooted on the link's own drive
+                path = Path.GetFullPath(Path.Combine(directory, target));
+            }
+            throw new IOException($"The link '{full}' cannot be resolved: it loops, or passes 63 steps.");
         }
 
         /// <summary>Serializes and writes atomically (temp file in the same directory, then rename), creating the directory if needed.

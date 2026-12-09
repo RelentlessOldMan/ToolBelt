@@ -10,8 +10,8 @@ namespace ToolBelt.IO
     /// into place, so a crash mid-write cannot leave a truncated file. Optionally keeps the previous
     /// contents as a <c>.bak</c> backup. Prevents the classic corrupted-configuration-on-crash failure.
     /// <see cref="WriteAllText"/> writes the encoding's preamble (byte order mark) like <see cref="File.WriteAllText(string, string, Encoding)"/>;
-    /// the default UTF-8 encoding has none. A path that is a symbolic link to a file is written through to its final target
-    /// (with any backup beside that), keeping the link.
+    /// the default UTF-8 encoding has none. A path that is a symbolic link to a file is written through to its final target (created
+    /// if it is missing, with any backup beside it), keeping the link.
     /// </summary>
     public static class AtomicFile
     {
@@ -96,6 +96,29 @@ namespace ToolBelt.IO
             }
         }
 
+        // A link chain followed step by step, reading each link's own target, up to ResolveLinkTarget's 63 steps. A link to
+        // a missing file could not be opened through on .NET Framework, so the rename hit the link and failed with "does not
+        // support the current operation on symbolic links"; and .NET 8's ResolveLinkTarget joined a missing target rooted on
+        // the drive ("\dir\file") onto the link's folder, so the write went to a path under that folder.
+        private static string LinkChain(string full)
+        {
+            string path = full;
+            for (int step = 0; step <= 63; step++)
+            {
+                FileAttributes attributes;
+                try { attributes = File.GetAttributes(path); }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { return path; }   // missing: the final target
+                if ((attributes & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != FileAttributes.ReparsePoint) return path;
+                string? target = ReadLink(path);
+                if (target is null) return path;   // not a symbolic link, or unreadable: written as before
+                string directory = Path.GetDirectoryName(path)!;
+                if (target.Length > 0 && (target[0] == '\\' || target[0] == '/') && !(target.Length > 1 && (target[1] == '\\' || target[1] == '/')))
+                    target = Path.GetPathRoot(directory)!.TrimEnd('\\', '/') + target;   // rooted on the link's own drive
+                path = Path.GetFullPath(Path.Combine(directory, target));
+            }
+            throw new IOException($"The link '{full}' cannot be resolved: it loops, or passes 63 steps.");
+        }
+
         // File.Replace onto a file symbolic link failed ("does not support the current operation on symbolic links"), so
         // nothing could be written to a linked file; the write goes to the link's final target, as File.WriteAllText's does.
 #if NET6_0_OR_GREATER
@@ -103,8 +126,12 @@ namespace ToolBelt.IO
         {
             var info = new FileInfo(full);
             if (info.LinkTarget is null) return full;
-            return info.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? full;
+            // ResolveLinkTarget is trusted only for a target that exists (see LinkChain).
+            if (info.ResolveLinkTarget(returnFinalTarget: true) is { Exists: true } final) return final.FullName;
+            return LinkChain(full);
         }
+
+        private static string? ReadLink(string path) => new FileInfo(path).LinkTarget;
 #else
         // Without ResolveLinkTarget the target is read from a handle opened through the link (Windows only; elsewhere the
         // rename replaces the link as before).
@@ -125,8 +152,33 @@ namespace ToolBelt.IO
                     return name.ToString();   // in the \\?\ form, which the file APIs take as is
                 }
             }
-            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { return full; }   // a broken link: as before
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { return LinkChain(full); }
         }
+
+        // A symbolic link's target as stored (relative to the link's folder when the link is relative), or null.
+        private static string? ReadLink(string path)
+        {
+            const uint OpenReparsePoint = 0x00200000, BackupSemantics = 0x02000000, GetReparsePoint = 0x000900A8, SymbolicLinkTag = 0xA000000C;
+            using (Microsoft.Win32.SafeHandles.SafeFileHandle handle = CreateFile(path, 0, 7, IntPtr.Zero, 3, OpenReparsePoint | BackupSemantics, IntPtr.Zero))
+            {
+                if (handle.IsInvalid) return null;
+                var buffer = new byte[16 * 1024];
+                if (!DeviceIoControl(handle, GetReparsePoint, IntPtr.Zero, 0, buffer, buffer.Length, out int returned, IntPtr.Zero) || returned < 20) return null;
+                if (BitConverter.ToUInt32(buffer, 0) != SymbolicLinkTag) return null;
+                int offset = BitConverter.ToUInt16(buffer, 8), length = BitConverter.ToUInt16(buffer, 10);
+                if (20 + offset + length > returned) return null;
+                string name = Encoding.Unicode.GetString(buffer, 20 + offset, length);
+                if ((BitConverter.ToUInt32(buffer, 16) & 1) != 0) return name;   // relative
+                if (name.StartsWith(@"\??\UNC\", StringComparison.Ordinal)) return @"\\" + name.Substring(8);
+                return name.StartsWith(@"\??\", StringComparison.Ordinal) ? name.Substring(4) : name;
+            }
+        }
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+        private static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool DeviceIoControl(Microsoft.Win32.SafeHandles.SafeFileHandle device, uint code, IntPtr input, int inputSize, byte[] output, int outputSize, out int returned, IntPtr overlapped);
 
         [System.Runtime.InteropServices.DllImport("kernel32.dll", EntryPoint = "GetFinalPathNameByHandleW", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
         private static extern int GetFinalPathNameByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle file, StringBuilder path, int capacity, int flags);

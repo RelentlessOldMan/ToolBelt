@@ -167,6 +167,24 @@ namespace ToolBelt.WinForms
             return sw.ToString();
         }
 
+        // A link chain followed step by step. ResolveLinkTarget finds an existing final target by opening it, but for a
+        // missing one it joined a target rooted on the drive ("\dir\file") onto the link's folder, so the write went to a
+        // path under that folder (made there, or failing as not found).
+        private static string LinkChain(string full)
+        {
+            string path = full;
+            for (int step = 0; step <= 63; step++)
+            {
+                string? target = new FileInfo(path).LinkTarget;
+                if (target is null) return path;
+                string directory = Path.GetDirectoryName(path)!;
+                if (Path.DirectorySeparatorChar == '\\' && target.Length > 0 && (target[0] == '\\' || target[0] == '/') && !(target.Length > 1 && (target[1] == '\\' || target[1] == '/')))
+                    target = Path.GetPathRoot(directory)!.TrimEnd('\\', '/') + target;   // rooted on the link's own drive
+                path = Path.GetFullPath(Path.Combine(directory, target));
+            }
+            throw new IOException($"The link '{full}' cannot be resolved: it loops, or passes 63 steps.");
+        }
+
         /// <summary>
         /// Saves the grid as CSV (see <see cref="ToCsv(DataGridView, TextWriter, bool, bool, char, bool)"/>); UTF-8 with a
         /// byte-order mark by default, so Excel detects the encoding. The file is written beside the target and moved over
@@ -192,8 +210,8 @@ namespace ToolBelt.WinForms
             // A symbolic link was replaced by a plain file and the file it named kept the old data: the move goes over the
             // link's final target instead.
             var info = new FileInfo(full);
-            if (info.LinkTarget is not null && info.ResolveLinkTarget(returnFinalTarget: true) is FileSystemInfo target)
-                full = target.FullName;
+            if (info.LinkTarget is not null)
+                full = info.ResolveLinkTarget(returnFinalTarget: true) is { Exists: true } target ? target.FullName : LinkChain(full);
             // The temp file sits beside the target; its name is shortened when the target's plus the 13-character suffix
             // would pass the 255-character file-name limit (an IOException for names a direct write handles).
             string suffix = "." + Guid.NewGuid().ToString("N").Substring(0, 8) + ".tmp";
