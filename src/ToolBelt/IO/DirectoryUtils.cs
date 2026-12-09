@@ -749,7 +749,8 @@ namespace ToolBelt.IO
                     char last = path[i - 1];
                     bool dots = (len == 1 && last == '.') || (len == 2 && last == '.' && path[i - 2] == '.');
                     if (dots) return false;   // left to Path.GetFullPath, which resolves it
-                    if (last == '.' || last == ' ') found = true;
+                    // .NET Framework also drops a trailing U+0085 or U+00A0: Prune deleted "app.log" for "app.log\u00A0".
+                    if (last == '.' || last == ' ' || last == '\u0085' || last == '\u00A0') found = true;
                 }
                 else if (i < path.Length) empty = true;   // a doubled separator, which the exact form keeps as an empty name
                 start = i + 1;

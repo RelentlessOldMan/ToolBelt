@@ -410,7 +410,7 @@ src/
     IO/
       AtomicFile.cs         crash-safe write (temp + swap, optional .bak backup)
       ByteSize.cs           human-readable byte sizes (format + parse, binary/decimal)
-      CsvBinder.cs          map string rows <-> typed objects by header (invariant round-trip: dates, Guid, TimeSpan, enums, nullables, -0; exact case first)
+      CsvBinder.cs          map string rows <-> typed objects by header (invariant round-trip: dates, Guid, TimeSpan, enums, nullables, -0, Uri as given; exact case first)
       CsvLine.cs            RFC 4180 CSV line parse + format (an unterminated quote throws)
       CsvDialect.cs         delimiter/decimal/header presets (Excel European, tab, pipe) + Detect sniffing
       FileRetention.cs      prune by count/age/total size (+ dry run), numbered rotation, timestamped names
@@ -419,7 +419,7 @@ src/
       FixedWidth.cs         fixed column-width record parse + format
       HexDump.cs            classic offset/hex/ascii hex dump
       LineReader.cs         enumerate lines with byte offsets (mixed line endings; ASCII-compatible encodings, UTF-8 BOM skipped; line-length cap)
-      SafeFileName.cs       sanitize a string into a filename safe on every OS (Windows rules everywhere; capped in UTF-8 bytes)
+      SafeFileName.cs       sanitize a string into a filename safe on every OS (Windows rules everywhere, and the trailing U+0085 and U+00A0 .NET Framework drops; capped in UTF-8 bytes)
       StreamUtils.cs        copy-with-progress (+ cancellation) / read-exactly (memory grows with the data)
       StreamWrappers.cs     CountingStream (bytes read/written) and TeeStream (duplicate reads or writes); closed after Dispose even when leaving the inner open
       TempFile.cs           disposable temp file & directory scopes (extension checked; iterative delete, any depth; links lose only the link)
@@ -956,6 +956,7 @@ tests/
       IOReview321Tests.cs    (twenty-second pass: zip names in code page 437 listed, read, extracted and replaced exactly, a short central directory, CopyWithProgress buffer limit)
       IOReview322Tests.cs    (twenty-third pass: read-only and long-path copies on .NET Framework, writes through links to missing targets, the zip Unicode Path field, self-extractors kept)
       IOReview323Tests.cs    (twenty-fourth pass: case-only renames, a new file at a pending rename's source, events before the restart rescan, Flush checks the disk, TempFile's limit message, JsonLines Unicode-space lines)
+      IOReview324Tests.cs    (twenty-fifth pass: names ending in U+0085 or U+00A0 on .NET Framework in SafeFileName, Prune, Copy, the manifest, zip and TempDirectory; Uri escapes in CsvBinder)
       CoverageGapTests.cs   (behaviour behind coverage holes found by a coverlet run)
     Numerics/
       AngleTests.cs

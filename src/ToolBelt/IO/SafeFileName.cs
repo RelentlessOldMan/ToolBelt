@@ -9,7 +9,8 @@ namespace ToolBelt.IO
     /// <summary>
     /// Turns an arbitrary string into a filename that is safe across platforms: control characters and
     /// <c>" * / : &lt; &gt; ? \ |</c> are replaced on every OS (so a name made on Linux still works on Windows),
-    /// trailing dots and spaces (which Windows strips) are trimmed, Windows reserved device names (CON, PRN,
+    /// trailing dots and spaces (which Windows strips) are trimmed, and so are trailing U+0085 and U+00A0 (which .NET
+    /// Framework strips), Windows reserved device names (CON, PRN,
     /// AUX, NUL, COM0-9, LPT0-9 and their superscript-digit forms, CONIN$, CONOUT$, also with an extension or
     /// trailing spaces before it) are escaped, and the result is capped at <c>maxLength</c> UTF-8 bytes (the Unix
     /// limit, which also keeps it within Windows' limit in characters) without splitting a surrogate pair. An unpaired
@@ -27,6 +28,8 @@ namespace ToolBelt.IO
             "LPT\u00B9", "LPT\u00B2", "LPT\u00B3",
         };
 
+        private static readonly char[] Trimmed = { ' ', '.', '\u0085', '\u00A0' };
+
         // The Windows set, which is a superset of every other platform's (Unix forbids only '/' and NUL).
         private static bool IsInvalid(char c) => c < 32 || "\"*/:<>?\\|".IndexOf(c) >= 0;
 
@@ -43,7 +46,7 @@ namespace ToolBelt.IO
                 bytes += size;
                 cut += pair ? 2 : 1;
             }
-            return cut == s.Length ? s : s.Substring(0, cut).TrimEnd(' ', '.');
+            return cut == s.Length ? s : s.Substring(0, cut).TrimEnd(Trimmed);
         }
 
         public static string MakeSafe(string name, char replacement = '_', int maxLength = 255)
@@ -66,8 +69,9 @@ namespace ToolBelt.IO
                 sb.Append(IsInvalid(c) || char.IsSurrogate(c) ? replacement : c);   // a lone surrogate was kept
             }
 
-            // Windows trims trailing dots and spaces.
-            string result = sb.ToString().TrimEnd(' ', '.');
+            // Windows trims trailing dots and spaces, and .NET Framework's path handling also U+0085 and U+00A0: there "..\u0085"
+            // named the parent folder and "CONOUT$\u00A0" the console.
+            string result = sb.ToString().TrimEnd(Trimmed);
 
             // Cap length BEFORE the reserved-name check, so truncation cannot afterwards expose a
             // reserved stem (e.g. "CONsole" capped to 3 would otherwise become the device name "CON").

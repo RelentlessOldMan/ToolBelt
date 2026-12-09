@@ -919,10 +919,16 @@ namespace ToolBelt.IO
         private static bool IsBadWindowsName(string part)
         {
             if (part.Length > 0 && part != "." && part != ".." && (part[part.Length - 1] == '.' || part[part.Length - 1] == ' ')) return true;
+            if (DropsTrailing && part.Length > 0 && (part[part.Length - 1] == '\u0085' || part[part.Length - 1] == '\u00A0')) return true;
             foreach (char c in part)
                 if (c < ' ' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*') return true;
             return false;
         }
+
+        // .NET Framework's path handling also drops a trailing U+0085 or U+00A0 (GetFullPath did, so "a\u00A0" was written as
+        // "a", another entry's file, and "CON\u00A0" as the device); .NET 8 keeps them, so they are refused only where dropped.
+        private static readonly bool DropsTrailing =
+            Path.DirectorySeparatorChar == '\\' && Path.GetFullPath("C:\\a\u00A0").Length == 4;
 
         private static bool IsDeviceName(string part)
         {
@@ -1046,7 +1052,8 @@ namespace ToolBelt.IO
                     char last = path[i - 1];
                     bool dots = (len == 1 && last == '.') || (len == 2 && last == '.' && path[i - 2] == '.');
                     if (dots) return false;   // left to Path.GetFullPath, which resolves it
-                    if (last == '.' || last == ' ') found = true;
+                    // .NET Framework also drops a trailing U+0085 or U+00A0: Prune deleted "app.log" for "app.log\u00A0".
+                    if (last == '.' || last == ' ' || last == '\u0085' || last == '\u00A0') found = true;
                 }
                 start = i + 1;
             }

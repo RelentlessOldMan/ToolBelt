@@ -103,6 +103,8 @@ namespace ToolBelt.IO
             TimeSpan t => t.ToString("c", CultureInfo.InvariantCulture),
             double d => FormatDouble(d),
             float f => FormatSingle(f),
+            // As given: ToString unescapes, so "http://x/a%20" was written with a trailing space and read back as "http://x/a".
+            Uri u => u.OriginalString,
             _ => Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty,
         };
 
