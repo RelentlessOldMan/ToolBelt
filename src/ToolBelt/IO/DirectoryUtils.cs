@@ -185,7 +185,7 @@ namespace ToolBelt.IO
                             {
                                 OverwritePolicy.Skip => false,
                                 OverwritePolicy.Fail => throw new IOException($"Destination file '{to}' already exists."),
-                                OverwritePolicy.IfNewer => File.GetLastWriteTimeUtc(Exact(file)) > File.GetLastWriteTimeUtc(Exact(to)),
+                                OverwritePolicy.IfNewer => LastWriteThrough(Exact(file)) > File.GetLastWriteTimeUtc(Exact(to)),
                                 OverwritePolicy.Overwrite => true,
                                 // An undefined policy is checked up front; never treat an unknown value as "replace".
                                 _ => throw new InvalidOperationException("Unknown overwrite policy."),
@@ -212,7 +212,7 @@ namespace ToolBelt.IO
             {
                 File.Copy(file, temp, overwrite: false);
                 // File.Copy keeps the source's last-write time on Windows, so a fresh one must be set explicitly.
-                File.SetLastWriteTimeUtc(temp, preserveTimestamps ? File.GetLastWriteTimeUtc(file) : DateTime.UtcNow);
+                File.SetLastWriteTimeUtc(temp, preserveTimestamps ? LastWriteThrough(file) : DateTime.UtcNow);
                 // netstandard2.0 deleted the target and then moved, so a failed move lost both copies.
                 if (replace) MoveOver(temp, to);
                 else File.Move(temp, to);
@@ -618,7 +618,28 @@ namespace ToolBelt.IO
             catch (Exception ex) when (IsIoError(ex)) { return false; }
         }
 
+        // A file's last-write time, read through a file link to its target, as Copy treats a file link as that file. The
+        // link's own time was read, so IfNewer never saw the target change and PreserveTimestamps gave the copy the link's time.
+        private static DateTime LastWriteThrough(string file)
+        {
+            if (IsLink(file))
+            {
+#if NET6_0_OR_GREATER
+                FileSystemInfo? final = new FileInfo(file).ResolveLinkTarget(returnFinalTarget: true);
+                if (final != null) return final.LastWriteTimeUtc;
+#else
+                if (Path.DirectorySeparatorChar == '\\')
+                    using (var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                        if (GetFileTime(stream.SafeFileHandle, IntPtr.Zero, IntPtr.Zero, out long write)) return DateTime.FromFileTimeUtc(write);
+#endif
+            }
+            return File.GetLastWriteTimeUtc(file);
+        }
+
 #if !NET6_0_OR_GREATER
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetFileTime(Microsoft.Win32.SafeHandles.SafeFileHandle file, IntPtr creation, IntPtr access, out long write);
+
         // Without LinkTarget the reparse tag is read from the folder's directory entry, as the BCL does: only a symbolic
         // link or a junction is a link. Every reparse point was taken for one, so a cloud-file placeholder folder (a
         // OneDrive folder, say) was skipped by Copy and Walk on .NET Framework.

@@ -263,7 +263,7 @@ namespace ToolBelt.IO
         {
             if (path is null) throw new ArgumentNullException(nameof(path));
             if (records is null) throw new ArgumentNullException(nameof(records));
-            using var writer = new StreamWriter(path, append, new UTF8Encoding(false));
+            using var writer = append ? OpenForAppend(path) : new StreamWriter(path, false, new UTF8Encoding(false));
             foreach (var r in records) Write(writer, r, options);
         }
 
@@ -274,8 +274,32 @@ namespace ToolBelt.IO
             if (record is null && Nullable.GetUnderlyingType(typeof(T)) is null) throw new ArgumentNullException(nameof(record));   // before the file is made
             var line = new StringWriter();
             Write(line, record, options);   // a record that serializes to null is refused before the file is made too
-            using var writer = new StreamWriter(path, append: true, new UTF8Encoding(false));
+            using var writer = OpenForAppend(path);
             writer.Write(line.ToString());
+        }
+
+        // A last line without its newline ran into the appended record ("{...}{...}"), and Read then failed on that line, so
+        // both records were lost; the missing '\n' is written first. A file that can be appended to but not read is
+        // appended to as before.
+        private static StreamWriter OpenForAppend(string path)
+        {
+            FileStream stream;
+            try { stream = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read); }
+            catch (UnauthorizedAccessException) { return new StreamWriter(path, append: true, new UTF8Encoding(false)); }
+            try
+            {
+                if (stream.Length > 0)
+                {
+                    stream.Seek(-1, SeekOrigin.End);
+                    if (stream.ReadByte() != '\n') stream.WriteByte((byte)'\n');
+                }
+                return new StreamWriter(stream, new UTF8Encoding(false));
+            }
+            catch
+            {
+                stream.Dispose();
+                throw;
+            }
         }
     }
 }

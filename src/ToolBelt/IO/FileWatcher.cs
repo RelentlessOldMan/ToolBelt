@@ -695,6 +695,10 @@ namespace ToolBelt.IO
                     }
                     // Neither a known file nor a pending one: an empty directory (or a filtered-out file) went away.
                     if (kind == FileChangeKind.Deleted && _snapshot != null && !_snapshot.Contains(path) && !_coalescer.IsPending(path)) return;
+                    // A change to a path that is gone: its Deleted (or its folder's rescan) reports what happened. A folder's Changed
+                    // handled after the folder was deleted failed the Directory.Exists test above, so "Changed <folder>" was
+                    // reported for a folder, and a path that no longer existed.
+                    if (kind == FileChangeKind.Changed && !File.Exists(DirectoryUtils.Exact(path))) return;
                     _coalescer.Add(new FileChange(kind, path, oldPath), DateTime.UtcNow);
                 }
             }

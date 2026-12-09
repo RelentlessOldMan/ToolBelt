@@ -265,6 +265,11 @@ namespace ToolBelt.IO
                 return reader.GetNextEntry();
             }
             catch (EndOfStreamException ex) { throw new InvalidDataException("The archive is truncated.", ex); }
+            // A PAX mtime before year 1 or after 9999 threw ArgumentOutOfRangeException ('ticks') from TarReader, and one past
+            // Int64 ticks (1e12 seconds) OverflowException, where every other kind of damage is InvalidDataException. (One
+            // that does not parse, "nan" or "1e300", is ignored by TarReader for the header's time, as GNU tar does.)
+            catch (Exception ex) when (ex is ArgumentOutOfRangeException || ex is OverflowException)
+            { throw new InvalidDataException("The archive holds an entry time out of range.", ex); }
         }
 
         // Files, directories and links: the entries ExtractToDirectory acts on (or refuses). Everything else is skipped.
