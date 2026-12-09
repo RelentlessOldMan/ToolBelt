@@ -103,13 +103,23 @@ namespace ToolBelt.IO
                 throw new ArgumentException("The value serializes to JSON null, which reading refuses.", name);
         }
 
-        /// <summary>Serializes and writes atomically (temp file in the same directory, then rename), creating the directory if needed.</summary>
+        // A file link is written through to its final target, as File.WriteAllText does. The move replaced the link with a
+        // plain file, so the link was lost and its target kept the old data.
+        private static string FinalTarget(string full)
+        {
+            var info = new FileInfo(full);
+            if (info.LinkTarget is null) return full;
+            return info.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? full;
+        }
+
+        /// <summary>Serializes and writes atomically (temp file in the same directory, then rename), creating the directory if needed.
+        /// A path that is a symbolic link to a file is written through to its final target, keeping the link.</summary>
         public static void Save<T>(string path, T value, bool indented = true, JsonSerializerOptions? options = null)
         {
             if (path is null) throw new ArgumentNullException(nameof(path));
             // Load refuses 'null' (but for a Nullable<T>), so a saved null could not be loaded back.
             if (value is null && Nullable.GetUnderlyingType(typeof(T)) is null) throw new ArgumentNullException(nameof(value));
-            string full = Path.GetFullPath(path);
+            string full = FinalTarget(Path.GetFullPath(path));
             string dir = Path.GetDirectoryName(full)!;
             Directory.CreateDirectory(dir);
             // A short temp name: appending to a long file name would push it past the 255-character limit.

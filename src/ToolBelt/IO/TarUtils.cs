@@ -14,7 +14,10 @@ namespace ToolBelt.IO
     /// extraction rejects entries that would escape the destination (<c>../</c>, absolute paths, or a junction or symbolic
     /// link already inside it) and never creates symbolic or hard links (which can point outside it): a link entry is an
     /// error, or is skipped with <c>skipLinks</c>. Sparse files (GNU's old 'S' type and its PAX forms) are rejected rather than silently dropped. Gzip is chosen by extension (<c>.tar.gz</c>,
-    /// <c>.tgz</c>) or by the <c>gzip</c> argument. Entries are written in PAX format with forward-slash names.
+    /// <c>.tgz</c>) or by the <c>gzip</c> argument. Entries are written in PAX format with forward-slash names. Reading
+    /// goes through <see cref="System.Formats.Tar.TarReader"/>, which on .NET 8 cannot read GNU base-256 numbers (GNU tar
+    /// writes them for a uid or gid above 2,097,151, a time before 1970 or a file of 8 GiB or more): such an archive is
+    /// refused whole with <see cref="InvalidDataException"/>. .NET 9 and later read it.
     /// </summary>
     public static class TarUtils
     {
@@ -270,6 +273,9 @@ namespace ToolBelt.IO
             // that does not parse, "nan" or "1e300", is ignored by TarReader for the header's time, as GNU tar does.)
             catch (Exception ex) when (ex is ArgumentOutOfRangeException || ex is OverflowException)
             { throw new InvalidDataException("The archive holds an entry time out of range.", ex); }
+            // An old-GNU sparse ('S') entry: TarReader refuses the type itself with NotSupportedException, so the archive can be
+            // neither listed nor extracted past it. Refused as the other sparse forms are, with InvalidDataException.
+            catch (NotSupportedException ex) { throw new InvalidDataException("The archive holds an entry type that is not supported (an old GNU sparse file).", ex); }
         }
 
         // Files, directories and links: the entries ExtractToDirectory acts on (or refuses). Everything else is skipped.

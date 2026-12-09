@@ -178,6 +178,14 @@ namespace ToolBelt.IO
 
         internal bool IsPending(string path) => _pending.ContainsKey(path);
 
+        // Each pending path and whether its change says the file is there now (every kind but Deleted).
+        internal List<KeyValuePair<string, bool>> PendingPresence()
+        {
+            var list = new List<KeyValuePair<string, bool>>(_pending.Count);
+            foreach (var kv in _pending) list.Add(new KeyValuePair<string, bool>(kv.Key, kv.Value.Kind != FileChangeKind.Deleted));
+            return list;
+        }
+
         // The old names of pending renames: a rescan sees each as a deletion, which the rename already reports.
         internal HashSet<string> PendingRenameSources()
         {
@@ -626,6 +634,16 @@ namespace ToolBelt.IO
                         _coalescer.Add(c, now);
                         found++;
                     }
+                    // What is pending is checked against the disk too: a change still pending is in neither listing (the snapshot
+                    // follows only what was reported), so a file created then deleted while stopped, or in an overflow, was
+                    // still reported as Created, and one deleted then put back with the same size and time as Deleted.
+                    foreach (KeyValuePair<string, bool> p in _coalescer.PendingPresence())
+                    {
+                        bool exists = File.Exists(DirectoryUtils.Exact(p.Key));
+                        if (exists == p.Value) continue;
+                        _coalescer.Add(new FileChange(exists ? FileChangeKind.Created : FileChangeKind.Deleted, p.Key, null), now);
+                        found++;
+                    }
                     _snapshot = fresh;
                     return found;
                 }
@@ -695,10 +713,12 @@ namespace ToolBelt.IO
                     }
                     // Neither a known file nor a pending one: an empty directory (or a filtered-out file) went away.
                     if (kind == FileChangeKind.Deleted && _snapshot != null && !_snapshot.Contains(path) && !_coalescer.IsPending(path)) return;
-                    // A change to a path that is gone: its Deleted (or its folder's rescan) reports what happened. A folder's Changed
-                    // handled after the folder was deleted failed the Directory.Exists test above, so "Changed <folder>" was
-                    // reported for a folder, and a path that no longer existed.
-                    if (kind == FileChangeKind.Changed && !File.Exists(DirectoryUtils.Exact(path))) return;
+                    // A change to a path that is gone and neither a known file nor pending: a folder's Changed handled after the
+                    // folder was deleted failed the Directory.Exists test above, so "Changed <folder>" was reported for a folder
+                    // that was gone. A known file's change is kept even when the file is already gone: an edit then a rename is
+                    // handled after the rename, and dropping it lost the edit ("Renamed a -> b" without "Changed b").
+                    if (kind == FileChangeKind.Changed && _snapshot != null && !_snapshot.Contains(path) && !_coalescer.IsPending(path)
+                        && !File.Exists(DirectoryUtils.Exact(path))) return;
                     _coalescer.Add(new FileChange(kind, path, oldPath), DateTime.UtcNow);
                 }
             }

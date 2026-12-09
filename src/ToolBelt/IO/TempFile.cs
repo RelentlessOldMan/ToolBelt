@@ -9,7 +9,7 @@ namespace ToolBelt.IO
     /// A uniquely named temporary file that is deleted when the scope is disposed. Use with
     /// <c>using</c> so the file is cleaned up even on exceptions. Deletion is best-effort — a file that
     /// cannot be removed (e.g. still open elsewhere) does not throw from <see cref="Dispose"/>. The extension may not
-    /// hold a path separator, ':' or another character a file name cannot have.
+    /// hold a path separator, ':' or another character a file name cannot have, and is at most 214 characters.
     /// </summary>
     public sealed class TempFile : IDisposable
     {
@@ -21,7 +21,14 @@ namespace ToolBelt.IO
                 System.IO.Path.GetTempPath(),
                 "toolbelt-" + Guid.NewGuid().ToString("N") + NormalizeExtension(extension));
             // Create the (empty) file so it exists immediately, matching GetTempFileName semantics.
-            using (File.Create(path)) { }
+            try { using (File.Create(path)) { } }
+            // On .NET Framework a path of 260 characters or more fails (DirectoryNotFoundException, though the folder is
+            // there) even when the name is within its 255.
+            catch (Exception ex) when ((ex is PathTooLongException || ex is DirectoryNotFoundException) && !string.IsNullOrEmpty(extension)
+                                       && path.Length >= 260 && Directory.Exists(System.IO.Path.GetDirectoryName(path)))
+            {
+                throw new ArgumentException($"The extension makes the temporary file's path {path.Length} characters, longer than this runtime allows.", nameof(extension), ex);
+            }
             Path = path;
         }
 
@@ -49,8 +56,14 @@ namespace ToolBelt.IO
             char last = extension[extension.Length - 1];
             if (System.IO.Path.DirectorySeparatorChar == '\\' && (last == '.' || last == ' '))
                 throw new ArgumentException($"'{extension}' ends in a dot or space, which Windows drops from a file name.", nameof(extension));
-            return extension.StartsWith(".", StringComparison.Ordinal) ? extension : "." + extension;
+            string normalized = extension.StartsWith(".", StringComparison.Ordinal) ? extension : "." + extension;
+            // A name longer than a file system allows threw IOException ("syntax is incorrect") from the create.
+            if (Prefix + normalized.Length > 255)
+                throw new ArgumentException($"The extension is {normalized.Length} characters; a temporary file name allows at most {255 - Prefix}.", nameof(extension));
+            return normalized;
         }
+
+        private const int Prefix = 41;   // "toolbelt-" and 32 hex digits
 
         internal static void TryDelete(string path)
         {

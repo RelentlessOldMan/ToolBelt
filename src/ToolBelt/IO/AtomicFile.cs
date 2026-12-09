@@ -10,7 +10,8 @@ namespace ToolBelt.IO
     /// into place, so a crash mid-write cannot leave a truncated file. Optionally keeps the previous
     /// contents as a <c>.bak</c> backup. Prevents the classic corrupted-configuration-on-crash failure.
     /// <see cref="WriteAllText"/> writes the encoding's preamble (byte order mark) like <see cref="File.WriteAllText(string, string, Encoding)"/>;
-    /// the default UTF-8 encoding has none.
+    /// the default UTF-8 encoding has none. A path that is a symbolic link to a file is written through to its final target
+    /// (with any backup beside that), keeping the link.
     /// </summary>
     public static class AtomicFile
     {
@@ -41,7 +42,7 @@ namespace ToolBelt.IO
             if (path is null) throw new ArgumentNullException(nameof(path));
             if (bytes is null) throw new ArgumentNullException(nameof(bytes));
 
-            string fullPath = Path.GetFullPath(path);
+            string fullPath = FinalTarget(Path.GetFullPath(path));
             // The replace failed with "Unable to remove the file to be replaced", which names neither the backup nor the length.
             if (backup)
             {
@@ -94,5 +95,41 @@ namespace ToolBelt.IO
                 throw;
             }
         }
+
+        // File.Replace onto a file symbolic link failed ("does not support the current operation on symbolic links"), so
+        // nothing could be written to a linked file; the write goes to the link's final target, as File.WriteAllText's does.
+#if NET6_0_OR_GREATER
+        private static string FinalTarget(string full)
+        {
+            var info = new FileInfo(full);
+            if (info.LinkTarget is null) return full;
+            return info.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? full;
+        }
+#else
+        // Without ResolveLinkTarget the target is read from a handle opened through the link (Windows only; elsewhere the
+        // rename replaces the link as before).
+        private static string FinalTarget(string full)
+        {
+            if (Path.DirectorySeparatorChar != '\\') return full;
+            FileAttributes attributes;
+            try { attributes = File.GetAttributes(full); }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { return full; }
+            if ((attributes & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != FileAttributes.ReparsePoint) return full;
+            try
+            {
+                using (var stream = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    var name = new StringBuilder(1024);
+                    int length = GetFinalPathNameByHandle(stream.SafeFileHandle, name, name.Capacity, 0);
+                    if (length <= 0 || length >= name.Capacity) return full;
+                    return name.ToString();   // in the \\?\ form, which the file APIs take as is
+                }
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { return full; }   // a broken link: as before
+        }
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", EntryPoint = "GetFinalPathNameByHandleW", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+        private static extern int GetFinalPathNameByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle file, StringBuilder path, int capacity, int flags);
+#endif
     }
 }
