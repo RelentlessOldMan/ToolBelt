@@ -34,6 +34,8 @@ namespace ToolBelt.IO
 
         /// <exception cref="PathTooLongException"><paramref name="backup"/> is set and the name with <c>.bak</c> added passes
         /// the 255-character name limit. Nothing is written.</exception>
+        /// <exception cref="IOException"><paramref name="backup"/> is set and, on Windows, the existing <c>.bak</c> file is
+        /// read-only. Nothing is written.</exception>
         public static void WriteAllBytes(string path, byte[] bytes, bool backup = false)
         {
             if (path is null) throw new ArgumentNullException(nameof(path));
@@ -47,6 +49,11 @@ namespace ToolBelt.IO
                 int length = Path.DirectorySeparatorChar == '\\' ? name.Length : Encoding.UTF8.GetByteCount(name);
                 if (length > 255)
                     throw new PathTooLongException($"The backup name '{name}' is longer than the 255-character limit for a file name.");
+                // A read-only backup failed the replace with the same message, naming the (writable) target. Windows only:
+                // elsewhere the flag is the owner's write bit, which does not stop a rename over the file.
+                string backupPath = fullPath + ".bak";
+                if (Path.DirectorySeparatorChar == '\\' && File.Exists(backupPath) && (File.GetAttributes(backupPath) & FileAttributes.ReadOnly) != 0)
+                    throw new IOException($"The backup file '{backupPath}' is read-only, so it cannot be replaced. Nothing is written.");
             }
             string directory = Path.GetDirectoryName(fullPath) ?? ".";
             // A short temp name: appending to a long file name would push it past the 255-character limit.

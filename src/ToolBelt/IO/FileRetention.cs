@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text;
 
 namespace ToolBelt.IO
 {
@@ -347,7 +348,8 @@ namespace ToolBelt.IO
 
         /// <summary>
         /// <c>prefix_yyyyMMdd_HHmmss[_fff].ext</c> — names that sort chronologically. If the name is taken in
-        /// <paramref name="directory"/> (when given), a <c>_2</c>, <c>_3</c> … suffix is added.
+        /// <paramref name="directory"/> (when given), a <c>_2</c> … <c>_9</c> suffix is added, then <c>_9_10</c> … <c>_9_99</c>,
+        /// then <c>_9_99_100</c> …, so the names still sort in the order they were made.
         /// </summary>
         public static string TimestampedName(string prefix, string extension, DateTime time, bool milliseconds = false, string? directory = null)
         {
@@ -358,8 +360,18 @@ namespace ToolBelt.IO
             string name = stem + ext;
             if (directory != null)
                 for (int n = 2; File.Exists(Path.Combine(directory, name)) || Directory.Exists(Path.Combine(directory, name)); n++)
-                    name = stem + "_" + n.ToString(CultureInfo.InvariantCulture) + ext;
+                    name = stem + Suffix(n) + ext;
             return name;
+        }
+
+        // "_10" sorted before "_2", so a burst of ten names in one second came out of order. Each longer run of digits is
+        // led by the last number of every shorter one ("_9_10", "_9_99_100"), which keeps ordinal order numeric.
+        private static string Suffix(int n)
+        {
+            string digits = n.ToString(CultureInfo.InvariantCulture);
+            var sb = new StringBuilder();
+            for (int d = 1; d < digits.Length; d++) sb.Append('_').Append('9', d);
+            return sb.Append('_').Append(digits).ToString();
         }
     }
 }

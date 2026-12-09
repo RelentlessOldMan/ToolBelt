@@ -157,7 +157,7 @@ namespace ToolBelt.IO
                 string temp = Path.Combine(Path.GetDirectoryName(target)!, ".zip-" + Guid.NewGuid().ToString("N") + ".tmp");
                 try
                 {
-                    using (Stream entryStream = entry.Open())
+                    using (Stream entryStream = Checked(entry))
                     using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                     {
                         var buffer = new byte[81920];
@@ -292,8 +292,11 @@ namespace ToolBelt.IO
                         copy.Comment = e.Comment;
                         if (e.FullName.EndsWith("/", StringComparison.Ordinal) && e.Length == 0) continue;
                         Stream source;
-                        try { source = e.Open(); }
+                        try { source = Checked(e); }
                         catch (Exception ex) when (ex is NotSupportedException || ex is InvalidDataException) { return false; }
+                        // A damaged entry was copied under a fresh CRC, so the damage could no longer be seen. Checked
+                        // throws InvalidDataException at its end, and the caller falls back to update mode, which keeps the
+                        // entry's bytes (and its CRC) as they are.
                         using (source)
                         using (Stream target = copy.Open())
                             source.CopyTo(target);
@@ -541,7 +544,7 @@ namespace ToolBelt.IO
             if (entry is null) return null;
             if (entry.Length > cap)
                 throw new InvalidDataException($"Zip entry '{entryName}' is {entry.Length} bytes, over the {cap}-byte limit.");
-            using Stream entryStream = entry.Open();
+            using Stream entryStream = Checked(entry);
             // Not pre-sized from entry.Length: the header is the archive's claim, and a 10-byte entry claiming 256 MB
             // allocated 256 MB. The stream grows with what actually inflates.
             using var ms = new MemoryStream((int)Math.Min(entry.Length, 81920));
@@ -566,6 +569,85 @@ namespace ToolBelt.IO
                 ?? throw new FileNotFoundException($"Entry not found in archive: {entryName}");
             using var reader = new StreamReader(new MemoryStream(bytes), encoding ?? Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
             return reader.ReadToEnd();
+        }
+
+        // An entry's data, checked at its end against the CRC-32 and size the archive records: ZipArchive checks neither on
+        // .NET 8 or .NET Framework, so a damaged entry extracted as good (replacing a good file with overwrite) and one that
+        // inflated short was written short.
+        private static Stream Checked(ZipArchiveEntry entry) => new CheckedEntryStream(entry.Open(), entry.FullName, entry.Length, RecordedCrc(entry));
+
+        private static uint? RecordedCrc(ZipArchiveEntry entry)
+        {
+#if NETSTANDARD2_0
+            // Crc32 is not in netstandard2.0's surface: .NET Core has the property, .NET Framework only the field.
+            Type type = typeof(ZipArchiveEntry);
+            object? value = type.GetProperty("Crc32")?.GetValue(entry)
+                ?? type.GetField("_crc32", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)?.GetValue(entry);
+            return value is uint crc ? crc : (uint?)null;
+#else
+            return entry.Crc32;
+#endif
+        }
+
+        private sealed class CheckedEntryStream : Stream
+        {
+            private static readonly uint[] Table = MakeTable();
+            private readonly Stream _inner;
+            private readonly string _name;
+            private readonly long _length;
+            private readonly uint? _crc;
+            private long _read;
+            private uint _running = 0xFFFFFFFF;
+            private bool _checked;
+
+            public CheckedEntryStream(Stream inner, string name, long length, uint? crc)
+            {
+                _inner = inner; _name = name; _length = length; _crc = crc;
+            }
+
+            private static uint[] MakeTable()
+            {
+                var table = new uint[256];
+                for (uint n = 0; n < 256; n++)
+                {
+                    uint c = n;
+                    for (int k = 0; k < 8; k++) c = (c & 1) != 0 ? 0xEDB88320 ^ (c >> 1) : c >> 1;
+                    table[n] = c;
+                }
+                return table;
+            }
+
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                int n = _inner.Read(buffer, offset, count);
+                for (int i = 0; i < n; i++) _running = Table[(_running ^ buffer[offset + i]) & 0xFF] ^ (_running >> 8);
+                _read += n;
+                if (n == 0 && !_checked)
+                {
+                    _checked = true;
+                    if (_read != _length)
+                        throw new InvalidDataException($"Zip entry '{_name}' holds {_read} bytes, but the archive records {_length}.");
+                    if (_crc is uint crc && (_running ^ 0xFFFFFFFF) != crc)
+                        throw new InvalidDataException($"Zip entry '{_name}' is damaged: its CRC-32 does not match its data.");
+                }
+                return n;
+            }
+
+            public override bool CanRead => true;
+            public override bool CanSeek => false;
+            public override bool CanWrite => false;
+            public override long Length => throw new NotSupportedException();
+            public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+            public override void Flush() { }
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing) _inner.Dispose();
+                base.Dispose(disposing);
+            }
         }
 
         // .NET Framework's ZipArchive passes each name it reads through its path checks, so an archive with an entry named
