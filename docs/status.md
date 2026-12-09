@@ -95,7 +95,10 @@ Written as rules a future session can apply.
   tolerance helper the same way.
 - Timing-sensitive tests (pause/race, job objects) flake under load. Widen margins or remove the race; don't retry.
   A "not quadratic" check of single-threaded work times the process's processor time, not the wall clock, which a busy
-  machine stretches (SignalReview241 and WindowsReview276 failed that way at round 318).
+  machine stretches (SignalReview241 and WindowsReview276 failed that way at round 318, ConcurrencyReview114's two
+  task-race checks at round 323; work spread over pool threads counts too, all threads' time adding up). A child
+  process that must exit before a timeout gets seconds of room: under load, cmd took more than 2 s to run three
+  commands.
 - When a fix rewrites an algorithm (streaming instead of buffering, a new clipper), run the whole suite before
   writing up: old guard tests catch what the rewrite gave up. Streaming PNG decode into a pre-allocated image broke
   the "tiny file claiming a huge image" guard, and only the full verify showed it.

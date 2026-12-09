@@ -254,26 +254,33 @@ namespace ToolBelt.Tests.Threading
 
         public void Race_ManyFailingAttemptsTakeLinearTime()
         {
-            // A WhenAny over every pending attempt per round: 40000 failing attempts took 11 s.
+            // A WhenAny over every pending attempt per round: 40000 failing attempts took 11 s. Timed in processor time: on a
+            // busy machine the wall clock passed 4 s with the fix in place (7.7 s).
             const int n = 40000;
             var attempts = Enumerable.Range(0, n).Select(i => (Func<CancellationToken, Task<int>>)(async ct =>
             {
                 await Task.Yield();
                 throw new InvalidOperationException(i.ToString());
             })).ToList();
-            var sw = Stopwatch.StartNew();
+            using var process = System.Diagnostics.Process.GetCurrentProcess();
+            TimeSpan Cpu() { process.Refresh(); return process.TotalProcessorTime; }
+            TimeSpan start = Cpu();
             var ex = Check.Throws<AggregateException>(() => TaskRace.FirstSuccessful(attempts).GetAwaiter().GetResult());
             Check.Equal(n, ex.InnerExceptions.Count);
             var ex2 = Check.Throws<AggregateException>(() => TaskRace.FirstMatching(attempts, _ => true).GetAwaiter().GetResult());
             Check.Equal(n, ex2.InnerExceptions.Count);
-            Check.True(sw.Elapsed < TimeSpan.FromSeconds(4), $"{sw.Elapsed.TotalSeconds:F1} s for two races of {n}");
+            double cpu = (Cpu() - start).TotalSeconds;
+            Check.True(cpu < 4, $"{cpu:F2} s of processor time for two races of {n}");
         }
 
         public void Hedged_ManyAttemptsTakeLinearTime()
         {
-            // Every tick copied the running list into a new WhenAny: 8000 hedges took 3.9 s.
+            // Every tick copied the running list into a new WhenAny: 8000 hedges took 3.9 s. Timed in processor time: on a busy
+            // machine the wall clock passed 4 s with the fix in place (12.7 s).
             const int n = 20000;
-            var sw = Stopwatch.StartNew();
+            using var process = System.Diagnostics.Process.GetCurrentProcess();
+            TimeSpan Cpu() { process.Refresh(); return process.TotalProcessorTime; }
+            TimeSpan start = Cpu();
             int result = TaskRace.Hedged<int>(async (i, ct) =>
             {
                 if (i == n - 1) return i;
@@ -281,7 +288,8 @@ namespace ToolBelt.Tests.Threading
                 return -1;
             }, TimeSpan.Zero, n).GetAwaiter().GetResult();
             Check.Equal(n - 1, result);
-            Check.True(sw.Elapsed < TimeSpan.FromSeconds(4), $"{sw.Elapsed.TotalSeconds:F1} s for {n} hedges");
+            double cpu = (Cpu() - start).TotalSeconds;
+            Check.True(cpu < 4, $"{cpu:F2} s of processor time for {n} hedges");
         }
 
         public void Race_ResultsFollowCompletionOrder()

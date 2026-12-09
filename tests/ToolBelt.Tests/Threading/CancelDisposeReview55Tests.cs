@@ -273,8 +273,9 @@ namespace ToolBelt.Tests.Threading
         public void ProcessRunner_GrandchildHoldsThePipes_KeepsTheChildsExitCode()
         {
             if (!Windows) return;
-            var options = new ProcessRunOptions { Timeout = TimeSpan.FromSeconds(2) };
-            ProcessResult r = ProcessRunner.Run("cmd.exe", "/c \"start /b ping -n 5 127.0.0.1 >nul & echo parent-done & exit 3\"", options);
+            // The child must exit within the timeout: on a busy machine cmd took more than 2 s, was killed, and rightly got -1.
+            var options = new ProcessRunOptions { Timeout = TimeSpan.FromSeconds(6) };
+            ProcessResult r = ProcessRunner.Run("cmd.exe", "/c \"start /b ping -n 20 127.0.0.1 >nul & echo parent-done & exit 3\"", options);
             Check.True(r.TimedOut, "the output wait still timed out");
             Check.Equal(3, r.ExitCode);   // was -1: the child had exited on its own
             Check.True(r.StandardOutput.Contains("parent-done"));
