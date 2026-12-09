@@ -205,9 +205,13 @@ namespace ToolBelt.Tests.IO
         // The \\?\ form, which reaches a name ending in a dot or space that the plain form normalises away.
         private static string X(string path) => @"\\?\" + path;
 
-        // The snapshot's per-event members are internal.
+        // The snapshot's per-event members are internal; optional parameters after the path take their defaults.
         private static bool Snap(DirectorySnapshot snap, string member, string path)
-            => typeof(DirectorySnapshot).GetMethod(member, BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(snap, new object[] { path }) is true;
+        {
+            MethodInfo m = typeof(DirectorySnapshot).GetMethod(member, BindingFlags.NonPublic | BindingFlags.Instance)!;
+            object?[] args = m.GetParameters().Select((p, i) => i == 0 ? path : p.DefaultValue).ToArray();
+            return m.Invoke(snap, args) is true;
+        }
 
         public void DirectorySnapshot_KnowsANameEndingInADotByItsListedPath()
         {

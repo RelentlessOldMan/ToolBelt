@@ -47,6 +47,8 @@ namespace ToolBelt.IO
         private readonly Dictionary<string, Entry> _pending;
         private readonly StringComparer _comparer;
         private long _sequence;
+        private string? _heldDelete;   // a Deleted not yet applied (see Add)
+        private DateTime _heldAt;
 
         /// <param name="ignoreCase">Treat paths case-insensitively (default: true on Windows).</param>
         public FileChangeCoalescer(bool? ignoreCase = null)
@@ -56,12 +58,29 @@ namespace ToolBelt.IO
         }
 
         /// <summary>The number of files with pending changes.</summary>
-        public int PendingCount => _pending.Count;
+        public int PendingCount { get { ApplyHeld(); return _pending.Count; } }
 
         /// <summary>Records a raw event observed at <paramref name="now"/>.</summary>
         public void Add(FileChange change, DateTime now)
         {
             if (change is null) throw new ArgumentNullException(nameof(change));
+            // Windows raises a case-only rename as "Deleted a" and then "Renamed a -> A". Applied alone, the Deleted ended
+            // what was pending at a ("R c->a; D a; R a->A" reported c gone and then a rename from a, which a consumer no
+            // longer had), so a Deleted waits for the next event, and is dropped if that is the rest of the pair.
+            if (_heldDelete != null)
+            {
+                string held = _heldDelete;
+                if (change.Kind == FileChangeKind.Renamed && string.Equals(change.OldFullPath, held, StringComparison.Ordinal)
+                    && !string.Equals(change.FullPath, held, StringComparison.Ordinal) && _comparer.Equals(change.FullPath, held))
+                    _heldDelete = null;
+                else ApplyHeld();
+            }
+            if (change.Kind == FileChangeKind.Deleted && _comparer == StringComparer.OrdinalIgnoreCase)
+            {
+                _heldDelete = change.FullPath;
+                _heldAt = now;
+                return;
+            }
             switch (change.Kind)
             {
                 case FileChangeKind.Created: OnCreated(change.FullPath, now); break;
@@ -82,6 +101,15 @@ namespace ToolBelt.IO
         /// </summary>
         public IReadOnlyList<FileChange> TakeQuiet(DateTime now, TimeSpan quiet, Func<FileChange, bool>? isReady = null)
         {
+            // A held Deleted waits for its pair only while nothing is due: a change taken without it ("C x; D x" released
+            // as Created x) could be one the deletion ends.
+            if (_heldDelete != null)
+            {
+                bool anyDue = now - _heldAt >= quiet;
+                foreach (var kv in _pending)
+                    if (anyDue || now - kv.Value.LastActivity >= quiet) { anyDue = true; break; }
+                if (anyDue) ApplyHeld();
+            }
             var due = new List<KeyValuePair<string, Entry>>();
             foreach (var kv in _pending)
                 if (now - kv.Value.LastActivity >= quiet) due.Add(kv);
@@ -91,7 +119,7 @@ namespace ToolBelt.IO
             var ready = new bool[due.Count];
             for (int i = 0; i < due.Count; i++)
             {
-                changes[i] = due[i].Value.ToChange(due[i].Key);
+                changes[i] = due[i].Value.ToChange(due[i].Value.Path);   // as spelt last: a key keeps its first spelling
                 ready[i] = isReady == null || isReady(changes[i]);
             }
             for (int i = 0; i < due.Count; i++)
@@ -176,19 +204,30 @@ namespace ToolBelt.IO
         /// <summary>Removes and returns everything pending, in replay order (see <see cref="TakeQuiet"/>).</summary>
         public IReadOnlyList<FileChange> TakeAll() => TakeQuiet(DateTime.MaxValue, TimeSpan.Zero);
 
-        internal bool IsPending(string path) => _pending.ContainsKey(path);
+        // Applies a held Deleted first (it can end what is pending): the watcher asks only for an event that applies it anyway.
+        internal bool IsPending(string path) { ApplyHeld(); return _pending.ContainsKey(path); }
+
+        private void ApplyHeld()
+        {
+            if (_heldDelete is null) return;
+            string held = _heldDelete;
+            _heldDelete = null;
+            OnDeleted(held, _heldAt);
+        }
 
         // Each pending path and whether its change says the file is there now (every kind but Deleted).
         internal List<KeyValuePair<string, bool>> PendingPresence()
         {
+            ApplyHeld();
             var list = new List<KeyValuePair<string, bool>>(_pending.Count);
-            foreach (var kv in _pending) list.Add(new KeyValuePair<string, bool>(kv.Key, kv.Value.Kind != FileChangeKind.Deleted));
+            foreach (Entry e in _pending.Values) list.Add(new KeyValuePair<string, bool>(e.Path, e.Kind != FileChangeKind.Deleted));
             return list;
         }
 
         // Whether a pending rename moves a file away from the path.
         internal bool IsRenameSource(string path)
         {
+            ApplyHeld();
             foreach (Entry e in _pending.Values)
                 if (e.Kind == FileChangeKind.Renamed && _comparer.Equals(e.OldPath, path)) return true;
             return false;
@@ -197,6 +236,7 @@ namespace ToolBelt.IO
         // The old names of pending renames: a rescan sees each as a deletion, which the rename already reports.
         internal HashSet<string> PendingRenameSources()
         {
+            ApplyHeld();
             var sources = new HashSet<string>(_comparer);
             foreach (Entry e in _pending.Values)
                 if (e.Kind == FileChangeKind.Renamed) sources.Add(e.OldPath!);
@@ -209,7 +249,11 @@ namespace ToolBelt.IO
         {
             if (_pending.TryGetValue(path, out Entry? e))
             {
-                if (e.Kind == FileChangeKind.Deleted) { e.Kind = FileChangeKind.Changed; e.Fresh = true; } // deleted and recreated: replaced
+                if (e.Kind == FileChangeKind.Deleted)
+                {
+                    if (SpeltAs(e, path)) { e.Kind = FileChangeKind.Changed; e.Fresh = true; } // deleted and recreated: replaced
+                    else e = Respell(e.Path, e, path, now);
+                }
                 e.LastActivity = now;
             }
             else Put(path, new Entry(FileChangeKind.Created, null, now, ++_sequence));
@@ -219,7 +263,11 @@ namespace ToolBelt.IO
         {
             if (_pending.TryGetValue(path, out Entry? e))
             {
-                if (e.Kind == FileChangeKind.Deleted) { e.Kind = FileChangeKind.Changed; e.Fresh = true; }
+                if (e.Kind == FileChangeKind.Deleted)
+                {
+                    if (SpeltAs(e, path)) { e.Kind = FileChangeKind.Changed; e.Fresh = true; }
+                    else e = Respell(e.Path, e, path, now);
+                }
                 else if (e.Kind == FileChangeKind.Renamed) e.Modified = true;   // "R a->c; M c" said only that it moved
                 e.LastActivity = now;
             }
@@ -242,15 +290,8 @@ namespace ToolBelt.IO
                     // The original file (known by its old name) is gone; report that name as deleted.
                     _pending.Remove(path);
                     // The file the rename replaced here is gone too: "D a; R c->a; D a" reported only c.
-                    if (e.Replaced) Put(path, new Entry(FileChangeKind.Deleted, null, now, e.Order) { FirstSeen = e.FirstSeen });
-                    string old = e.OldPath!;
-                    if (_pending.TryGetValue(old, out Entry? atOld))
-                    {
-                        // Another file holds the old name now (created there, or renamed onto it), and stays reported as such.
-                        if (atOld.Kind == FileChangeKind.Created) { atOld.Kind = FileChangeKind.Changed; atOld.Fresh = true; atOld.LastActivity = now; }
-                        else if (atOld.Kind == FileChangeKind.Renamed) atOld.Replaced = true; // the original there is gone
-                    }
-                    else Put(old, new Entry(FileChangeKind.Deleted, null, now, e.Order) { FirstSeen = e.FirstSeen });
+                    if (e.Replaced) Put(e.Path, new Entry(FileChangeKind.Deleted, null, now, e.Order) { FirstSeen = e.FirstSeen });
+                    ReportGone(e.OldPath!, e, now);
                     break;
                 default:
                     e.Kind = FileChangeKind.Deleted;
@@ -261,22 +302,41 @@ namespace ToolBelt.IO
 
         private void OnRenamed(string oldPath, string newPath, DateTime now)
         {
+            // Where names compare ignoring case, a rename to another spelling of the same name keeps its entry's key.
+            bool caseOnly = _comparer.Equals(oldPath, newPath);
             Entry result;
+            bool vacated = false;
+            string? gone = null;   // a moved file's original name, reported gone when the original it lands on is respelt
             if (_pending.TryGetValue(oldPath, out Entry? prior))
             {
                 _pending.Remove(oldPath);
                 switch (prior.Kind)
                 {
                     case FileChangeKind.Created:
-                    case FileChangeKind.Changed when prior.Fresh:
-                        // A file new in this batch moves as a creation; one that replaced the original leaves that gone.
                         result = new Entry(FileChangeKind.Created, null, now, prior.Order) { FirstSeen = prior.FirstSeen };
                         break;
+                    case FileChangeKind.Changed when prior.Fresh:
+                        // A file new in this batch moves as a creation; one that replaced the original leaves that gone. In
+                        // case only, the original's deletion and the creation share a key: "D a; C a; R a->A" was reported
+                        // as Created A alone, so the original is reported renamed to the new spelling, and changed.
+                        if (caseOnly) result = new Entry(FileChangeKind.Renamed, prior.Path, now, prior.Order) { FirstSeen = prior.FirstSeen, Modified = true };
+                        else { result = new Entry(FileChangeKind.Created, null, now, prior.Order) { FirstSeen = prior.FirstSeen }; vacated = true; }
+                        break;
                     case FileChangeKind.Renamed when _comparer.Equals(prior.OldPath, newPath):
-                        result = new Entry(FileChangeKind.Changed, null, now, prior.Order) { FirstSeen = prior.FirstSeen }; // renamed back
+                        // Renamed back: unchanged, or (in another case) renamed from the original's spelling.
+                        result = string.Equals(prior.OldPath, newPath, StringComparison.Ordinal)
+                            ? new Entry(FileChangeKind.Changed, null, now, prior.Order) { FirstSeen = prior.FirstSeen }
+                            : new Entry(FileChangeKind.Renamed, prior.OldPath, now, prior.Order) { FirstSeen = prior.FirstSeen, Modified = prior.Modified };
+                        vacated = prior.Replaced;
+                        break;
+                    case FileChangeKind.Renamed when caseOnly && prior.Replaced:
+                        // "R c->a" replaced the original a, then "R a->A": the original is respelt and changed, and c is gone.
+                        result = new Entry(FileChangeKind.Renamed, prior.Path, now, prior.Order) { FirstSeen = prior.FirstSeen, Modified = true };
+                        gone = prior.OldPath;
                         break;
                     case FileChangeKind.Renamed:
                         result = new Entry(FileChangeKind.Renamed, prior.OldPath, now, prior.Order) { FirstSeen = prior.FirstSeen, Modified = prior.Modified };
+                        vacated = prior.Replaced;
                         break;
                     default:
                         // Changed (the original, edited) and then renamed: "M a; R a->c" lost the edit.
@@ -287,39 +347,77 @@ namespace ToolBelt.IO
             else result = new Entry(FileChangeKind.Renamed, oldPath, now, ++_sequence);
             // A file renamed away from where it replaced one leaves that one reported gone ("D a; R c->a; R a->b").
             // So does a file new in this batch renamed away from the name it replaced ("D b; C b; R b->a" reported "Renamed b -> a").
-            bool vacated = prior != null && ((prior.Kind == FileChangeKind.Renamed && prior.Replaced) || (prior.Kind == FileChangeKind.Changed && prior.Fresh));
 
             if (_pending.TryGetValue(newPath, out Entry? atNew))
             {
                 // A rename onto a file there before the batch (pending as deleted or changed, or replaced by an earlier
                 // rename) replaces it: that is left to the rename to say while the file stays, and reported when it goes.
-                if (atNew.Kind == FileChangeKind.Deleted || atNew.Kind == FileChangeKind.Changed
-                    || (atNew.Kind == FileChangeKind.Renamed && atNew.Replaced))
-                    result.Replaced = true;
+                bool held = atNew.Kind == FileChangeKind.Deleted || atNew.Kind == FileChangeKind.Changed
+                    || (atNew.Kind == FileChangeKind.Renamed && atNew.Replaced);
+                if (held) result.Replaced = true;
                 // Something already pending at the destination is superseded by the file renamed onto it.
                 // A new file onto one there before the batch replaces it: changed, though not the original file.
                 if (result.Replaced && result.Kind == FileChangeKind.Created) { result.Kind = FileChangeKind.Changed; result.Fresh = true; }
                 if (atNew.FirstSeen < result.FirstSeen) result.FirstSeen = atNew.FirstSeen;
                 _pending.Remove(newPath);
-                if (atNew.Kind == FileChangeKind.Renamed)
+                // The file renamed there earlier is overwritten: report it gone under its original name, as OnDeleted does.
+                if (atNew.Kind == FileChangeKind.Renamed) ReportGone(atNew.OldPath!, atNew, now);
+                // The file there before was known in another case ("D B; R a->b"): one key cannot hold its deletion beside
+                // the arrival, so it is reported renamed to the new spelling and changed, and the moved file's name gone.
+                if (held && !SpeltAs(atNew, newPath) && (result.Kind == FileChangeKind.Renamed || result.Fresh))
                 {
-                    // The file renamed there earlier is overwritten: report it gone under its original name, as OnDeleted does.
-                    string old = atNew.OldPath!;
-                    if (_pending.TryGetValue(old, out Entry? atOld))
-                    {
-                        // Another file holds the old name now (created there, or renamed onto it), and stays reported as such.
-                        if (atOld.Kind == FileChangeKind.Created) { atOld.Kind = FileChangeKind.Changed; atOld.Fresh = true; atOld.LastActivity = now; }
-                        else if (atOld.Kind == FileChangeKind.Renamed) atOld.Replaced = true; // the original there is gone
-                    }
-                    else Put(old, new Entry(FileChangeKind.Deleted, null, now, atNew.Order) { FirstSeen = atNew.FirstSeen });
+                    if (result.Kind == FileChangeKind.Renamed) gone = result.OldPath;
+                    result = new Entry(FileChangeKind.Renamed, atNew.Path, now, result.Order) { FirstSeen = result.FirstSeen, Modified = true };
                 }
             }
             Put(newPath, result);
-            if (vacated && !_pending.ContainsKey(oldPath))
-                Put(oldPath, new Entry(FileChangeKind.Deleted, null, now, prior!.Order) { FirstSeen = prior.FirstSeen });
+            if (gone != null) ReportGone(gone, result, now);
+            if (vacated && !_pending.ContainsKey(prior!.Path))
+                Put(prior.Path, new Entry(FileChangeKind.Deleted, null, now, prior.Order) { FirstSeen = prior.FirstSeen });
         }
 
-        private void Put(string path, Entry e) => _pending[path] = e;
+        // The original file known by `old` is gone: reported deleted, unless another file holds the name now, which stays
+        // reported as such (changed, as not the original; or a rename onto it that replaced it).
+        private void ReportGone(string old, Entry from, DateTime now)
+        {
+            if (!_pending.TryGetValue(old, out Entry? atOld))
+            {
+                Put(old, new Entry(FileChangeKind.Deleted, null, now, from.Order) { FirstSeen = from.FirstSeen });
+                return;
+            }
+            if (atOld.Kind != FileChangeKind.Created && atOld.Kind != FileChangeKind.Renamed) return;
+            if (!SpeltAs(atOld, old))
+            {
+                // Held in another case: the original is respelt, and a file renamed there has left its own name.
+                string? moved = atOld.Kind == FileChangeKind.Renamed ? atOld.OldPath : null;
+                Respell(old, atOld, atOld.Path, now);
+                // Not when the file there came from this very name: "D c; R a->c; M a; D a; R c->A" went round for ever (a
+                // stack overflow), as the original a came back as A over a pending deletion of a.
+                if (moved != null && !_comparer.Equals(moved, old)) ReportGone(moved, atOld, now);
+            }
+            else if (atOld.Kind == FileChangeKind.Created) { atOld.Kind = FileChangeKind.Changed; atOld.Fresh = true; atOld.LastActivity = now; }
+            else atOld.Replaced = true; // the original there is gone
+        }
+
+        // Where names compare ignoring case, one entry holds every spelling of a name: an original known as "a" replaced by
+        // a file "A" ("D a; C A") was reported as Changed a, and a consumer kept "a". It is reported as the original renamed
+        // to the new spelling, and changed.
+        private Entry Respell(string original, Entry at, string path, DateTime now)
+        {
+            _pending.Remove(at.Path);
+            var e = new Entry(FileChangeKind.Renamed, original, now, at.Order) { FirstSeen = at.FirstSeen, Modified = true };
+            Put(path, e);
+            return e;
+        }
+
+        private static bool SpeltAs(Entry e, string path) => string.Equals(e.Path, path, StringComparison.Ordinal);
+
+        // Records the entry under its spelling, which is what is reported (a dictionary keeps a key's first spelling).
+        private void Put(string path, Entry e)
+        {
+            e.Path = path;
+            _pending[path] = e;
+        }
 
         private sealed class Entry
         {
@@ -334,6 +432,7 @@ namespace ToolBelt.IO
 
             public FileChangeKind Kind;
             public string? OldPath;
+            public string Path = "";   // its key, as spelt
             public DateTime FirstSeen;
             public DateTime LastActivity;
             public readonly long Order;
@@ -448,13 +547,37 @@ namespace ToolBelt.IO
 
         internal bool Contains(string path) => _files.ContainsKey(Key(path));
 
-        internal void Record(string path)
+        // File.Exists (and FileInfo.Exists) ignores case where the file system does, so after a case-only rename cut in two
+        // by an overflow (only "Deleted file1.txt" came through) "file1.txt" read as present through "FILE1.txt": it was
+        // reported as Changed under the old spelling and kept in the snapshot under it, or merged with the rename into
+        // Created with no Deleted. A file counts only under the spelling its folder lists. Listings are kept in `listed`
+        // for one pass, as a burst checks many files in one folder.
+        internal static bool ExistsAsNamed(string path, Dictionary<string, HashSet<string>>? listed = null)
+        {
+            if (!File.Exists(DirectoryUtils.Exact(path))) return false;
+            string? dir = Path.GetDirectoryName(path);
+            if (dir is null) return true;
+            if (listed is null || !listed.TryGetValue(dir, out HashSet<string>? names))
+            {
+                names = new HashSet<string>(StringComparer.Ordinal);
+                try
+                {
+                    foreach (string f in System.IO.Directory.EnumerateFiles(DirectoryUtils.Exact(dir))) names.Add(Path.GetFileName(f));
+                }
+                catch (DirectoryNotFoundException) { return false; }   // gone with its folder
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { return true; }   // unlistable: as File.Exists said
+                if (listed != null) listed[dir] = names;
+            }
+            return names.Contains(Path.GetFileName(path));
+        }
+
+        internal void Record(string path, Dictionary<string, HashSet<string>>? listed = null)
         {
             try
             {
                 string key = Key(path);
                 var fi = new FileInfo(DirectoryUtils.Exact(key));
-                if (fi.Exists)
+                if (fi.Exists && ExistsAsNamed(key, listed))
                 {
                     if (!_files.ContainsKey(key)) CountAncestors(key, +1);
                     _files[key] = (fi.Length, fi.LastWriteTimeUtc);
@@ -645,6 +768,7 @@ namespace ToolBelt.IO
                     IReadOnlyList<FileChange> diff = _snapshot is null ? Array.Empty<FileChange>() : DirectorySnapshot.Diff(_snapshot, fresh);
                     DateTime now = DateTime.UtcNow;
                     HashSet<string> renamedAway = _coalescer.PendingRenameSources();
+                    var listed = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
                     int found = 0;
                     foreach (FileChange c in diff)
                     {
@@ -655,12 +779,12 @@ namespace ToolBelt.IO
                         // The listing was taken outside the lock: a file created (or deleted) and reported since then is in
                         // (or gone from) the snapshot already, and the stale listing read as the opposite change.
                         // Checked through the exact form: "pre." read as "pre", so a change to it was thrown away.
-                        if (c.Kind == FileChangeKind.Deleted && File.Exists(DirectoryUtils.Exact(c.FullPath))) { fresh.Record(c.FullPath); continue; }
-                        if (c.Kind == FileChangeKind.Created && !File.Exists(DirectoryUtils.Exact(c.FullPath))) { fresh.Forget(c.FullPath); continue; }
+                        if (c.Kind == FileChangeKind.Deleted && DirectorySnapshot.ExistsAsNamed(c.FullPath, listed)) { fresh.Record(c.FullPath, listed); continue; }
+                        if (c.Kind == FileChangeKind.Created && !DirectorySnapshot.ExistsAsNamed(c.FullPath, listed)) { fresh.Forget(c.FullPath); continue; }
                         _coalescer.Add(c, now);
                         found++;
                     }
-                    found += SettlePending(renamedAway, now);
+                    found += SettlePending(renamedAway, now, listed);
                     _snapshot = fresh;
                     return found;
                 }
@@ -671,12 +795,13 @@ namespace ToolBelt.IO
         // snapshot follows only what was reported), so a file created then deleted while stopped, or in an overflow, was
         // still reported as Created, and one deleted then put back with the same size and time as Deleted. Callers hold
         // _gate.
-        private int SettlePending(HashSet<string> renamedAway, DateTime now)
+        private int SettlePending(HashSet<string> renamedAway, DateTime now, Dictionary<string, HashSet<string>>? listed = null)
         {
+            listed ??= new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
             int found = 0;
             foreach (KeyValuePair<string, bool> p in _coalescer.PendingPresence())
             {
-                bool exists = File.Exists(DirectoryUtils.Exact(p.Key));
+                bool exists = DirectorySnapshot.ExistsAsNamed(p.Key, listed);
                 if (exists == p.Value) continue;
                 _coalescer.Add(new FileChange(exists ? FileChangeKind.Created : FileChangeKind.Deleted, p.Key, null), now);
                 found++;
@@ -686,7 +811,7 @@ namespace ToolBelt.IO
             // reports Created.
             foreach (string source in renamedAway)
             {
-                if (_coalescer.IsPending(source) || !File.Exists(DirectoryUtils.Exact(source))) continue;
+                if (_coalescer.IsPending(source) || !DirectorySnapshot.ExistsAsNamed(source, listed)) continue;
                 _coalescer.Add(new FileChange(FileChangeKind.Created, source), now);
                 found++;
             }
@@ -768,16 +893,16 @@ namespace ToolBelt.IO
                     // that was gone. A known file's change is kept even when the file is already gone: an edit then a rename is
                     // handled after the rename, and dropping it lost the edit ("Renamed a -> b" without "Changed b").
                     if (kind == FileChangeKind.Changed && _snapshot != null && !_snapshot.Contains(path) && !_coalescer.IsPending(path)
-                        && !File.Exists(DirectoryUtils.Exact(path))) return;
+                        && !DirectorySnapshot.ExistsAsNamed(path)) return;
                     DateTime now = DateTime.UtcNow;
                     // An event the snapshot contradicts follows a change that was missed (made while stopped, or lost in an
                     // overflow, with the rescan still to run on the next tick, which then skips the path as pending): a file
                     // created while stopped and edited right after Start was reported as Changed, and one deleted while
                     // stopped and written again as Created, for a file the consumer already had.
-                    if (_snapshot != null && !_coalescer.IsPending(path) && (kind == FileChangeKind.Changed || kind == FileChangeKind.Created))
+                    if ((kind == FileChangeKind.Changed || kind == FileChangeKind.Created) && _snapshot != null && !_coalescer.IsPending(path))
                     {
                         bool known = _snapshot.Contains(path) && !_coalescer.IsRenameSource(path);
-                        if (kind == FileChangeKind.Changed && !known && File.Exists(DirectoryUtils.Exact(path))) kind = FileChangeKind.Created;
+                        if (kind == FileChangeKind.Changed && !known && DirectorySnapshot.ExistsAsNamed(path)) kind = FileChangeKind.Created;
                         else if (kind == FileChangeKind.Created && known) _coalescer.Add(new FileChange(FileChangeKind.Deleted, path), now);
                     }
                     _coalescer.Add(new FileChange(kind, path, oldPath), now);
@@ -858,11 +983,14 @@ namespace ToolBelt.IO
         private IReadOnlyList<FileChange> Take(IReadOnlyList<FileChange> batch)
         {
             if (_snapshot != null)
+            {
+                var listed = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
                 foreach (FileChange c in batch)
                 {
                     if (c.OldFullPath != null) _snapshot.Forget(c.OldFullPath);
-                    _snapshot.Record(c.FullPath);
+                    _snapshot.Record(c.FullPath, listed);
                 }
+            }
             return batch;
         }
 
