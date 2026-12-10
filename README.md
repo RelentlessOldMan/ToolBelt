@@ -959,6 +959,7 @@ tests/
       IOReview324Tests.cs    (twenty-fifth pass: names ending in U+0085 or U+00A0 on .NET Framework in SafeFileName, Prune, Copy, the manifest, zip and TempDirectory; Uri escapes in CsvBinder)
       IOReview325Tests.cs    (twenty-sixth pass: FileWatcher and the coalescer keep a name's spelling where names compare ignoring case)
       IOReview326Tests.cs    (twenty-seventh pass: queries between the halves of a case-only rename, TempFile extensions .NET Framework trims, JsonFile indented with options, ByteSize in linear time)
+      IOReview327Tests.cs    (twenty-eighth pass: read-only queries never change what the coalescer releases, SafeFileName replacements the trim drops)
       CoverageGapTests.cs   (behaviour behind coverage holes found by a coverlet run)
     Numerics/
       AngleTests.cs

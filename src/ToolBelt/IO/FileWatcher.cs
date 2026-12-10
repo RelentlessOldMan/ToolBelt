@@ -51,9 +51,8 @@ namespace ToolBelt.IO
         private DateTime _heldAt;
         // A held Deleted applied before its next event, by a query or a take, and how to undo it (see Add).
         private string? _early;
-        private Entry? _earlyBefore, _earlyAfter;
-        private FileChangeKind _earlyKind;
-        private DateTime _earlyActivity;
+        private readonly List<Slot> _undo = new List<Slot>();   // each name the early Deleted touched, before and after
+        private bool _journaling;
 
         /// <param name="ignoreCase">Treat paths case-insensitively (default: true on Windows).</param>
         public FileChangeCoalescer(bool? ignoreCase = null)
@@ -85,21 +84,17 @@ namespace ToolBelt.IO
                 // The Deleted was applied before the rest of the pair came (a tick, Flush, PendingCount or a watcher query
                 // between them): "D a; Flush; R a->A" then released a rename from a, which the consumer had just deleted,
                 // and "M B; D B; PendingCount; R B->b" lost the edit. Undone where nothing has touched it since; otherwise
-                // the file is new under its new spelling (its deletion already said, or pending).
-                _pending.TryGetValue(early, out Entry? current);
-                if (_earlyAfter != null && ReferenceEquals(current, _earlyAfter) && _earlyBefore == _earlyAfter)
+                // the file is new under its new spelling (its deletion already said, or pending). A pending rename's deletion
+                // touches its old name too, and was not undone: "R c->a; D a; PendingCount; R a->A" gave Deleted c, Created A.
+                if (Untouched()) Undo();
+                else
                 {
-                    _earlyAfter.Kind = _earlyKind;
-                    _earlyAfter.LastActivity = _earlyActivity;
-                }
-                else if (_earlyAfter != null && ReferenceEquals(current, _earlyAfter) && _earlyBefore is null)
-                    _pending.Remove(early);
-                else if (current is null && _earlyAfter is null && _earlyBefore != null)
-                    Put(_earlyBefore.Path, _earlyBefore);
-                else if (current is null || current.Kind == FileChangeKind.Deleted)
-                {
-                    OnCreated(change.FullPath, now);
-                    return;
+                    _pending.TryGetValue(early, out Entry? current);
+                    if (current is null || current.Kind == FileChangeKind.Deleted)
+                    {
+                        OnCreated(change.FullPath, now);
+                        return;
+                    }
                 }
             }
             if (change.Kind == FileChangeKind.Deleted && _comparer == StringComparer.OrdinalIgnoreCase)
@@ -244,16 +239,52 @@ namespace ToolBelt.IO
             if (_heldDelete is null) return;
             string held = _heldDelete;
             _heldDelete = null;
-            // Kept so the Deleted can be undone if the rest of the pair comes next. Only an entry the deletion changes in
-            // place (or adds, or removes) can be; a rename's deletion also reports its original gone, and is not undone.
-            _pending.TryGetValue(held, out Entry? before);
+            // Each name the deletion touches is kept, before and after, so it can be undone if the rest of the pair comes next.
             _early = held;
-            _earlyBefore = before;
-            _earlyKind = before?.Kind ?? FileChangeKind.Deleted;
-            _earlyActivity = before?.LastActivity ?? default;
+            _undo.Clear();
+            _journaling = true;
             OnDeleted(held, _heldAt);
-            _pending.TryGetValue(held, out _earlyAfter);
-            if (before != null && before.Kind == FileChangeKind.Renamed) { _earlyBefore = null; _earlyAfter = null; }
+            _journaling = false;
+            foreach (Slot slot in _undo) _pending.TryGetValue(slot.Key, out slot.After);
+        }
+
+        // Records a name's entry before the early Deleted first changes it.
+        private void Note(string key)
+        {
+            if (!_journaling) return;
+            foreach (Slot slot in _undo)
+                if (_comparer.Equals(slot.Key, key)) return;
+            _pending.TryGetValue(key, out Entry? e);
+            _undo.Add(new Slot { Key = key, Before = e, BeforeCopy = e?.Copy() });
+        }
+
+        // Whether every name the early Deleted touched still holds what it left there. Only queries and takes run between
+        // the halves: a take releases an entry, or keeps it and restarts its quiet period, which is not a change.
+        private bool Untouched()
+        {
+            foreach (Slot slot in _undo)
+            {
+                _pending.TryGetValue(slot.Key, out Entry? now);
+                if (!ReferenceEquals(now, slot.After)) return false;
+            }
+            return true;
+        }
+
+        private void Undo()
+        {
+            foreach (Slot slot in _undo) _pending.Remove(slot.Key);
+            foreach (Slot slot in _undo)
+                if (slot.Before != null)
+                {
+                    slot.BeforeCopy!.CopyTo(slot.Before);
+                    _pending[slot.Before.Path] = slot.Before;
+                }
+        }
+
+        private sealed class Slot
+        {
+            public string Key = "";
+            public Entry? Before, BeforeCopy, After;
         }
 
         // Each pending path and whether its change says the file is there now (every kind but Deleted).
@@ -317,6 +348,7 @@ namespace ToolBelt.IO
 
         private void OnDeleted(string path, DateTime now)
         {
+            Note(path);
             if (!_pending.TryGetValue(path, out Entry? e))
             {
                 Put(path, new Entry(FileChangeKind.Deleted, null, now, ++_sequence));
@@ -421,6 +453,7 @@ namespace ToolBelt.IO
         // reported as such (changed, as not the original; or a rename onto it that replaced it).
         private void ReportGone(string old, Entry from, DateTime now)
         {
+            Note(old);
             if (!_pending.TryGetValue(old, out Entry? atOld))
             {
                 Put(old, new Entry(FileChangeKind.Deleted, null, now, from.Order) { FirstSeen = from.FirstSeen });
@@ -487,6 +520,21 @@ namespace ToolBelt.IO
             public bool Modified;
 
             public FileChange ToChange(string path) => new FileChange(Kind, path, OldPath);
+
+            public Entry Copy()
+            {
+                var c = new Entry(Kind, OldPath, FirstSeen, Order);
+                CopyTo(c);
+                return c;
+            }
+
+            // What a deletion changes in an entry it keeps (OnDeleted, ReportGone); the other fields are set only on new
+            // entries. Its LastActivity is left at the deletion: what it touches is released no sooner than the rename
+            // that follows, which is later still.
+            public void CopyTo(Entry e)
+            {
+                e.Kind = Kind; e.Replaced = Replaced; e.Fresh = Fresh;
+            }
         }
     }
 

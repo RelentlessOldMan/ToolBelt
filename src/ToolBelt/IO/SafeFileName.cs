@@ -54,7 +54,9 @@ namespace ToolBelt.IO
             if (name is null) throw new ArgumentNullException(nameof(name));
             if (maxLength <= 0) throw new ArgumentOutOfRangeException(nameof(maxLength), maxLength, "Max length must be positive.");
 
-            if (IsInvalid(replacement) || replacement == ' ' || replacement == '.' || char.IsSurrogate(replacement))
+            // Any character the trim drops: U+00A0 or U+0085 made a name ("" or "?" gave "\u00A0") that .NET Framework read
+            // as the folder itself, and "a*" gave "a", another file's name.
+            if (IsInvalid(replacement) || Array.IndexOf(Trimmed, replacement) >= 0 || char.IsSurrogate(replacement))
                 throw new ArgumentException("Replacement must itself be a valid filename character.", nameof(replacement));
             // The fallback for an empty result: '€' with a cap of 1 gave a 3-byte name.
             int replacementBytes = replacement < 0x80 ? 1 : replacement < 0x800 ? 2 : 3;
