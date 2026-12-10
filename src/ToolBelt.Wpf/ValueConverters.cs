@@ -150,6 +150,8 @@ namespace ToolBelt.Wpf
                 // Complex.IsNaN is false for (Infinity, NaN), so the generic check below showed it: a NaN part hides it.
                 Complex z => !double.IsNaN(z.Real) && !double.IsNaN(z.Imaginary) && (z.Imaginary != 0 || z.Real > 0),
                 bool b => b,   // false showed the element (a HasItems mis-bound to the count converter)
+                // A default ImmutableArray (a struct field never set) threw InvalidOperationException from Count; it has no items.
+                _ when IsDefaultImmutableArray(value) => false,
                 ICollection c => c.Count > 0,
                 string s => s.Length > 0,
                 System.ComponentModel.ICollectionView v => !v.IsEmpty,
@@ -181,6 +183,13 @@ namespace ToolBelt.Wpf
         // looked at the real part only, so Complex(0, 5) was Collapsed.
         private static bool Positive<T>(T v) where T : INumberBase<T>
             => !T.IsZero(v) && !T.IsNaN(v) && (T.IsPositive(v) || !T.IsRealNumber(v));
+
+        private static bool IsDefaultImmutableArray(object value)
+        {
+            Type t = value.GetType();
+            return t.IsGenericType && t.GetGenericTypeDefinition() == typeof(System.Collections.Immutable.ImmutableArray<>)
+                && (bool)t.GetProperty("IsDefault")!.GetValue(value)!;
+        }
 
         private static int? ReadOnlyCount(IEnumerable sequence)
         {

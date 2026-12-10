@@ -1340,6 +1340,7 @@ tests/
     WpfReview250Tests.cs    (round 250: StepValue's direction as a multiple, unwrapped INumberBase exceptions in CountToVisibility and Range)
     WpfReview257Tests.cs    (round 257: BindingFailureListener's WriteLine levels from the header and ids that are not an int, FileDropBehavior's drag cache keyed on a copy and CanExecute given one)
     WpfReview263Tests.cs    (round 263: BindingFailureListener's WriteLine asking Filter, FileDropBehavior's drop handing CanExecute a copy, BitmapFromRgba refusing a dpi WPF would replace)
+    WpfReview328Tests.cs    (round 328: CountToVisibilityConverter treating a default ImmutableArray as empty)
     CallbackReview54Tests.cs  (round 54: throwing handlers in validation, commands and incremental loading)
     CancelDisposeReview55Tests.cs (round 55: incremental loading's cancelled tokens)
     UiReviewRegressionTests.cs  (2026-10-05 review regressions: WPF satellite)
