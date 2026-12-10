@@ -77,14 +77,14 @@ namespace ToolBelt.Numerics
             string word = s.Length > 0 && (s[0] == '+' || s[0] == '-') ? s.Substring(1) : s;
             if (string.Equals(word, "NaN", StringComparison.OrdinalIgnoreCase)) { value = double.NaN; return true; }
             if (string.Equals(word, "Infinity", StringComparison.OrdinalIgnoreCase)) { value = s[0] == '-' ? double.NegativeInfinity : double.PositiveInfinity; return true; }
-            // A plain number first, so Format's "NaN" / "Infinity" round-trip (the 'y' of "Infinity" is yocto). A finite
-            // text that overflows ("1e400") is not a value; .NET Core parses it as infinity.
-            if (double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out value))
+            // A plain decimal first (the words are read above), read exactly: .NET Framework's parse is not correctly rounded (Format's own
+            // "-4.230547953038732 m" read back an ulp off), so the same text gave different doubles by framework. A text
+            // that overflows ("1e400") is not a value; .NET Core parses it as infinity. Neither runtime's parse is asked
+            // first: neither balances a long run of digits against a long exponent ("1", 1,200,000 zeros and "e-1500000"
+            // is 1e-300000, which rounds to 0).
+            if (Exact(s, 0, out value))
             {
-                // A plain decimal is read exactly: .NET Framework's parse is not correctly rounded (Format's own
-                // "-4.230547953038732 m" read back an ulp off), so the same text gave different doubles by framework.
-                if (Exact(s, 0, out double exact)) value = exact;
-                if (!double.IsInfinity(value) || s.IndexOf("Infinity", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+                if (!double.IsInfinity(value)) return true;
                 value = 0; // a failed parse reports 0, not the ∞ it overflowed to
                 return false;
             }
@@ -103,11 +103,8 @@ namespace ToolBelt.Numerics
             // The prefix joins the mantissa's own exponent and the decimal is parsed once, correctly rounded: multiplying
             // by 10^k rounded twice, and 1e306 k overflowed to infinity instead of failing.
             // The mantissa's own exponent is read by Exact, which saturates it: long.TryParse failed on
-            // "1e-99999999999999999999 k" though "1e-99999999999999999999" parsed as 0.
-            int ePos = s.IndexOfAny(new[] { 'E', 'e' });
-            if (!double.TryParse(ePos >= 0 ? s.Substring(0, ePos) : s, NumberStyles.Float, CultureInfo.InvariantCulture, out double mantissa)
-                || double.IsNaN(mantissa) || double.IsInfinity(mantissa))
-                return false;
+            // "1e-99999999999999999999 k" though "1e-99999999999999999999" parsed as 0. Exact checks the text too: a
+            // check that the digits alone parse refused "1", 1,200,000 zeros, "e-1500000 k" (they overflow alone).
             if (!Exact(s.Trim(), exponent, out double parsed) || double.IsInfinity(parsed)) return false;
             value = parsed;
             return true;
@@ -148,7 +145,9 @@ namespace ToolBelt.Numerics
                 bool down = false;
                 if (i < n && (s[i] == '+' || s[i] == '-')) down = s[i++] == '-';
                 if (i == n) return false;
-                for (; i < n && s[i] >= '0' && s[i] <= '9'; i++) own = Math.Min(own * 10 + (s[i] - '0'), 1_000_000);
+                // Saturated past 1e12, not 1e6: the digits' own shift (up to the text's length, under 2^31) is taken off after, so
+                // "0.", a million zeros and "1e1000005" read as 0.1, not 1e4.
+                for (; i < n && s[i] >= '0' && s[i] <= '9'; i++) own = Math.Min(own * 10 + (s[i] - '0'), 1_000_000_000_000);
                 if (down) own = -own;
             }
             if (i != n) return false;

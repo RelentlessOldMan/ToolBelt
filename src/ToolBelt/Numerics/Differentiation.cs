@@ -86,7 +86,7 @@ namespace ToolBelt.Numerics
             else if (double.IsInfinity(xm)) xm = x;
             if (double.IsInfinity(xp - xm)) throw StepOverflows(x, step);
             if (xp == xm) throw StepTooSmall(x, step); // 0/0 = NaN
-            return (f(xp) - f(xm)) / (xp - xm); // the step actually taken, after rounding x ± h
+            return Slope(f(xp), f(xm), xp - xm); // the step actually taken, after rounding x ± h
         }
 
         /// <summary>Richardson-extrapolated derivative of <paramref name="f"/> for higher accuracy. The default step
@@ -120,11 +120,11 @@ namespace ToolBelt.Numerics
             // A step over MaxValue / 2 overflowed the 2h width and returned NaN, where Derivative names the step.
             if (double.IsInfinity(w1)) throw StepOverflows(x, h);
             if (w2 == 0 || w1 == w2) throw StepTooSmall(x, h);
-            double d1 = (f(xp1) - f(xm1)) / w1;
-            double d2 = (f(xp2) - f(xm2)) / w2;
+            double d1 = Slope(f(xp1), f(xm1), w1);
+            double d2 = Slope(f(xp2), f(xm2), w2);
             double ratio = w1 / w2;
-            if (ratio == 2) return (4 * d2 - d1) / 3.0; // cancels the leading O(h^2) error term
-            return d2 + (d2 - d1) / (ratio * ratio - 1);  // the same extrapolation for steps that rounded unevenly
+            if (ratio == 2) return Extrapolate((4 * d2 - d1) / 3.0, d1, d2, 3); // cancels the leading O(h^2) error term
+            return Extrapolate(d2 + (d2 - d1) / (ratio * ratio - 1), d1, d2, ratio * ratio - 1); // steps that rounded unevenly
         }
 
         // Forward differences toward zero, D(h) = f' + c·h + …, extrapolated as 2·D(h/2) − D(h).
@@ -135,9 +135,28 @@ namespace ToolBelt.Numerics
             if (double.IsInfinity(x1)) throw StepOverflows(x, h);
             double w1 = x1 - x, w2 = x2 - x;
             if (w2 == 0 || w1 == w2) throw StepTooSmall(x, h);
-            double d1 = (f(x1) - fx) / w1, d2 = (f(x2) - fx) / w2;
+            double d1 = Slope(f(x1), fx, w1), d2 = Slope(f(x2), fx, w2);
             double ratio = w1 / w2;
-            return ratio == 2 ? 2 * d2 - d1 : d2 + (d2 - d1) / (ratio - 1);
+            return ratio == 2 ? 2 * d2 - d1 : d2 + (d2 - d1) / (ratio - 1); // its steps pass MaxValue / 20, so no slope here nears it
+        }
+
+        // (a − b) / w, where the difference of two finite values overflows though the slope need not (f = 1e303·(x − 1e10)
+        // at 1e10 gave ∞ for 1e303): from halves, which are exact there, and doubled back.
+        private static double Slope(double a, double b, double w)
+        {
+            double d = a - b;
+            if (double.IsInfinity(d)) // an infinite a or b stays infinite in halves
+                return 2 * ((0.5 * a - 0.5 * b) / w);
+            return d / w;
+        }
+
+        // The extrapolation d2 + (d2 − d1)/q: slopes past a quarter of double.MaxValue overflowed it (f = 1e308·x at 0 with
+        // h = 1 gave NaN) though the result is in range. In quarters there, which are exact.
+        private static double Extrapolate(double value, double d1, double d2, double q)
+        {
+            if (!double.IsNaN(value) && !double.IsInfinity(value)) return value; // an infinite slope stays infinite in quarters
+            double a = 0.25 * d1, b = 0.25 * d2;
+            return 4 * (b + (b - a) / q);
         }
 
         // difference / 2dx rounded once when 2dx overflows: halving the quotient rounded twice where it is subnormal

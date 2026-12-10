@@ -140,8 +140,9 @@ namespace ToolBelt.Tests.Threading
             int calls = 0;
             var r = ProcessRunner.Run("cmd.exe", ThirtyLines, new ProcessRunOptions
             {
-                Timeout = TimeSpan.FromSeconds(2),
-                OnOutputLine = l => { Thread.Sleep(100); Interlocked.Increment(ref calls); },
+                // 5 s for the child (under load cmd took more than 2 s), and a backlog of 7.5 s past it.
+                Timeout = TimeSpan.FromSeconds(5),
+                OnOutputLine = l => { Thread.Sleep(250); Interlocked.Increment(ref calls); },
             });
             Check.False(r.TimedOut, "a child that exited on time was reported timed out");
             Check.Equal(0, r.ExitCode);
@@ -154,8 +155,9 @@ namespace ToolBelt.Tests.Threading
             int calls = 0;
             var r = await ProcessRunner.RunAsync("cmd.exe", ThirtyLines, new ProcessRunOptions
             {
-                Timeout = TimeSpan.FromSeconds(2),
-                OnOutputLine = l => { Thread.Sleep(100); Interlocked.Increment(ref calls); },
+                // 5 s for the child (under load cmd took more than 2 s), and a backlog of 7.5 s past it.
+                Timeout = TimeSpan.FromSeconds(5),
+                OnOutputLine = l => { Thread.Sleep(250); Interlocked.Increment(ref calls); },
             });
             Check.False(r.TimedOut, "a child that exited on time was reported timed out");
             Check.Equal(30, Volatile.Read(ref calls));
