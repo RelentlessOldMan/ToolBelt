@@ -281,7 +281,7 @@ namespace ToolBelt.Numerics
             // Past 50 levels a piece was accepted whatever its error (1/x on [1e-20, 1] came to 6944.95, not 46.05, with
             // no exception). Such a piece (a jump) is accepted while the errors of those accepted so far fit in half the
             // tolerance, or once its midpoints are no longer distinct doubles, and splits on otherwise; Met checks the sum.
-            if (!converged && depth <= 0 && (excess + diff / 15 <= spare || !(a < left && left < lm && lm < right && right < b)))
+            if (!converged && depth <= 0 && (excess + diff / 15 <= spare || !Distinct(a, left, lm, right, b)))
             {
                 excess += diff / 15;
                 converged = true;
@@ -297,6 +297,12 @@ namespace ToolBelt.Numerics
             return Recurse(f, a, lm, fa, fm, fleft, leftArea, tol / 2, depth - 1, spare, ref budget, ref mass, ref excess)
                  + Recurse(f, lm, b, fm, fb, fright, rightArea, tol / 2, depth - 1, spare, ref budget, ref mass, ref excess);
         }
+
+        // The points are distinct doubles, in either direction: "a < left < … < b" alone was never true for reversed
+        // bounds, so every piece at the depth limit was accepted whatever its error and (x => 1/x, 1, 1e-20) threw
+        // where (x => 1/x, 1e-20, 1) gave 46.05.
+        private static bool Distinct(double a, double left, double lm, double right, double b) =>
+            (a < left && left < lm && lm < right && right < b) || (a > left && left > lm && lm > right && right > b);
 
         private static double Eval(Func<double, double> f, double x)
         {

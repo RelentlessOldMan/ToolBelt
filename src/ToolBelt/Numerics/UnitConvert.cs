@@ -113,11 +113,60 @@ namespace ToolBelt.Numerics
             // scanner above cannot spell "Infinity", so an infinite value is always an overflow.
             if (!double.TryParse(numberPart, NumberStyles.Float, CultureInfo.InvariantCulture, out value) || double.IsInfinity(value))
             { value = 0; return false; }
+            // Read exactly: .NET Framework's parse is not correctly rounded ("5.39205e252 m" came back an ulp low, and
+            // "22239411142300540e-334 m", a subnormal, about 1,000 ulps off), so the same text gave different doubles.
+            value = Decimal(numberPart);
+            if (double.IsInfinity(value)) { value = 0; return false; }
             // "5 bananas" and "3,5 kg" (unit ",5 kg") used to succeed and fail later in Convert.
             string rest = s.Substring(i).Trim();
             if (!Units.ContainsKey(rest)) { value = 0; return false; }
             unit = rest;
             return true;
+        }
+
+        // The nearest double to a decimal double.TryParse has accepted ([sign] digits [. digits] [e [sign] digits]).
+        // At most 800 significant digits are kept, with a sticky 1 for any non-zero digit past them, which rounds the
+        // same: a double's halfway points have at most 768.
+        private static double Decimal(string s)
+        {
+            int i = 0, n = s.Length, fraction = 0, dropped = 0;
+            bool negative = false, point = false, sticky = false;
+            if (s[0] == '+' || s[0] == '-') negative = s[i++] == '-';
+            const int Kept = 800;
+            var digits = new System.Text.StringBuilder();
+            for (; i < n; i++)
+            {
+                char c = s[i];
+                if (c >= '0' && c <= '9')
+                {
+                    if (digits.Length >= Kept) { dropped++; sticky |= c != '0'; }
+                    else if (digits.Length > 0 || c != '0') digits.Append(c);
+                    if (point) fraction++;
+                }
+                else if (c == '.') point = true;
+                else break;
+            }
+            long own = 0;
+            if (i < n)
+            {
+                i++; // 'e' or 'E'
+                bool down = false;
+                if (s[i] == '+' || s[i] == '-') down = s[i++] == '-';
+                for (; i < n; i++) own = Math.Min(own * 10 + (s[i] - '0'), 1_000_000);
+                if (down) own = -own;
+            }
+            double r;
+            long exponent = own - fraction + dropped;   // of the last digit kept
+            if (sticky) { digits.Append('1'); exponent--; }
+            if (digits.Length == 0 || exponent + digits.Length < -400) r = 0;
+            else if (exponent + digits.Length > 400) r = double.PositiveInfinity;
+            else
+            {
+                var m = BigInteger.Parse(digits.ToString(), CultureInfo.InvariantCulture);
+                var ten = BigInteger.Pow(10, (int)Math.Abs(exponent));
+                r = exponent >= 0 ? Round(m * ten, BigInteger.One) : Round(m, ten);
+            }
+            return negative ? -r : r;
         }
 
         private static double AbsoluteZero(string unit) => unit == "K" ? 0 : unit == "C" ? -273.15 : -459.67;

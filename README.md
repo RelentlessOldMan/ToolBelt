@@ -1016,6 +1016,7 @@ tests/
       NumericsCoreReview266Tests.cs (round 266: UnitConvert rounded once at extreme magnitudes and for temperatures with the scales' exact constants, Sample's halving past MaxValue / 2, RichardsonDerivative naming an overflowing step, AdaptiveSimpson past 50 levels)
       NumericsCoreReview271Tests.cs (round 271: exactly singular matrices settled exactly in Solve and Inverse, large regular matrices no longer refused, EngineeringNotation output near double.MaxValue that parses back)
       NumericsCoreReview274Tests.cs (round 274: every matrix up to 256 × 256 settled exactly by modular elimination, so no exactly singular one is solved)
+      NumericsCoreReview330Tests.cs (round 330: UnitConvert.TryParse read exactly, ToleranceCheck's rounding ties, AdaptiveSimpson's reversed bounds)
       NumericsExtremeReview56Tests.cs (round 56, cross-cutting: values near MaxValue, subnormals, infinities, sizes past Array.MaxLength)
       NumericsReviewRegressionTests.cs  (2026-10-05 review regressions: Numerics and Signal)
       StreamingQuantileTests.cs

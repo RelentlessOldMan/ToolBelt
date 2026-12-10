@@ -44,12 +44,13 @@ namespace ToolBelt.Numerics
             if (lowerLimit > upperLimit) throw new ArgumentException("lowerLimit must not exceed upperLimit.", nameof(lowerLimit));
 
             int count = 0, first = -1, worstIndex = -1;
-            double worstDeviation = 0, worstHalf = 0;
+            double worstDeviation = 0, worstHalf = 0, worstError = 0;
             for (int i = 0; i < series.Count; i++)
             {
                 double v = series[i];
+                double error = 0;
                 double deviation = double.IsNaN(v) ? double.PositiveInfinity
-                    : v < lowerLimit ? lowerLimit - v : (v > upperLimit ? v - upperLimit : 0);
+                    : v < lowerLimit ? Difference(lowerLimit, v, out error) : (v > upperLimit ? Difference(v, upperLimit, out error) : 0);
                 if (deviation > 0)
                 {
                     count++;
@@ -57,14 +58,31 @@ namespace ToolBelt.Numerics
                     // Distances past double.MaxValue overflow to ∞ and tied with the first one; halves decide those. Past an
                     // infinite limit (both +∞, or both −∞) every distance is ∞ and so was every half, so the first sample was
                     // reported as the worst: the sample itself decides there.
+                    // Distances that round to the same double tied too ({0, −1} past [1e17, 2e17] reported 0): the rounding
+                    // error of each difference, exact while it does not overflow, decides those.
+                    double halfError = 0;
                     double half = double.IsNaN(v) ? double.PositiveInfinity
-                        : v < lowerLimit ? (double.IsInfinity(lowerLimit) ? -0.5 * v : 0.5 * lowerLimit - 0.5 * v)
-                        : double.IsInfinity(upperLimit) ? 0.5 * v : 0.5 * v - 0.5 * upperLimit;
-                    if (deviation > worstDeviation || (double.IsInfinity(deviation) && half > worstHalf))
-                    { worstDeviation = deviation; worstHalf = half; worstIndex = i; }
+                        : v < lowerLimit ? (double.IsInfinity(lowerLimit) ? -0.5 * v : Difference(0.5 * lowerLimit, 0.5 * v, out halfError))
+                        : double.IsInfinity(upperLimit) ? 0.5 * v : Difference(0.5 * v, 0.5 * upperLimit, out halfError);
+                    if (double.IsInfinity(deviation)) error = halfError;
+                    if (deviation > worstDeviation
+                        || (double.IsInfinity(deviation) && (half > worstHalf || (half == worstHalf && error > worstError)))
+                        || (deviation == worstDeviation && !double.IsInfinity(deviation) && error > worstError))
+                    { worstDeviation = deviation; worstHalf = half; worstError = error; worstIndex = i; }
                 }
             }
             return new ToleranceResult(count == 0, count, first, worstIndex, worstDeviation);
+        }
+
+        // a − b rounded, with the part the rounding lost (Knuth's two-sum, exact while nothing overflows; an overflowing
+        // distance takes its halves' error instead, and an infinite operand gives 0).
+        private static double Difference(double a, double b, out double error)
+        {
+            double d = a - b;
+            if (double.IsInfinity(a) || double.IsInfinity(b)) { error = 0; return d; }
+            double bb = d - a;
+            error = (a - (d - bb)) + (-b - bb);
+            return d;
         }
     }
 }
