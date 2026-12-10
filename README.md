@@ -874,6 +874,7 @@ tests/
       SignalReview256Tests.cs (seventeenth pass: a cancelling window's bandwidth, Hampel with one ordinary sample among subnormal ones, subnormal spectrum bins and cross-correlation peaks rounded once, Decimate's cancelling blocks, ToRate's one-sample minimum)
       SignalReview262Tests.cs (eighteenth pass: Convolution's cancelling elements and results near the subnormal range rounded once, whole decades of dB correctly rounded, EnvelopeFollower's tiny coefficient, GroupDelay where one side overflows)
       SignalReview267Tests.cs (nineteenth pass: Decimate's exact block mean keeping a sticky bit, so a block cancelling to a tiny sum rounds once)
+      SignalReview329Tests.cs (twentieth pass: Parabolic's height staying finite when the vertex is past the three points)
       FiltersReview170Tests.cs (round 170: group delay at and near a notch's zeros against the poles' delay, NaN exactly on a zero for every order, elliptic and Chebyshev I designs holding −rp at the edge or refused)
       WindowTests.cs
       ZeroCrossingTests.cs

@@ -50,7 +50,15 @@ namespace ToolBelt.Signal
                 var (o, p) = Vertex(left * Up, center * Up, right * Up);
                 return (o, p * Down);
             }
-            return Vertex(left, center, right);
+            var vertex = Vertex(left, center, right);
+            // Past the three points the height's correction, ¼·(left − right)·offset, can overflow though the height does
+            // not: (1.87e307, 3.97e307, 6.18e307) gave −∞ for −1.69e308. The same in quarters, which is exact there.
+            if (double.IsInfinity(vertex.Peak) && IsFinite(left) && IsFinite(center) && IsFinite(right))
+            {
+                var (o, p) = Vertex(left / 4, center / 4, right / 4);
+                return (o, p * 4);
+            }
+            return vertex;
         }
 
         private static readonly double Up = Math.Pow(2, 600), Down = Math.Pow(2, -600), Small = Math.Pow(2, -400);
