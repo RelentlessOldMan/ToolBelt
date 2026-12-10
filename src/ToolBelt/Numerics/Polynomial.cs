@@ -67,7 +67,9 @@ namespace ToolBelt.Numerics
         /// on x centred and scaled to [-1, 1] (not the normal equations, which square the condition number), then
         /// expanded back to ascending coefficients in x. Throws <see cref="InvalidOperationException"/> when the x
         /// values cannot determine the fit (fewer distinct x than degree + 1, counted after the scaling), or when they
-        /// determine it too poorly for doubles (the triangular factor's smallest diagonal below 10⁻¹⁵ of its largest).
+        /// determine it too poorly for doubles (the triangular factor's smallest diagonal below 10⁻¹⁵ of its largest), or
+        /// when x is so large that a coefficient in x falls below the double range and the fit would miss y by more than
+        /// 10⁻⁹ of its largest magnitude (degree 2 at x near 1e170 needs an x² coefficient near 1e-338).
         /// </summary>
         public static Polynomial Fit(IReadOnlyList<double> x, IReadOnlyList<double> y, int degree)
         {
@@ -163,19 +165,49 @@ namespace ToolBelt.Numerics
 
             // Expand Σ cu_j·((x − shift)/scale)^j into powers of x: Horner with the linear factor p0 + p1·x. A subnormal
             // scale makes p1 infinite, so a zero coefficient times it is taken as 0, not NaN (a flat fit stays flat).
+            // A coefficient in x can be too small for a double though its term is not: x² for x near 1e170 needs about
+            // 1e-338, which became 0, and the fit came back degree 1, missing y = 0..16 by 196 (subnormal near 1e162, it
+            // missed by 41). Each product rounded below the normal range loses at most 2^-1075 (or all of itself), which
+            // costs its term that much times |x|^k at the largest |x|; a fit the sum of those spoils is refused. A loss
+            // carried to a later step needs no count of its own: with scale > 1 (else nothing here underflows) the same
+            // value times p1 underflows into the next power, at a larger cost.
             var coeffs = new double[m];
+            double lost = 0, lx = Lb(Math.Max(Math.Max(Math.Abs(lo), Math.Abs(hi)), double.Epsilon)); // all x zero: not −∞
             double p0 = -shift / scale, p1 = 1 / scale;
             coeffs[0] = cu[m - 1];
             for (int j = m - 2, len = 1; j >= 0; j--, len++)
             {
-                for (int k = len; k >= 1; k--) coeffs[k] = Times(coeffs[k], p0) + Times(coeffs[k - 1], p1);
-                coeffs[0] = Times(coeffs[0], p0) + cu[j];
+                for (int k = len; k >= 1; k--) coeffs[k] = Times(coeffs[k], p0, k, lx, ref lost) + Times(coeffs[k - 1], p1, k, lx, ref lost);
+                coeffs[0] = Times(coeffs[0], p0, 0, lx, ref lost) + cu[j];
             }
-            for (int j = 0; j < m; j++) coeffs[j] = ScaleB(coeffs[j], ey);
+            // In y's units from here, where a coefficient may also land below the normal range in the final scaling; up to
+            // one subnormal step of y is y's own rounding (a constant fit to subnormal y).
+            double total = lost * Math.Pow(2, ey);
+            for (int j = 0; j < m; j++)
+            {
+                double c = coeffs[j];
+                coeffs[j] = ScaleB(c, ey);
+                if (c != 0 && Math.Abs(coeffs[j]) < MinNormal) total += Math.Pow(2, Math.Min(-1075, Lb(Math.Abs(c)) + ey) + j * lx);
+            }
+            if (!(total <= 1e-9 * yMax + double.Epsilon))
+                throw new InvalidOperationException($"A degree-{degree} fit at x this large needs coefficients in x too small for doubles.");
             return new Polynomial(coeffs);
         }
 
+        private const double MinNormal = 2.2250738585072014e-308;
+
+        private static double Lb(double v) => Math.Log(v) / 0.69314718055994530942;
+
         private static double Times(double a, double b) => a == 0 || b == 0 ? 0 : a * b;
+
+        // a·b for the term of x^k, adding to lost what rounding below the normal range took from it at |x| = 2^lx.
+        private static double Times(double a, double b, int k, double lx, ref double lost)
+        {
+            double r = Times(a, b);
+            if (Math.Abs(r) < MinNormal && a != 0 && b != 0)
+                lost += Math.Pow(2, Math.Min(-1075, Lb(Math.Abs(a)) + Lb(Math.Abs(b))) + k * lx);
+            return r;
+        }
 
         /// <summary>The real roots, for degree 1 to 3. Degree 0 has none; degree ≥ 4 is not supported. Throws
         /// <see cref="InvalidOperationException"/> when a coefficient is NaN or infinite.</summary>

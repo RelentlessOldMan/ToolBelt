@@ -227,12 +227,19 @@ namespace ToolBelt.Numerics
 
         private static double Tol(double tolerance, double x) => tolerance + 4 * 2.220446049250313e-16 * Math.Abs(x);
 
-        // Central difference with a step relative to |x|, so x ± h differs from x at any magnitude.
+        // Central difference with a step relative to |x|, so x ± h differs from x at any magnitude. A difference of two
+        // finite values that overflows is taken from halves, which are exact there: the slope can fit though the difference
+        // does not (Newton on 1e307·(x − 1e8) from 1e8 + 5 got ∞, a zero step, and stopped short of the root).
         private static double NumericDerivative(Func<double, double> f, double x)
         {
             double h = 1e-7 * Math.Max(1, Math.Abs(x));
             double xp = x + h, xm = x - h;
-            return (f(xp) - f(xm)) / (xp - xm);
+            // One-sided where a step leaves the doubles: Newton on x − 1.7e308 from MaxValue took f(∞) and "vanished".
+            if (double.IsInfinity(xp)) xp = x;
+            else if (double.IsInfinity(xm)) xm = x;
+            double fp = f(xp), fm = f(xm), d = fp - fm;
+            if (double.IsInfinity(d)) return 2 * ((0.5 * fp - 0.5 * fm) / (xp - xm)); // an infinite f stays infinite in halves
+            return d / (xp - xm);
         }
 
         private static bool Between(double s, double a, double b)

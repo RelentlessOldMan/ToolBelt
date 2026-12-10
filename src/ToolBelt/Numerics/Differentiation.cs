@@ -151,10 +151,12 @@ namespace ToolBelt.Numerics
         }
 
         // The extrapolation d2 + (d2 − d1)/q: slopes past a quarter of double.MaxValue overflowed it (f = 1e308·x at 0 with
-        // h = 1 gave NaN) though the result is in range. In quarters there, which are exact.
+        // h = 1 gave NaN) though the result is in range. In quarters there, which are exact. Two slopes that are the same
+        // infinity extrapolate to it: ∞ − ∞ made the slope 1e318 NaN, where Derivative gives ∞.
         private static double Extrapolate(double value, double d1, double d2, double q)
         {
-            if (!double.IsNaN(value) && !double.IsInfinity(value)) return value; // an infinite slope stays infinite in quarters
+            if (!double.IsNaN(value) && !double.IsInfinity(value)) return value;
+            if (d1 == d2) return d2;
             double a = 0.25 * d1, b = 0.25 * d2;
             return 4 * (b + (b - a) / q);
         }
