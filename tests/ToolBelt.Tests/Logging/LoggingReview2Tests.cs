@@ -166,7 +166,8 @@ namespace ToolBelt.Tests.Logging
                 a.Dispose();
                 b.Dispose();
             });
-            Check.True(run.Wait(TimeSpan.FromSeconds(20)), "the two consumers deadlocked");
+            // 120 s: under heavy load 500 round trips took more than 20 s; a deadlock never ends.
+            Check.True(run.Wait(TimeSpan.FromSeconds(120)), "the two consumers deadlocked");
             Check.True(replies > 0);
         }
 

@@ -179,7 +179,8 @@ namespace ToolBelt.Tests.Objects
         // machine's load cancels): about 47 times for O(n log n) here, and over 150 times for the old cost.
         public void RangeMap_ManyChanges_AreNotQuadratic()
         {
-            double small = Best(12_500, double.MaxValue), bound = 90 * small, large = Best(400_000, bound);
+            // 32 times the changes: n log n is about 45 times the time, quadratic 1,024; 250 leaves room for load between the two.
+            double small = Best(12_500, double.MaxValue), bound = 250 * small, large = Best(400_000, bound);
             Check.True(large < bound, $"12,500 changes took {small:F1} ms and 400,000 took {large:F1} ms or more");
         }
 

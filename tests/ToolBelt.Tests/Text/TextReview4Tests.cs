@@ -50,16 +50,18 @@ namespace ToolBelt.Tests.Text
         {
             var t0 = new DateTimeOffset(2021, 6, 1, 0, 0, 0, TimeSpan.Zero);
             long reads = 0;
-            DateTimeOffset Clock() => t0.AddMilliseconds(reads++ / 5000);    // 1 ms per 5,000 reads
+            // 1 ms per 4,146 reads: 50 reads of waiting a millisecond (with 5,000, the 904 waiting reads, each a yield, took
+            // more than the generator's one second under heavy load), and borrowing ahead gains 50/4096 ms per ms.
+            DateTimeOffset Clock() => t0.AddMilliseconds(reads++ / 4146);
             var epoch = new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero);
             var gen = new SnowflakeIdGenerator(machineId: 1, epoch: epoch, clock: Clock);
             long last = -1;
-            for (int i = 0; i < 50000; i++)
+            for (int i = 0; i < 500000; i++)
             {
                 long id = gen.NextId();
                 Check.True(id > last);
                 last = id;
-                long clockMs = (long)(t0.AddMilliseconds(reads / 5000) - epoch).TotalMilliseconds;
+                long clockMs = (long)(t0.AddMilliseconds(reads / 4146) - epoch).TotalMilliseconds;
                 Check.True(SnowflakeIdGenerator.Decode(id).TimestampMs <= clockMs, $"id {i} is ahead of the clock");
             }
         }

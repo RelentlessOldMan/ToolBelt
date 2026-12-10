@@ -61,9 +61,10 @@ namespace ToolBelt.Tests.Numerics
             double[] close = { 1e300, 1e300 * (1 + 1e-12), 1e300 * (1 + 2e-12), 1e300 * (1 + 3e-12) };
             Check.Throws<InvalidOperationException>(() => Polynomial.Fit(close, new double[] { 1, 2, 5, 10 }, 2));
             Check.Throws<InvalidOperationException>(() => Polynomial.Fit(new[] { -1e300, 0, 1e300, 1.5e300 }, new[] { 1, 0, 1, 2.25 }, 2));
-            // Large y keeps a subnormal x² coefficient (in y's scaled units) normal once scaled back, and tiny y makes a
-            // normal one subnormal: each loses precision a fit needs (here near 1e-4 and 1e-5 of y).
-            Check.Throws<InvalidOperationException>(() => Polynomial.Fit(Xs(1e162, 1e161, 5), new[] { 0, 1e30, 4e30, 9e30, 16e30 }, 2));
+            // Tiny y makes a normal x² coefficient subnormal, which loses precision the fit needs (near 1e-5 of y). Large
+            // y keeps it normal: refused while the expansion's own units underflowed it, it fits since round 333.
+            double[] bigX = Xs(1e162, 1e161, 5), bigY = { 0, 1e30, 4e30, 9e30, 16e30 };
+            Check.True(MaxMiss(Polynomial.Fit(bigX, bigY, 2), bigX, bigY) < 1e-9 * 16e30, "large y");
             Check.Throws<InvalidOperationException>(() => Polynomial.Fit(Xs(1e60, 1e59, 5), new[] { 0, 1e-200, 4e-200, 9e-200, 16e-200 }, 2));
             // A loss too small to matter is kept: a slope across ±1.7e308 is subnormal (about 50 bits) and fits.
             double[] wide = { -1.7e308, 0, 1.7e308 }, line = { -1, 0, 1 };

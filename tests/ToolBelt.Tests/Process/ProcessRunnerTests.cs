@@ -36,7 +36,7 @@ namespace ToolBelt.Tests.Process
         {
             if (!Windows) return;
             var r = ProcessRunner.Run("cmd.exe", "/c for /L %i in (1,1,20000) do @echo 0123456789012345678901234567890",
-                new ProcessRunOptions { Timeout = TimeSpan.FromSeconds(30) });
+                new ProcessRunOptions { Timeout = TimeSpan.FromSeconds(120) }); // under heavy load cmd took more than 30 s
             Check.False(r.TimedOut);
             Check.True(r.StandardOutput.Length > 64 * 1024, $"only captured {r.StandardOutput.Length} bytes");
         }

@@ -46,8 +46,16 @@ namespace ToolBelt.Tests.Time
             try
             {
                 int port = ((IPEndPoint)listener.LocalEndpoint).Port;
-                Check.True(PortCheck.IsReachable("localhost", port, TimeSpan.FromMilliseconds(200)), "PortCheck");
-                using (new TcpLineClient("localhost", port, TimeSpan.FromMilliseconds(200))) { }
+                // Three tries each: under heavy load one 200 ms budget can be spent before the connect; the bug spent
+                // every one on ::1.
+                bool reached = false;
+                for (int i = 0; i < 3 && !reached; i++) reached = PortCheck.IsReachable("localhost", port, TimeSpan.FromMilliseconds(200));
+                Check.True(reached, "PortCheck");
+                for (int i = 0; ; i++)
+                {
+                    try { using (new TcpLineClient("localhost", port, TimeSpan.FromMilliseconds(200))) { } break; }
+                    catch (Exception) when (i < 2) { }
+                }
             }
             finally { listener.Stop(); }
         }

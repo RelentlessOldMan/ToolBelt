@@ -69,7 +69,8 @@ namespace ToolBelt.Numerics
         /// values cannot determine the fit (fewer distinct x than degree + 1, counted after the scaling), or when they
         /// determine it too poorly for doubles (the triangular factor's smallest diagonal below 10⁻¹⁵ of its largest), or
         /// when x is so large that a coefficient in x falls below the double range and the fit would miss y by more than
-        /// 10⁻⁹ of its largest magnitude (degree 2 at x near 1e170 needs an x² coefficient near 1e-338).
+        /// 10⁻⁹ of its largest magnitude (degree 2 at x near 1e170 needs an x² coefficient near 1e-338), or when a
+        /// coefficient in x is past the double range (a slope of 3e308).
         /// </summary>
         public static Polynomial Fit(IReadOnlyList<double> x, IReadOnlyList<double> y, int degree)
         {
@@ -163,31 +164,41 @@ namespace ToolBelt.Numerics
                 cu[j] = sum / diag[j];
             }
 
-            // Expand Σ cu_j·((x − shift)/scale)^j into powers of x: Horner with the linear factor p0 + p1·x. A subnormal
-            // scale makes p1 infinite, so a zero coefficient times it is taken as 0, not NaN (a flat fit stays flat).
+            // Expand Σ cu_j·((x − shift)/scale)^j into powers of x: Horner with the linear factor p0 + p1·x, in units of
+            // x of 2^ex, scale's own power of two (so p1 is in (1/2, 1]), taken out of each coefficient once at the end.
+            // With p1 = 1/scale, a scale near 2^-1060 made p1 and its powers infinite (an exact y = 2^160·x came back
+            // with a slope of ∞) and one near 2^1000 underflowed them.
             // A coefficient in x can be too small for a double though its term is not: x² for x near 1e170 needs about
             // 1e-338, which became 0, and the fit came back degree 1, missing y = 0..16 by 196 (subnormal near 1e162, it
             // missed by 41). Each product rounded below the normal range loses at most 2^-1075 (or all of itself), which
             // costs its term that much times |x|^k at the largest |x|; a fit the sum of those spoils is refused. A loss
-            // carried to a later step needs no count of its own: with scale > 1 (else nothing here underflows) the same
-            // value times p1 underflows into the next power, at a larger cost.
+            // carried to a later step needs no count of its own: p1 is at most 1 and the largest |x| at least 1 in these
+            // units, so the same value times p1 underflows into the next power, at a larger cost.
             var coeffs = new double[m];
-            double lost = 0, lx = Lb(Math.Max(Math.Max(Math.Abs(lo), Math.Abs(hi)), double.Epsilon)); // all x zero: not −∞
-            double p0 = -shift / scale, p1 = 1 / scale;
+            int ex = Exponent(scale);
+            double lost = 0, lx = Lb(Math.Max(Math.Max(Math.Abs(lo), Math.Abs(hi)), double.Epsilon)) - ex; // all x zero: not −∞
+            double p0 = -shift / scale, p1 = 1 / ScaleB(scale, -ex);
             coeffs[0] = cu[m - 1];
             for (int j = m - 2, len = 1; j >= 0; j--, len++)
             {
                 for (int k = len; k >= 1; k--) coeffs[k] = Times(coeffs[k], p0, k, lx, ref lost) + Times(coeffs[k - 1], p1, k, lx, ref lost);
                 coeffs[0] = Times(coeffs[0], p0, 0, lx, ref lost) + cu[j];
             }
-            // In y's units from here, where a coefficient may also land below the normal range in the final scaling; up to
-            // one subnormal step of y is y's own rounding (a constant fit to subnormal y).
+            // In y's units and x's from here, where a coefficient may also land below the normal range in the final scaling;
+            // up to one subnormal step of y is y's own rounding (a constant fit to subnormal y). That rounding is counted
+            // exactly (a subnormal scaled back is exact): charged a whole step, the exact fit {0, 3ε} to 0, 3ε, .., 12ε at
+            // x = 0..4 was refused.
             double total = lost * Math.Pow(2, ey);
             for (int j = 0; j < m; j++)
             {
                 double c = coeffs[j];
-                coeffs[j] = ScaleB(c, ey);
-                if (c != 0 && Math.Abs(coeffs[j]) < MinNormal) total += Math.Pow(2, Math.Min(-1075, Lb(Math.Abs(c)) + ey) + j * lx);
+                coeffs[j] = ScaleB(c, ey - j * ex);
+                double error = Math.Abs(c - ScaleB(coeffs[j], j * ex - ey));
+                if (Math.Abs(coeffs[j]) < MinNormal) total += Math.Pow(2, Lb(error) + ey + j * lx); // exact: 2^-∞ = 0
+                // A coefficient past the double range came back as ∞ ({0, 0.5} to {0, 1.5e308} gave a slope of ∞, and the
+                // fit evaluated to NaN at 0).
+                if (!(Math.Abs(coeffs[j]) <= double.MaxValue))
+                    throw new InvalidOperationException($"A degree-{degree} fit to this data needs coefficients in x too large for doubles.");
             }
             if (!(total <= 1e-9 * yMax + double.Epsilon))
                 throw new InvalidOperationException($"A degree-{degree} fit at x this large needs coefficients in x too small for doubles.");

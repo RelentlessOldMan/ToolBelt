@@ -29,13 +29,14 @@ namespace ToolBelt.Tests.Threading
                 var seen = new List<string>();
                 var options = new ProcessRunOptions
                 {
-                    Timeout = TimeSpan.FromSeconds(3),
-                    OnOutputLine = l => { Thread.Sleep(50); lock (seen) seen.Add(l); },
+                    // 6 s for a child that takes about 1 (3 s was not enough under heavy load), and a backlog of 12 s.
+                    Timeout = TimeSpan.FromSeconds(6),
+                    OnOutputLine = l => { Thread.Sleep(100); lock (seen) seen.Add(l); },
                 };
                 var r = async
                     ? ProcessRunner.RunAsync("cmd.exe", TwoBatches, options).GetAwaiter().GetResult()
                     : ProcessRunner.Run("cmd.exe", TwoBatches, options);
-                if (r.ExitCode == -1 && attempt < 3) continue;
+                if (r.ExitCode == -1 && attempt < 5) continue;
                 Check.Equal(0, r.ExitCode);
                 Check.False(r.TimedOut, "a child that exited on time was reported timed out (" + seen.Count + " callbacks)");
                 Check.Equal(120, r.StandardOutput.Split(new[] { Environment.NewLine }, StringSplitOptions.RemoveEmptyEntries).Length);
@@ -95,7 +96,7 @@ namespace ToolBelt.Tests.Threading
                 var r = ProcessRunner.Run("cmd.exe", "/c \"" + Path.Combine(dir, "g.cmd") + "\"", new ProcessRunOptions
                 {
                     WorkingDirectory = dir,
-                    Timeout = TimeSpan.FromSeconds(2),
+                    Timeout = TimeSpan.FromSeconds(5), // 2 s: under heavy load the grandchild had written only 3 lines
                     OnOutputLine = l => Interlocked.Increment(ref calls),
                 });
                 long took = sw.ElapsedMilliseconds;
@@ -103,7 +104,7 @@ namespace ToolBelt.Tests.Threading
                 Check.True(Volatile.Read(ref calls) > 5, "the grandchild wrote " + calls + " lines");
                 Check.True(r.TimedOut, "a grandchild still writing ends the run timed out");
                 Check.Equal(0, r.ExitCode);
-                Check.True(took < 8000, "took " + took + " ms");
+                Check.True(took < 20000, "took " + took + " ms");
             }
             finally
             {

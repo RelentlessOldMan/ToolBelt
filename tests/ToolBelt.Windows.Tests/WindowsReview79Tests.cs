@@ -30,7 +30,8 @@ namespace ToolBelt.Windows.Tests
             using var primary = SingleInstanceApp.Start(id, Array.Empty<string>());
             Check.True(primary.IsPrimary);
             using var release = new ManualResetEventSlim();
-            primary.SecondInstanceStarted += (_, e) => release.Wait(TimeSpan.FromSeconds(30));
+            // Held until the launches end: with 30 s, a loop slowed past that under heavy load let the handler go and admitted 103.
+            primary.SecondInstanceStarted += (_, e) => release.Wait(TimeSpan.FromMinutes(5));
             int forwarded = 0, refused = 0;
             try
             {

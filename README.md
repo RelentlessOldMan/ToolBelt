@@ -1019,6 +1019,7 @@ tests/
       NumericsCoreReview330Tests.cs (round 330: UnitConvert.TryParse read exactly, ToleranceCheck's rounding ties, AdaptiveSimpson's reversed bounds)
       NumericsCoreReview331Tests.cs (round 331: Derivative and Richardson when a difference overflows, long decimals' exponent, the parsers' own grammar)
       NumericsCoreReview332Tests.cs (round 332: Richardson with two infinite slopes, Newton's numeric derivative at the range's edge, Polynomial.Fit at large x)
+      NumericsCoreReview333Tests.cs (round 333: Trapezoid's overflow fallback, Polynomial.Fit with subnormal y, coefficients past the range and extreme x scales)
       NumericsExtremeReview56Tests.cs (round 56, cross-cutting: values near MaxValue, subnormals, infinities, sizes past Array.MaxLength)
       NumericsReviewRegressionTests.cs  (2026-10-05 review regressions: Numerics and Signal)
       StreamingQuantileTests.cs

@@ -178,10 +178,10 @@ namespace ToolBelt.Windows.Tests
             primary.SecondInstanceStarted += (_, e) => { received = e.Args.ToArray(); got.Set(); };
             var args = new string[5000];
             for (int i = 0; i < args.Length; i++) args[i] = "f" + i.ToString(CultureInfo.InvariantCulture) + ".txt";
-            using var other = SingleInstanceApp.Start(id, args, TimeSpan.FromSeconds(10));
+            using var other = SingleInstanceApp.Start(id, args, TimeSpan.FromSeconds(60)); // 10 s was short under heavy load
             Check.False(other.IsPrimary);
             Check.True(other.ForwardedToPrimary, "not forwarded");
-            Check.True(got.Wait(TimeSpan.FromSeconds(10)), "not delivered");
+            Check.True(got.Wait(TimeSpan.FromSeconds(60)), "not delivered");
             Check.Equal(args.Length, received!.Length);
             for (int i = 0; i < args.Length; i++) Check.Equal(args[i], received[i]);
         }

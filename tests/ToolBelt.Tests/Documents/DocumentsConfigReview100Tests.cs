@@ -105,7 +105,8 @@ namespace ToolBelt.Tests.Documents
             var sw = Stopwatch.StartNew();
             Tree t = ConfigBinder.Bind<Tree>(keys);
             sw.Stop();
-            Check.True(sw.ElapsedMilliseconds < 4000, $"8,000 keys bound in {sw.ElapsedMilliseconds} ms");
+            // Quadratic took 29 s and linear under 1 s; 15 s leaves room for heavy load (9 s seen).
+            Check.True(sw.ElapsedMilliseconds < 15000, $"8,000 keys bound in {sw.ElapsedMilliseconds} ms");
             // Every configured leaf was bound.
             foreach (string key in keys.Keys)
             {

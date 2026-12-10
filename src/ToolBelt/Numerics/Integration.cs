@@ -20,10 +20,10 @@ namespace ToolBelt.Numerics
             for (int i = 1; i < y.Count; i++)
                 sum += Panel(y[i - 1], y[i], dx);
             if (IsFinite(sum) || !AllFinite(y)) return sum;
-            double scaled = 0, w = dx * Tiny;
+            double large = 0, small = 0;
             for (int i = 1; i < y.Count; i++)
-                scaled += (0.5 * y[i - 1] + 0.5 * y[i]) * Tiny * w;
-            return scaled * Big * Big;
+                Add(Panel(y[i - 1], y[i], dx), 0.5 * y[i - 1] + 0.5 * y[i], dx * Tiny, ref large, ref small);
+            return Total(large, small);
         }
 
         /// <summary>Trapezoidal integral of samples at arbitrary ascending x positions.</summary>
@@ -42,19 +42,37 @@ namespace ToolBelt.Numerics
                     sum += Panel(y[i - 1], y[i], h);
             }
             if (IsFinite(sum) || !AllFinite(x) || !AllFinite(y)) return sum;
-            double scaled = 0;
+            double large = 0, small = 0;
             for (int i = 1; i < y.Count; i++)
             {
                 double h = x[i] - x[i - 1];
+                double panel = IsFinite(h) ? Panel(y[i - 1], y[i], h) : 2 * Panel(y[i - 1], y[i], 0.5 * x[i] - 0.5 * x[i - 1]);
                 double w = IsFinite(h) ? h * Tiny : (0.5 * x[i] - 0.5 * x[i - 1]) * (2 * Tiny);
-                scaled += (0.5 * y[i - 1] + 0.5 * y[i]) * Tiny * w;
+                Add(panel, 0.5 * y[i - 1] + 0.5 * y[i], w, ref large, ref small);
             }
-            return scaled * Big * Big;
+            return Total(large, small);
         }
 
         // Finite panels past double range (1e308 over a width of 10) were summed as ±∞: two opposite ones gave NaN, and a
-        // larger finite remainder could not outweigh one. Then the panels are summed again scaled by 2⁻¹¹⁰⁰, where neither a
-        // panel nor a sum of 2³¹ of them overflows, and scaled back: a signed ∞ past double range, the value if it cancels.
+        // larger finite remainder could not outweigh one. Then the panels are summed again in two parts: those of 2⁹⁷⁰ or
+        // more scaled by 2⁻¹¹⁰⁰, where neither a panel nor a sum of 2³¹ of them overflows, and the rest as they are (2³¹ of
+        // them stay under 2¹⁰⁰¹). Scaled back, that is a signed ∞ past double range, the value if it cancels. Every panel
+        // scaled took those under about 6.7e7 to 0: 1e308, −1e308 and two panels of 1 over a width of 10 gave 0, not 15.
+        private static void Add(double panel, double mean, double w, ref double large, ref double small)
+        {
+            if (Math.Abs(panel) < Threshold) small += panel;
+            else large += mean * Tiny * w;
+        }
+
+        private static double Total(double large, double small)
+        {
+            if (large == 0) return small;
+            double back = large * Big * Big;
+            // Past double range the small part is far above 2⁻¹¹⁰⁰'s rounding of it, so it joins the scaled sum.
+            return IsFinite(back) ? back + small : (large + small * Tiny * Tiny) * Big * Big;
+        }
+
+        private static readonly double Threshold = BitConverter.Int64BitsToDouble((long)(1023 + 970) << 52); // 2⁹⁷⁰
         private static readonly double Tiny = BitConverter.Int64BitsToDouble((long)(1023 - 550) << 52); // 2⁻⁵⁵⁰
         private static readonly double Big = BitConverter.Int64BitsToDouble((long)(1023 + 550) << 52);  // 2⁵⁵⁰
 
@@ -215,11 +233,11 @@ namespace ToolBelt.Numerics
             // As in Trapezoid: past double range the running sum went to infinity, and opposite panels after it gave NaN
             // where Trapezoid gave the total. Those values come from the scaled sum, so the last one equals Trapezoid's.
             if (AllFiniteValues(result) || !AllFinite(y)) return result;
-            double scaled = 0, w = dx * Tiny;
+            double large = 0, small = 0;
             for (int i = 1; i < y.Count; i++)
             {
-                scaled += (0.5 * y[i - 1] + 0.5 * y[i]) * Tiny * w;
-                if (!IsFinite(result[i])) result[i] = scaled * Big * Big;
+                Add(Panel(y[i - 1], y[i], dx), 0.5 * y[i - 1] + 0.5 * y[i], dx * Tiny, ref large, ref small);
+                if (!IsFinite(result[i])) result[i] = Total(large, small);
             }
             return result;
         }

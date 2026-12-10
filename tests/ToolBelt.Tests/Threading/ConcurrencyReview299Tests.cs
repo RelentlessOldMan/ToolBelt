@@ -62,16 +62,18 @@ namespace ToolBelt.Tests.Threading
             {
                 MostlyOnTime("hedged", delay, () =>
                 {
-                    var starts = new long[2];
+                    // From the call, when the hedge's timer starts: timed from the first attempt's own start, a pool that
+                    // ran that attempt late under load made the second look early (20 of 20, by −0.02 ms).
+                    long second = 0;
                     var clock = Stopwatch.StartNew();
                     int result = TaskRace.Hedged((n, ct) =>
                     {
-                        starts[n] = clock.ElapsedTicks;
+                        if (n == 1) second = clock.ElapsedTicks;
                         // The first attempt loses; the race cancels it and waits for it to end.
                         return n == 0 ? Task.Delay(30000, ct).ContinueWith(_ => 0, TaskScheduler.Default) : Task.FromResult(1);
                     }, delay, 2).GetAwaiter().GetResult();
                     Check.Equal(1, result);
-                    return TimeSpan.FromSeconds((double)(starts[1] - starts[0]) / Stopwatch.Frequency);
+                    return TimeSpan.FromSeconds((double)second / Stopwatch.Frequency);
                 });
             }
         }
