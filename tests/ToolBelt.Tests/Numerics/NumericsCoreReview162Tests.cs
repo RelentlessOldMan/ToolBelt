@@ -336,7 +336,9 @@ namespace ToolBelt.Tests.Numerics
             Check.Equal(0.0, Integration.AdaptiveSimpson(x => x * x * x, -1e100, 1e100));
             Check.Equal(0.0, Integration.AdaptiveSimpson(x => x, -1e308, 1e308));
             Rel(1e300, Integration.AdaptiveSimpson(x => x + 2.5e145, -2e154, 2e154), 1e-6, "x + c over ±2e154, halves ±2e308");
-            var e = Check.Throws<InvalidOperationException>(() => Integration.AdaptiveSimpson(x => x, -1e200, 1e200));
+            // Round 334: x is exactly odd, so its noise is known to be 0; x + 1, its 1 below that noise, is refused.
+            Check.Equal(0.0, Integration.AdaptiveSimpson(x => x, -1e200, 1e200));
+            var e = Check.Throws<InvalidOperationException>(() => Integration.AdaptiveSimpson(x => x + 1, -1e200, 1e200));
             Check.True(e.Message.Contains("double precision"), e.Message);
             // An infinite half and a finite one: ∫ x over [−1e200, 2e200] is 1.5e400, past range.
             Check.Equal(double.PositiveInfinity, Integration.AdaptiveSimpson(x => x, -1e200, 2e200));

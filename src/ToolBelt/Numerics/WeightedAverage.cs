@@ -73,7 +73,9 @@ namespace ToolBelt.Numerics
                     Accumulate(ref total, ref totalErr, ScaleB(weights[i], weightShift));
                 }
                 double qHi = dev / total, qLo = 0;
-                if (qHi != 0 && !double.IsNaN(qHi) && !double.IsInfinity(qHi))
+                // Also when the deviations' sum cancels to 0: their rounding errors are then the whole of it, and skipping
+                // the correction returned the value nearest 0 ({1e308, 1e308, −7e307, −1.3e308, 1} gave 1, not −2e291).
+                if (!double.IsNaN(qHi) && !double.IsInfinity(qHi))
                 {
                     // A quotient near the top of the range is corrected at 2^-64 (exact), where the split cannot overflow:
                     // skipping the correction there dropped devErr and totalErr too ({6.72e307, -8.86e307} weighted

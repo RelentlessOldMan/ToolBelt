@@ -1020,6 +1020,7 @@ tests/
       NumericsCoreReview331Tests.cs (round 331: Derivative and Richardson when a difference overflows, long decimals' exponent, the parsers' own grammar)
       NumericsCoreReview332Tests.cs (round 332: Richardson with two infinite slopes, Newton's numeric derivative at the range's edge, Polynomial.Fit at large x)
       NumericsCoreReview333Tests.cs (round 333: Trapezoid's overflow fallback, Polynomial.Fit with subnormal y, coefficients past the range and extreme x scales)
+      NumericsCoreReview334Tests.cs (round 334: Fit noise past the range, Simpson and AdaptiveSimpson overflow fallbacks, Means and WeightedAverage near cancellation)
       NumericsExtremeReview56Tests.cs (round 56, cross-cutting: values near MaxValue, subnormals, infinities, sizes past Array.MaxLength)
       NumericsReviewRegressionTests.cs  (2026-10-05 review regressions: Numerics and Signal)
       StreamingQuantileTests.cs

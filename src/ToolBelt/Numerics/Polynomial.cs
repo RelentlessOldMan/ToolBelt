@@ -69,8 +69,9 @@ namespace ToolBelt.Numerics
         /// values cannot determine the fit (fewer distinct x than degree + 1, counted after the scaling), or when they
         /// determine it too poorly for doubles (the triangular factor's smallest diagonal below 10⁻¹⁵ of its largest), or
         /// when x is so large that a coefficient in x falls below the double range and the fit would miss y by more than
-        /// 10⁻⁹ of its largest magnitude (degree 2 at x near 1e170 needs an x² coefficient near 1e-338), or when a
-        /// coefficient in x is past the double range (a slope of 3e308).
+        /// 10⁻⁹ of its largest magnitude (degree 2 at x near 1e170 needs an x² coefficient near 1e-338), or likewise
+        /// when a coefficient in x is past the double range (a slope of 3e308). A coefficient past the range whose term
+        /// is within that bound (rounding noise at tiny x) is returned as 0.
         /// </summary>
         public static Polynomial Fit(IReadOnlyList<double> x, IReadOnlyList<double> y, int degree)
         {
@@ -189,19 +190,29 @@ namespace ToolBelt.Numerics
             // exactly (a subnormal scaled back is exact): charged a whole step, the exact fit {0, 3ε} to 0, 3ε, .., 12ε at
             // x = 0..4 was refused.
             double total = lost * Math.Pow(2, ey);
+            bool past = false;
             for (int j = 0; j < m; j++)
             {
                 double c = coeffs[j];
                 coeffs[j] = ScaleB(c, ey - j * ex);
+                // A coefficient past the double range came back as ∞ ({0, 0.5} to {0, 1.5e308} gave a slope of ∞, and the
+                // fit evaluated to NaN at 0). It is dropped at the cost of its whole term, as an underflow is: refused
+                // outright, the rounding noise of a coefficient whose true value is 0 refused fits at small x ({0, 1, 2, 3}
+                // at x = k·1e-200, degree 2, is exactly 1e200·x).
+                if (!(Math.Abs(coeffs[j]) <= double.MaxValue))
+                {
+                    past = true;
+                    coeffs[j] = 0;
+                    total += Math.Pow(2, Lb(Math.Abs(c)) + ey + j * lx);
+                    continue;
+                }
                 double error = Math.Abs(c - ScaleB(coeffs[j], j * ex - ey));
                 if (Math.Abs(coeffs[j]) < MinNormal) total += Math.Pow(2, Lb(error) + ey + j * lx); // exact: 2^-∞ = 0
-                // A coefficient past the double range came back as ∞ ({0, 0.5} to {0, 1.5e308} gave a slope of ∞, and the
-                // fit evaluated to NaN at 0).
-                if (!(Math.Abs(coeffs[j]) <= double.MaxValue))
-                    throw new InvalidOperationException($"A degree-{degree} fit to this data needs coefficients in x too large for doubles.");
             }
             if (!(total <= 1e-9 * yMax + double.Epsilon))
-                throw new InvalidOperationException($"A degree-{degree} fit at x this large needs coefficients in x too small for doubles.");
+                throw new InvalidOperationException(past
+                    ? $"A degree-{degree} fit to this data needs coefficients in x too large for doubles."
+                    : $"A degree-{degree} fit at x this large needs coefficients in x too small for doubles.");
             return new Polynomial(coeffs);
         }
 

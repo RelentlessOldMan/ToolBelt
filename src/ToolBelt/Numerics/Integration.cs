@@ -100,52 +100,61 @@ namespace ToolBelt.Numerics
             RequireSamples(y);
             if (!(dx > 0) || double.IsInfinity(dx)) throw new ArgumentOutOfRangeException(nameof(dx), dx, "Spacing must be positive and finite.");
 
-            double sum = SimpsonSum(y, dx, 1);
-            if (IsFinite(sum) || !AllFinite(y)) return sum;
-            // The panels fit but their running sum overflowed ([6e307 × 5, −6e307 × 2] over 1 gave ∞ for 1.6e308): summed
-            // again on samples scaled by 2⁻⁵⁵⁰, as Trapezoid does, and scaled back.
-            return SimpsonSum(y, dx, Tiny) * Big;
-        }
-
-        private static double SimpsonSum(IReadOnlyList<double> samples, double dx, double scale)
-        {
-            var y = new Scaled(samples, scale);
+            var one = new Scaled(y, 1);
             int intervals = y.Count - 1;
             int even = intervals - (intervals % 2); // largest even interval count
             double sum = 0;
+            for (int i = 0; i < even; i += 2) sum += SimpsonPair(one, i, dx);
+            if (even != intervals) sum += SimpsonTail(one, intervals, dx);
+            if (IsFinite(sum) || !AllFinite(y)) return sum;
+            // The pieces fit but their running sum overflowed ([6e307 × 5, −6e307 × 2] over 1 gave ∞ for 1.6e308): as in
+            // Trapezoid, those of 2⁹⁷⁰ or more are summed again on samples scaled by 2⁻⁵⁵⁰ and the rest as they are. Every
+            // piece on scaled samples lost those below about 2⁻⁴⁷⁴: [0, 1e308, 0, 1e308, 0, −1e308, 0, −1e308, 1e-200,
+            // 1e-200, 1e-200] over 1 gave 0, not 2e-200.
+            var down = new Scaled(y, Tiny);
+            double large = 0, small = 0;
+            for (int i = 0; i < even; i += 2)
+            {
+                double piece = SimpsonPair(one, i, dx);
+                if (Math.Abs(piece) < Threshold) small += piece;
+                else large += SimpsonPair(down, i, dx);
+            }
+            if (even != intervals)
+            {
+                double piece = SimpsonTail(one, intervals, dx);
+                if (Math.Abs(piece) < Threshold) small += piece;
+                else large += SimpsonTail(down, intervals, dx);
+            }
+            if (large == 0) return small;
+            double back = large * Big;
+            return IsFinite(back) ? back + small : (large + small * Tiny) * Big;
+        }
+
+        // The Simpson piece over samples i, i + 1, i + 2.
+        private static double SimpsonPair(Scaled y, int i, double dx)
+        {
             // A subnormal dx / 3 rounds (ε / 3 is 0, so [1, 1, 1] over ε integrated to 0): there the samples are scaled
             // first and divided after. Elsewhere dx / 3 is kept, so ordinary results are unchanged.
             bool tiny = dx < 1e-290;
-            for (int i = 0; i < even; i += 2)
+            double s = y[i] + 4 * y[i + 1] + y[i + 2];
+            // Samples near double.MaxValue overflow the weighted sum: use eighths of it instead.
+            if (double.IsInfinity(s) && IsFinite(y[i]) && IsFinite(y[i + 1]) && IsFinite(y[i + 2]))
             {
-                double s = y[i] + 4 * y[i + 1] + y[i + 2];
-                // Samples near double.MaxValue overflow the weighted sum: use eighths of it instead.
-                if (double.IsInfinity(s) && IsFinite(y[i]) && IsFinite(y[i + 1]) && IsFinite(y[i + 2]))
-                {
-                    double eighths = 0.125 * y[i] + 0.5 * y[i + 1] + 0.125 * y[i + 2];
-                    sum += tiny ? eighths * dx / 3.0 * 8 : eighths * (dx / 3.0) * 8;
-                }
-                else
-                    sum += tiny ? s * dx / 3.0 : s * (dx / 3.0);
+                double eighths = 0.125 * y[i] + 0.5 * y[i + 1] + 0.125 * y[i + 2];
+                return tiny ? eighths * dx / 3.0 * 8 : eighths * (dx / 3.0) * 8;
             }
-            if (even != intervals) // trailing odd interval
-            {
-                int n = intervals;
-                if (n >= 2)
-                {
-                    double t = 5.0 / 12 * y[n] + 8.0 / 12 * y[n - 1] - 1.0 / 12 * y[n - 2];
-                    // As above: near double.MaxValue the combination overflows, so use halves of it.
-                    if (double.IsInfinity(t) && IsFinite(y[n]) && IsFinite(y[n - 1]) && IsFinite(y[n - 2]))
-                        sum += dx * (5.0 / 24 * y[n] + 8.0 / 24 * y[n - 1] - 1.0 / 24 * y[n - 2]) * 2;
-                    else
-                        sum += dx * t;
-                }
-                else
-                {
-                    sum += Panel(y[n - 1], y[n], dx);
-                }
-            }
-            return sum;
+            return tiny ? s * dx / 3.0 : s * (dx / 3.0);
+        }
+
+        // The trailing odd interval ending at sample n.
+        private static double SimpsonTail(Scaled y, int n, double dx)
+        {
+            if (n < 2) return Panel(y[n - 1], y[n], dx);
+            double t = 5.0 / 12 * y[n] + 8.0 / 12 * y[n - 1] - 1.0 / 12 * y[n - 2];
+            // As above: near double.MaxValue the combination overflows, so use halves of it.
+            if (double.IsInfinity(t) && IsFinite(y[n]) && IsFinite(y[n - 1]) && IsFinite(y[n - 2]))
+                return dx * (5.0 / 24 * y[n] + 8.0 / 24 * y[n - 1] - 1.0 / 24 * y[n - 2]) * 2;
+            return dx * t;
         }
 
         // The samples times a power of two (exact unless it underflows), read on demand.
@@ -160,9 +169,12 @@ namespace ToolBelt.Numerics
 
         /// <summary>
         /// Adaptive Simpson integration of <paramref name="f"/> over [a, b] to the given absolute tolerance (or to
-        /// round-off, relative to the integral, when that is coarser). Throws <see cref="InvalidOperationException"/>
-        /// if f returns NaN or infinity (e.g. an endpoint singularity) or the tolerance is not met within
-        /// <paramref name="maxEvaluations"/> function evaluations. The range is always split into at least 32 pieces
+        /// round-off when that is coarser: round-off relative to the integral of |f|, not of f, since pieces that cancel
+        /// keep their own rounding; x + 1 over ±1e10 is 2e10 to within about 2e3). Throws
+        /// <see cref="InvalidOperationException"/> if f returns NaN or infinity (e.g. an endpoint singularity), if the
+        /// tolerance is not met within <paramref name="maxEvaluations"/> function evaluations, or if pieces past the
+        /// double range cancel to within 10⁻¹² of their own size, where what is left cannot be resolved (unless f is
+        /// exactly odd about the middle of [a, b] at every sample, as x³ over ±1e100 is: then 0). The range is always split into at least 32 pieces
         /// (65 samples) before a piece may be accepted; a feature narrower than that grid that falls between its samples
         /// can still be missed.
         /// </summary>
@@ -191,10 +203,20 @@ namespace ToolBelt.Numerics
             // 2⁻⁵⁵⁰ first, and 2⁻¹¹⁰⁰ only if that still overflows: 2⁻¹¹⁰⁰ alone took every sample below 2²⁶ to 0, so 1
             // over ±1e308 integrated to 0, not ∞. A sample lost at either scale is 2⁻⁵²³ of the piece that overflowed.
             double scaled = 0, back = 0;
+            // Each sample is also checked against its mirror, f(a + b − x), for the noise case below.
+            double sum = a + b;
+            bool odd = false;
             for (int pass = 1; pass <= 2; pass++)
             {
-                Func<double, double> g = pass == 1 ? x => f(x) * Tiny : (Func<double, double>)(x => f(x) * Tiny * Tiny);
+                int p = pass;
                 double ga = Down(fa, pass), gb = Down(fb, pass), gm = Down(fm, pass);
+                odd = ga + gb == 0 && gm + Down(Eval(f, sum - m), pass) == 0;
+                Func<double, double> g = x =>
+                {
+                    double v = Down(f(x), p);
+                    if (odd && v + Down(f(sum - x), p) != 0) odd = false;
+                    return v;
+                };
                 mass = 0;
                 excess = 0;
                 double down = Down(tolerance, pass);
@@ -202,7 +224,14 @@ namespace ToolBelt.Numerics
                 back = pass == 1 ? scaled * Big : scaled * Big * Big;
                 if (IsFinite(scaled)) { Met(scaled, excess, down, mass); break; }
             }
-            if (IsFinite(back) || Math.Abs(scaled) > 1e-12 * mass) return back;
+            // Checked whether or not it scales back into range: in range, that noise was returned as the integral
+            // (5e305·x(64 − x²), exactly odd in doubles over ±8, gave 7.98e292, not 0), and samples lost to the scaling
+            // went unnoticed (a tail of 1e-200·(x − 8) on [8, 24] after it gave 0, not 1.28e-198).
+            if (Math.Abs(scaled) > 1e-12 * mass) return back;
+            // Within that noise the integral is 0 only if f is exactly odd about the middle at every sample, as x³ over
+            // ±1e100 is. An exact 0 alone was not enough: x·1e298 + 1e288 over ±1e10 cancels to 0, as does an odd f with
+            // a tail lost to the scaling.
+            if (odd) return 0;
             throw new InvalidOperationException(
                 "The integral cancels between pieces beyond the double range, below the rounding of those pieces; it cannot be resolved in double precision.");
         }

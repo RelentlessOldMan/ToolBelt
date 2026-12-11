@@ -1,6 +1,7 @@
 // ToolBelt drop-in — fully self-contained (BCL only).
 using System;
 using System.Collections.Generic;
+using System.Numerics;
 
 namespace ToolBelt.Numerics
 {
@@ -33,10 +34,10 @@ namespace ToolBelt.Numerics
             if (negInf) return double.NegativeInfinity;
             if (double.IsInfinity(sum))
             {
-                // The sum of finite values overflowed (two 1e308s); Σ(x/n) cannot.
-                sum = 0;
-                for (int i = 0; i < values.Count; i++) sum += values[i] / values.Count;
-                return Math.Min(Math.Max(sum, min), max);
+                // The sum of finite values overflowed (two 1e308s). Σ(x/n) could not, but rounded every term, which values
+                // that nearly cancel are left with ({1e308, 1e308, −7e307, −1.3e308} gave 0, not −2.49e291): summed
+                // exactly, as integers at the least exponent, and rounded once.
+                return Math.Min(Math.Max(ExactMean(values), min), max);
             }
             // Held in [min, max] as the other means are: sum / n rounds twice, so {0.1, 0.1, 0.1} gave 0.10000000000000002.
             return Math.Min(Math.Max(sum / values.Count, min), max);
@@ -129,6 +130,74 @@ namespace ToolBelt.Numerics
             while (k > 1000) { x *= Pow2(1000); k -= 1000; }
             while (k < -1000) { x *= Pow2(-1000); k += 1000; }
             return x * Pow2(k);
+        }
+
+        // Σ values / n rounded once, for finite values.
+        private static double ExactMean(IReadOnlyList<double> values)
+        {
+            int minE = int.MaxValue;
+            for (int i = 0; i < values.Count; i++)
+            {
+                SplitBits(values[i], out long mv, out int ev);
+                if (mv != 0) minE = Math.Min(minE, ev);
+            }
+            if (minE == int.MaxValue) return 0;
+            BigInteger num = BigInteger.Zero, den = values.Count;
+            for (int i = 0; i < values.Count; i++)
+            {
+                SplitBits(values[i], out long mv, out int ev);
+                if (mv != 0) num += (BigInteger)mv << (ev - minE);
+            }
+            if (num.IsZero) return 0;
+            // At least 66 bits of quotient, and a sticky bit for the remainder, so the one rounding is to nearest.
+            int k = (int)Math.Max(0, 66 - BitLength(BigInteger.Abs(num)) + BitLength(den));
+            BigInteger q = BigInteger.DivRem(num << k, den, out BigInteger rem);
+            q = (q << 1) + (rem.IsZero ? 0 : rem.Sign);
+            return RoundToDouble(q, (long)minE - k - 1);
+        }
+
+        // x = mantissa·2^exponent exactly, for a finite x.
+        private static void SplitBits(double x, out long mantissa, out int exponent)
+        {
+            long bits = BitConverter.DoubleToInt64Bits(x);
+            int be = (int)((bits >> 52) & 0x7FF);
+            long m = bits & 0xFFFFFFFFFFFFFL;
+            if (be == 0) be = 1; else m |= 1L << 52;
+            exponent = be - 1075;
+            mantissa = bits < 0 ? -m : m;
+        }
+
+        // m·2^e rounded once to the nearest double (ties to even), subnormals and overflow included.
+        private static double RoundToDouble(BigInteger m, long e)
+        {
+            if (m.IsZero) return 0;
+            bool neg = m.Sign < 0;
+            if (neg) m = -m;
+            long top = BitLength(m) - 1 + e;               // floor(log2 |m·2^e|)
+            if (top > 1023) return neg ? double.NegativeInfinity : double.PositiveInfinity;
+            long q = Math.Max(top - 52, -1074);            // the result's ulp
+            long shift = q - e;
+            BigInteger kept;
+            if (shift <= 0) kept = m << (int)-shift;
+            else
+            {
+                kept = m >> (int)shift;
+                BigInteger rest = m - (kept << (int)shift), half = BigInteger.One << (int)(shift - 1);
+                if (rest > half || (rest == half && !kept.IsEven)) kept += 1;
+            }
+            double r = (long)kept;                         // at most 2^53, so exact; 2^53·2^971 overflows to ∞
+            r = q >= -1022 ? r * Pow2((int)q) : r * Pow2(-1022) * Pow2((int)(q + 1022));
+            return neg ? -r : r;
+        }
+
+        private static long BitLength(BigInteger m)
+        {
+            byte[] b = m.ToByteArray();
+            int i = b.Length - 1;
+            while (i > 0 && b[i] == 0) i--;
+            long n = 8L * i;
+            for (int t = b[i]; t != 0; t >>= 1) n++;
+            return n;
         }
 
         private static double Pow2(int k) => BitConverter.Int64BitsToDouble((long)(k + 1023) << 52);
