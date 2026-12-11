@@ -137,6 +137,8 @@ namespace ToolBelt.Numerics
             if (maxIterations < 1) throw new ArgumentOutOfRangeException(nameof(maxIterations), maxIterations, "Need at least one iteration.");
             if (f is null) throw new ArgumentNullException(nameof(f));
             RequireTolerance(tolerance);
+            // f(∞) = 0 (1/x, e^−x) "converged" at ∞, and f ≡ 0 at NaN, as Brent once did; a root must be a finite x.
+            if (!IsFinite(x0)) return Failure(double.NaN, 0, "The starting guess x0 must be finite.");
             double x = x0;
             for (int i = 1; i <= maxIterations; i++)
             {
@@ -147,7 +149,9 @@ namespace ToolBelt.Numerics
                 if (double.IsInfinity(fx)) return Failure(x, i, "f overflowed the double range; Newton's method cannot proceed.");
                 // A small residual alone is not convergence (1e-15·(x − 5) is below 1e-12 at 0, e^−x at 28): the step
                 // must vanish too, as the tolerance is on x.
-                double dfx = derivative != null ? derivative(x) : NumericDerivative(f, x);
+                double dfx = derivative != null ? derivative(x) : NumericDerivative(f, x, fx);
+                if (derivative == null && double.IsNaN(dfx))
+                    return Failure(x, i, "f is not finite either side of x, so its derivative cannot be estimated; supply one.");
                 if (dfx == 0 || double.IsNaN(dfx))
                 {
                     if (Math.Abs(fx) < tolerance && ChangesSign(f, x, Tol(tolerance, x))) return Success(x, i, fx);
@@ -186,6 +190,8 @@ namespace ToolBelt.Numerics
             if (maxIterations < 1) throw new ArgumentOutOfRangeException(nameof(maxIterations), maxIterations, "Need at least one iteration.");
             if (f is null) throw new ArgumentNullException(nameof(f));
             RequireTolerance(tolerance);
+            // As Newton: 1/x "converged" at a guess of ∞.
+            if (!IsFinite(x0) || !IsFinite(x1)) return Failure(double.NaN, 0, "The starting guesses x0 and x1 must be finite.");
             double f0 = f(x0), f1 = f(x1);
             for (int i = 1; i <= maxIterations; i++)
             {
@@ -235,14 +241,21 @@ namespace ToolBelt.Numerics
         // Central difference with a step relative to |x|, so x ± h differs from x at any magnitude. A difference of two
         // finite values that overflows is taken from halves, which are exact there: the slope can fit though the difference
         // does not (Newton on 1e307·(x − 1e8) from 1e8 + 5 got ∞, a zero step, and stopped short of the root).
-        private static double NumericDerivative(Func<double, double> f, double x)
+        private static double NumericDerivative(Func<double, double> f, double x, double fx)
         {
             double h = 1e-7 * Math.Max(1, Math.Abs(x));
             double xp = x + h, xm = x - h;
             // One-sided where a step leaves the doubles: Newton on x − 1.7e308 from MaxValue took f(∞) and "vanished".
             if (double.IsInfinity(xp)) xp = x;
             else if (double.IsInfinity(xm)) xm = x;
-            double fp = f(xp), fm = f(xm), d = fp - fm;
+            double fp = f(xp), fm = f(xm);
+            // One-sided against f(x) where f is not finite on one side (x² − 2 at 1.34e154 overflows at x + h): the
+            // central difference was ∞, the step 0, and Newton said the step vanished. NaN when neither side is finite.
+            bool goodP = !double.IsNaN(fp) && !double.IsInfinity(fp), goodM = !double.IsNaN(fm) && !double.IsInfinity(fm);
+            if (!goodP && !goodM) return double.NaN;
+            if (!goodP) { fp = fx; xp = x; }
+            else if (!goodM) { fm = fx; xm = x; }
+            double d = fp - fm;
             if (double.IsInfinity(d)) return 2 * ((0.5 * fp - 0.5 * fm) / (xp - xm)); // an infinite f stays infinite in halves
             return d / (xp - xm);
         }

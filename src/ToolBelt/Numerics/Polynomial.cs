@@ -46,16 +46,20 @@ namespace ToolBelt.Numerics
             if (!double.IsInfinity(x) && (double.IsNaN(result) || double.IsInfinity(result)))
             {
                 // Horner can overflow partway to a value in range ({0.6M, −0.4M} at 3, M = double.MaxValue, gave −∞, not
-                // −1.08e308, and Fit refused that fit): worked again with the coefficients scaled down by the least power
-                // of two that holds it (exact, but for what underflows) and scaled back.
-                for (int k = 1; k <= 2048; k *= 2)
+                // −1.08e308, and Fit refused that fit): worked again as m·2^e with |m| < 1/2 and e ≥ 0, and rounded once at
+                // the end. m·x stays below M/2, and so does a coefficient scaled by 2^-e where e > 0; at e = 0 the sum can
+                // pass M only where the value itself does, past any return. (Scaling every coefficient by one power of two
+                // up to 2^-2048 underflowed them all: x³ at 1e300 came out 0, not ∞.) e is kept as low as it can go, and an
+                // overflow needs |x| ≥ 2^-53, so what a scaled coefficient loses below the subnormals is ~2^-1019 of m·x.
+                double m = 0;
+                int e = 0;
+                for (int i = last; i >= 0; i--)
                 {
-                    double scaled = ScaleB(_coefficients[last], -k);
-                    for (int i = last - 1; i >= 0; i--)
-                        scaled = scaled * x + ScaleB(_coefficients[i], -k);
-                    if (double.IsNaN(scaled) || double.IsInfinity(scaled)) continue;
-                    return ScaleB(scaled, k);
+                    Normalize(ref m, ref e);
+                    m = m * x + ScaleB(_coefficients[i], -e);
+                    if (double.IsNaN(m) || double.IsInfinity(m)) return result; // only from a coefficient that is not finite
                 }
+                return ScaleB(m, e);
             }
             return result;
         }
@@ -963,6 +967,16 @@ namespace ToolBelt.Numerics
         {
             int e = (int)((BitConverter.DoubleToInt64Bits(x) >> 52) & 0x7FF);
             return e == 0 ? Exponent(x * 18446744073709551616.0) - 64 : e - 1023;
+        }
+
+        // v·2^e unchanged, with |v| in [1/4, 1/2), or below it where e would go negative (e ≥ 0); exact, as a normal
+        // v is scaled into the normal range or up.
+        private static void Normalize(ref double v, ref int e)
+        {
+            if (v == 0) { e = 0; return; }
+            int s = Math.Max(-e, Exponent(Math.Abs(v)) + 2);
+            v = ScaleB(v, -s);
+            e += s;
         }
 
         // x·2^k without overflowing the factor itself (2^k alone is out of range for |k| > 1023), rounded once. Steps of
