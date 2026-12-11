@@ -70,10 +70,11 @@ namespace ToolBelt.Numerics
             double u = RoundTo(uncertainty, decimals);
             RequireInRange(u, nameof(uncertainty));
             // Rounding may carry into a new leading digit (0.0996 → 0.100; PDG's 950–999 → 0.10): keep `digits` digits of the result.
-            int roundedExponent = (int)Math.Floor(Math.Log10(u) + 1e-12);
-            if (roundedExponent > exponent)
+            // Counted in the rounded decimal digits: Log10 of the result missed the carry where that is subnormal (9.96e-321
+            // rounds to the double nearest 1e-320, 9.99988e-321, whose Log10 is below −320), keeping three digits.
+            if (BigInteger.Abs(RoundAt(uncertainty, -decimals)).ToString(CultureInfo.InvariantCulture).Length > digits)
             {
-                decimals = digits - 1 - roundedExponent;
+                decimals--;
                 u = RoundTo(uncertainty, decimals);
                 RequireInRange(u, nameof(uncertainty));
             }

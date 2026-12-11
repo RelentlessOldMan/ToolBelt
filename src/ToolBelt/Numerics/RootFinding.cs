@@ -152,6 +152,9 @@ namespace ToolBelt.Numerics
                     return Failure(x, i, "Derivative vanished; Newton's method cannot proceed.");
                 }
                 double next = x - fx / dfx;
+                // An overflowing step (x² − 2 from 1e308: f and f′ both ∞) went on as NaN and was reported as f returning
+                // NaN, with a root of NaN; Secant names it.
+                if (double.IsNaN(next) || double.IsInfinity(next)) return Failure(x, i, "Newton's step overflowed the double range.");
                 double t = Tol(tolerance, next);
                 if (Math.Abs(next - x) < t)
                 {

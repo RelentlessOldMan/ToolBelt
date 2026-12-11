@@ -84,7 +84,8 @@ namespace ToolBelt.Numerics
             // Near ±double.MaxValue x ± h overflowed and the result was NaN: take the one-sided difference toward zero.
             if (double.IsInfinity(xp)) xp = x;
             else if (double.IsInfinity(xm)) xm = x;
-            if (double.IsInfinity(xp - xm)) throw StepOverflows(x, step);
+            // Only the width overflowing (x ± 9e307 at 0) threw, naming x ± h: the slope is taken over half of it.
+            if (double.IsInfinity(xp - xm)) return WideSlope(f(xp), f(xm), 0.5 * xp - 0.5 * xm);
             if (xp == xm) throw StepTooSmall(x, step); // 0/0 = NaN
             return Slope(f(xp), f(xm), xp - xm); // the step actually taken, after rounding x ± h
         }
@@ -117,12 +118,13 @@ namespace ToolBelt.Numerics
             // spacing, and dividing by it reported 1.0000000000000002 for f(x) = x (and 0 at x = 1e8).
             double xp1 = x + h, xm1 = x - h, xp2 = x + h / 2, xm2 = x - h / 2;
             double w1 = xp1 - xm1, w2 = xp2 - xm2;
-            // A step over MaxValue / 2 overflowed the 2h width and returned NaN, where Derivative names the step.
-            if (double.IsInfinity(w1)) throw StepOverflows(x, h);
             if (w2 == 0 || w1 == w2) throw StepTooSmall(x, h);
-            double d1 = Slope(f(xp1), f(xm1), w1);
+            // A step over MaxValue / 2 overflows the 2h width (it returned NaN, then threw though x ± h are finite): the
+            // slope and the ratio of the steps are taken over half-widths, which are exact there.
+            bool wide = double.IsInfinity(w1);
+            double d1 = wide ? WideSlope(f(xp1), f(xm1), 0.5 * xp1 - 0.5 * xm1) : Slope(f(xp1), f(xm1), w1);
             double d2 = Slope(f(xp2), f(xm2), w2);
-            double ratio = w1 / w2;
+            double ratio = wide ? (0.5 * xp1 - 0.5 * xm1) / (0.5 * xp2 - 0.5 * xm2) : w1 / w2;
             if (ratio == 2) return Extrapolate((4 * d2 - d1) / 3.0, d1, d2, 3); // cancels the leading O(h^2) error term
             return Extrapolate(d2 + (d2 - d1) / (ratio * ratio - 1), d1, d2, ratio * ratio - 1); // steps that rounded unevenly
         }
@@ -148,6 +150,15 @@ namespace ToolBelt.Numerics
             if (double.IsInfinity(d)) // an infinite a or b stays infinite in halves
                 return 2 * ((0.5 * a - 0.5 * b) / w);
             return d / w;
+        }
+
+        // (a − b) / (2·halfWidth), for a width past the double range: the difference halved (exact where it overflows, as
+        // its halves are then large) and divided once.
+        private static double WideSlope(double a, double b, double halfWidth)
+        {
+            double d = a - b;
+            if (double.IsInfinity(d)) return (0.5 * a - 0.5 * b) / halfWidth;
+            return Half(d, halfWidth, 0, true);
         }
 
         // The extrapolation d2 + (d2 − d1)/q: slopes past a quarter of double.MaxValue overflowed it (f = 1e308·x at 0 with

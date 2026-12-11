@@ -51,7 +51,43 @@ namespace ToolBelt.Numerics
             if (double.IsInfinity(sum) || !(Math.Abs(compensated) >= values.Count * 3.5527136788005009E-15 * magnitude))
                 return Math.Min(Math.Max(ExactMean(values), min), max);
             // Held in [min, max] as the other means are: sum / n rounds twice, so {0.1, 0.1, 0.1} gave 0.10000000000000002.
-            return Math.Min(Math.Max(compensated / values.Count, min), max);
+            // The quotient of the compensated sum rounded twice too, and was an ulp off in about 1 in 40 random sets
+            // ({1.1e-5, 6.1e-296, −7.8e-307, −13983.4765625, 41082208} gave 8213644.904689702, not ..703): it is corrected
+            // by the remainder, worked exactly, and a mean within its error bound of a rounding tie is worked exactly.
+            double mean = RoundedQuotient(sum, error, values.Count, magnitude);
+            if (double.IsNaN(mean)) mean = ExactMean(values);
+            return Math.Min(Math.Max(mean, min), max);
+        }
+
+        // (sum + error) / n rounded once, or NaN where that is not certain: the remainder of the quotient q is worked
+        // exactly (Dekker's product), and the correction it gives settles the rounding unless it lies within the sum's
+        // error (about 2ε² of Σ|x| over n, as compensated) of half an ulp of q.
+        private static double RoundedQuotient(double sum, double error, int n, double magnitude)
+        {
+            double s = sum + error, bv = s - sum, e = (sum - (s - bv)) + (error - bv);
+            if (s == 0) return e / n;
+            // The split holds below 2^995, and its error terms stay normal above 2^-900.
+            if (!(Math.Abs(s) < 1e299 && Math.Abs(s) > 1e-270)) return double.NaN;
+            double q = s / n, p = q * n;
+            double qh = Split(q, out double ql), nh = Split(n, out double nl);
+            double pl = ((qh * nh - p) + qh * nl + ql * nh) + ql * nl;
+            double t = (((s - p) - pl) + e) / n;
+            if (t == 0) return q;
+            long bits = BitConverter.DoubleToInt64Bits(q);
+            double next = BitConverter.Int64BitsToDouble(bits + ((t > 0) == (q > 0) ? 1 : -1));
+            double half = Math.Abs(next - q) / 2;
+            double doubt = 4 * 1.1102230246251565E-16 * Math.Abs(t) + 4 * 1.2325951644078309E-32 * magnitude;
+            if (Math.Abs(Math.Abs(t) - half) <= doubt) return double.NaN;
+            return q + t;
+        }
+
+        // x = hi + lo exactly, each with at most 26 significant bits (Veltkamp), for |x| below about 2^995.
+        private static double Split(double x, out double lo)
+        {
+            double c = 134217729.0 * x; // 2^27 + 1
+            double hi = c - (c - x);
+            lo = x - hi;
+            return hi;
         }
 
         /// <summary>Geometric mean (n-th root of the product), computed in log space. Requires positive values.</summary>

@@ -100,12 +100,15 @@ namespace ToolBelt.Tests.Numerics
             }
         }
 
-        // A step over MaxValue / 2 overflowed the 2h width and RichardsonDerivative returned NaN.
+        // A step over MaxValue / 2 overflowed the 2h width and RichardsonDerivative returned NaN. Since round 336 such a
+        // width is taken, and x + h past the range steps toward zero instead; only a step that is not finite names h.
         public void RichardsonDerivative_StepOverflowingTheWidth_NamesTheStep()
         {
-            Check.Equal("h", Check.Throws<ArgumentOutOfRangeException>(() => Differentiation.RichardsonDerivative(x => x, 0, 1e308)).ParamName);
-            Check.Equal("h", Check.Throws<ArgumentOutOfRangeException>(() => Differentiation.RichardsonDerivative(x => x, 1, 9e307)).ParamName);
+            Check.Equal(1.0, Differentiation.RichardsonDerivative(x => x, 0, 1e308));
+            Check.Equal(1.0, Differentiation.RichardsonDerivative(x => x, 1, 9e307));
             Check.Equal(1.0, Differentiation.RichardsonDerivative(x => x, 0, 8e307));
+            Check.Equal(1.0, Differentiation.RichardsonDerivative(x => x, 1e308, 1e308));
+            Check.Equal("h", Check.Throws<ArgumentOutOfRangeException>(() => Differentiation.RichardsonDerivative(x => x, 0, double.PositiveInfinity)).ParamName);
         }
 
         // ---------- Integration.AdaptiveSimpson ----------

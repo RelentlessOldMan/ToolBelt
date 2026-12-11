@@ -1,5 +1,6 @@
 // ToolBelt drop-in — fully self-contained (BCL only).
 using System;
+using System.Numerics;
 
 namespace ToolBelt.Numerics
 {
@@ -51,6 +52,15 @@ namespace ToolBelt.Numerics
                     for (int j = 0; j < bc; j++)
                         result[i, j] += aik * b[k, j];
                 }
+            for (int i = 0; i < ar; i++)
+                for (int j = 0; j < bc; j++)
+                    if (double.IsNaN(result[i, j]) || double.IsInfinity(result[i, j]))
+                    {
+                        var row = new double[ac];
+                        var column = new double[ac];
+                        for (int k = 0; k < ac; k++) { row[k] = a[i, k]; column[k] = b[k, j]; }
+                        result[i, j] = ExactDot(row, column, result[i, j]);
+                    }
             return result;
         }
 
@@ -66,9 +76,85 @@ namespace ToolBelt.Numerics
             {
                 double sum = 0;
                 for (int j = 0; j < cols; j++) sum += a[i, j] * x[j];
+                if (double.IsNaN(sum) || double.IsInfinity(sum))
+                {
+                    var row = new double[cols];
+                    for (int j = 0; j < cols; j++) row[j] = a[i, j];
+                    sum = ExactDot(row, x, sum);
+                }
                 result[i] = sum;
             }
             return result;
+        }
+
+        // Σ a[k]·b[k] summed exactly and rounded once, for a sum that came out ±∞ or NaN: summed in doubles, a running
+        // sum that overflowed stayed ∞ ({1e308, 1e308, −1e308}·{1, 1, 1} gave ∞, not 1e308), and opposite overflows met
+        // as NaN. A non-finite entry, or a product past the range with nothing to cancel it, keeps the plain result.
+        private static double ExactDot(double[] a, double[] b, double plain)
+        {
+            int n = a.Length, minE = int.MaxValue;
+            for (int k = 0; k < n; k++)
+            {
+                if (double.IsNaN(a[k]) || double.IsInfinity(a[k]) || double.IsNaN(b[k]) || double.IsInfinity(b[k])) return plain;
+                if (a[k] == 0 || b[k] == 0) continue;
+                SplitBits(a[k], out _, out int ea);
+                SplitBits(b[k], out _, out int eb);
+                minE = Math.Min(minE, ea + eb);
+            }
+            if (minE == int.MaxValue) return 0;
+            BigInteger sum = BigInteger.Zero;
+            for (int k = 0; k < n; k++)
+            {
+                if (a[k] == 0 || b[k] == 0) continue;
+                SplitBits(a[k], out long ma, out int ea);
+                SplitBits(b[k], out long mb, out int eb);
+                sum += ((BigInteger)ma * mb) << (ea + eb - minE);
+            }
+            return RoundToDouble(sum, minE);
+        }
+
+        // x = mantissa·2^exponent exactly, for a finite x.
+        private static void SplitBits(double x, out long mantissa, out int exponent)
+        {
+            long bits = BitConverter.DoubleToInt64Bits(x);
+            int be = (int)((bits >> 52) & 0x7FF);
+            long m = bits & 0xFFFFFFFFFFFFFL;
+            if (be == 0) be = 1; else m |= 1L << 52;
+            exponent = be - 1075;
+            mantissa = bits < 0 ? -m : m;
+        }
+
+        // m·2^e rounded once to the nearest double (ties to even), subnormals and overflow included.
+        private static double RoundToDouble(BigInteger m, long e)
+        {
+            if (m.IsZero) return 0;
+            bool neg = m.Sign < 0;
+            if (neg) m = -m;
+            long top = BitLength(m) - 1 + e;               // floor(log2 |m·2^e|)
+            if (top > 1023) return neg ? double.NegativeInfinity : double.PositiveInfinity;
+            long q = Math.Max(top - 52, -1074);            // the result's ulp
+            long shift = q - e;
+            BigInteger kept;
+            if (shift <= 0) kept = m << (int)-shift;
+            else
+            {
+                kept = m >> (int)shift;
+                BigInteger rest = m - (kept << (int)shift), half = BigInteger.One << (int)(shift - 1);
+                if (rest > half || (rest == half && !kept.IsEven)) kept += 1;
+            }
+            double r = (long)kept;                         // at most 2^53, so exact; 2^53·2^971 overflows to ∞
+            r = q >= -1022 ? r * Pow2((int)q) : r * Pow2(-1022) * Pow2((int)(q + 1022));
+            return neg ? -r : r;
+        }
+
+        private static long BitLength(BigInteger m)
+        {
+            byte[] bytes = m.ToByteArray();
+            int i = bytes.Length - 1;
+            while (i > 0 && bytes[i] == 0) i--;
+            long n = 8L * i;
+            for (int t = bytes[i]; t != 0; t >>= 1) n++;
+            return n;
         }
 
         /// <summary>
@@ -117,13 +203,25 @@ namespace ToolBelt.Numerics
             return x;
         }
 
+        /// <summary>
+        /// The determinant of a square A. Worked exactly and rounded once when that costs at most about 2^24
+        /// multiplications (n³ times the determinant's size in bits: about 70 × 70 full-precision doubles, 110 × 110 small
+        /// integers), so an exactly singular matrix gives 0 and an integer one its integer. Larger ones take the LU
+        /// product, where a matrix up to 256 × 256 that is exactly singular, as <see cref="Solve"/> settles it, still gives 0.
+        /// Throws if an entry is not finite.
+        /// </summary>
         public static double Determinant(double[,] a)
         {
             if (a is null) throw new ArgumentNullException(nameof(a));
             int n = RequireSquare(a);
+            // The LU product rounds at every step: {{−4, 4, 2, 2}, {−3, 5, 0, 3}, {−5, 3, 4, 1}, {1, 5, −4, 4}}, exactly
+            // singular, gave −7.1e-15, another integer matrix −4.000000000000059, and {{3, 1}, {1, fl(1/3)}} 0 (an exactly
+            // zero pivot), not 3·fl(1/3) − 1 = −5.6e-17.
+            if (ExactDeterminant(a, out double exact)) return exact;
             // Only an exactly zero pivot makes the determinant 0; a small one is a small (but real) determinant.
             if (!Decompose(a, out double[,] lu, out _, out int sign, out int[] shift, out int[] colShift, exactZeroOnly: true))
                 return 0.0;
+            if (n <= 256 && ExactlySingular(a)) return 0.0;
             // The running product kept as mantissa · 2^exponent: multiplied directly, 1e200 · 1e200 · 1e-200 · 1e-200
             // overflowed to ∞ on the way to 1. Only the final scale saturates (to ±∞ or 0). Each pivot is split too:
             // a mantissa in [1, 2) times a pivot of 1.5e308 overflowed before it was rescaled.
@@ -343,17 +441,79 @@ namespace ToolBelt.Numerics
             return true;
         }
 
-        // Whether the matrix of residues is singular modulo the prime p (Gaussian elimination in the field; m is overwritten).
-        private static bool SingularModulo(long[,] m, long p)
+        // det A exactly, rounded once, when every entry is finite and the work is at most about 2^24 multiplications:
+        // modulo enough primes just under 2^31 that their product passes twice Hadamard's bound, on the entries as
+        // integers (each row scaled by its own power of two, which det A carries back), joined by the Chinese remainder
+        // theorem.
+        private static bool ExactDeterminant(double[,] a, out double det)
+        {
+            det = 0;
+            int n = a.GetLength(0);
+            var low = new int[n];
+            double bound = 0;
+            long scale = 0;
+            bool zeroRow = false;
+            for (int i = 0; i < n; i++)
+            {
+                int lo = int.MaxValue, hi = int.MinValue;
+                for (int j = 0; j < n; j++)
+                {
+                    double v = a[i, j];
+                    if (double.IsNaN(v) || double.IsInfinity(v)) return false; // Decompose names it
+                    if (v == 0) continue;
+                    lo = Math.Min(lo, LowBit(v));
+                    hi = Math.Max(hi, Exponent(Math.Abs(v)));
+                }
+                if (lo == int.MaxValue) { zeroRow = true; continue; }
+                low[i] = lo;
+                scale += lo;
+                bound += hi - lo + 1 + 0.5 * Math.Log(n, 2);
+            }
+            if (zeroRow) return true;
+            double primes = Math.Ceiling((bound + 2) / 30);
+            if (primes * ((double)n * n * n / 3 + n * n) > 16777216) return false;
+            BigInteger value = BigInteger.Zero, modulus = BigInteger.One;
+            var m = new long[n, n];
+            long p = 2147483648;
+            for (int k = 0; k < primes; k++)
+            {
+                do p--; while (!IsPrime(p));
+                for (int i = 0; i < n; i++)
+                    for (int j = 0; j < n; j++) m[i, j] = Residue(a[i, j], low[i], p);
+                long residue = DeterminantModulo(m, p);
+                // value ≡ residue (mod p), kept in [0, modulus·p).
+                long have = (long)(value % p), step = (long)(modulus % p);
+                long t = (residue - have) % p;
+                if (t < 0) t += p;
+                t = (long)((BigInteger)t * PowMod(step, p - 2, p) % p);
+                value += modulus * t;
+                modulus *= p;
+            }
+            if (value * 2 > modulus) value -= modulus;
+            det = RoundToDouble(value, scale);
+            return true;
+        }
+
+        // Whether the matrix of residues is singular modulo the prime p (m is overwritten).
+        private static bool SingularModulo(long[,] m, long p) => DeterminantModulo(m, p) == 0;
+
+        // The determinant of the matrix of residues modulo the prime p, in [0, p) (Gaussian elimination in the field; m is
+        // overwritten).
+        private static long DeterminantModulo(long[,] m, long p)
         {
             int n = m.GetLength(0);
+            long det = 1;
             for (int k = 0; k < n; k++)
             {
                 int r = k;
                 while (r < n && m[r, k] == 0) r++;
-                if (r == n) return true;
+                if (r == n) return 0;
                 if (r != k)
+                {
                     for (int j = k; j < n; j++) (m[k, j], m[r, j]) = (m[r, j], m[k, j]);
+                    det = p - det;
+                }
+                det = det * m[k, k] % p;
                 long inverse = PowMod(m[k, k], p - 2, p);
                 for (int i = k + 1; i < n; i++)
                 {
@@ -366,7 +526,7 @@ namespace ToolBelt.Numerics
                     }
                 }
             }
-            return false;
+            return det;
         }
 
         // x / 2^low modulo p, in [0, p), for a finite x whose lowest set bit is at or above 2^low.

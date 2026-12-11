@@ -129,6 +129,7 @@ namespace ToolBelt.Numerics
 
             // Householder QR: reduce a to upper-triangular R, applying the same reflections to b.
             var diag = new double[m];
+            var vtvs = new double[m];
             for (int j = 0; j < m; j++)
             {
                 double norm = 0;
@@ -138,6 +139,7 @@ namespace ToolBelt.Numerics
                 if (norm == 0) continue;
                 a[j, j] -= alpha;                 // v = column − alpha·e_j, stored in place
                 double vtv = -2 * alpha * a[j, j]; // vᵀv = 2·norm·(norm + |a_jj|)
+                vtvs[j] = vtv;
                 for (int c = j + 1; c < m; c++)
                 {
                     double dot = 0;
@@ -160,12 +162,27 @@ namespace ToolBelt.Numerics
                     throw new InvalidOperationException($"The x values determine a degree-{degree} fit too poorly to solve in doubles.");
 
             var cu = new double[m];
-            for (int j = m - 1; j >= 0; j--)
+            BackSolve(a, diag, b, cu);
+            // One step of refinement on the residual, worked in double-double: the solve alone rounded the coefficients of
+            // exact data ({0, 1} to {1, 1} at degree 0 gave 0.9999999999999999, {0, 1, 2} to {1, 2, 3} a line
+            // 0.9999999999999998 + 1.0000000000000002·x), and a constant near double.MaxValue landed past it and was refused.
+            var residual = new double[n];
+            for (int k = 0; k < n; k++)
             {
-                double sum = b[j];
-                for (int c = j + 1; c < m; c++) sum -= a[j, c] * cu[c];
-                cu[j] = sum / diag[j];
+                double u = (x[k] - shift) / scale, top = cu[m - 1], low = 0;
+                for (int j = m - 2; j >= 0; j--)
+                {
+                    var (product, productError) = TwoProduct(top, u);
+                    double sum = product + cu[j], bv = sum - product;
+                    low = low * u + (productError + ((product - (sum - bv)) + (cu[j] - bv)));
+                    top = sum;
+                }
+                double target = ScaleB(y[k], -ey), d = target - top, dv = d - target; // b now holds Qᵀb
+                residual[k] = d + (((target - (d - dv)) + (-top - dv)) - low);
             }
+            double[] correction = Correction(a, diag, vtvs, residual);
+            for (int j = 0; j < m; j++)
+                if (!double.IsNaN(correction[j]) && !double.IsInfinity(correction[j])) cu[j] += correction[j];
 
             // Expand Σ cu_j·((x − shift)/scale)^j into powers of x: Horner with the linear factor p0 + p1·x, in units of
             // x of 2^ex, scale's own power of two (so p1 is in (1/2, 1]), taken out of each coefficient once at the end.
@@ -186,6 +203,17 @@ namespace ToolBelt.Numerics
             {
                 for (int k = len; k >= 1; k--) coeffs[k] = Times(coeffs[k], p0, k, lx, ref lost) + Times(coeffs[k - 1], p1, k, lx, ref lost);
                 coeffs[0] = Times(coeffs[0], p0, 0, lx, ref lost) + cu[j];
+            }
+            // Expanded from the fit in u, each coefficient in x carried that fit's rounding times x's offset to the power j,
+            // and every step of the expansion rounded: at x = 1e6 + 0.1k, degree 2, the constant of 0.5x² − 999998x +
+            // 499998000001 came out an ulp off, and the fit, evaluated at the data, missed its bound and was refused (as
+            // were about 6% of exact integer polynomials at integer offsets whose rounded coefficients clear it). Where
+            // every value is well inside the range (so nothing was lost above), the coefficients in x are expanded in
+            // double-double, refined once against the data, and rounded once.
+            if (lost == 0 && ExpandDoubleDouble(cu, shift, scale, ex, out double[] xHi, out double[] xLo))
+            {
+                RefineInX(a, diag, vtvs, x, y, ey, shift, scale, ex, xHi, xLo);
+                coeffs = xHi;
             }
             // In y's units and x's from here, where a coefficient may also land below the normal range in the final scaling;
             // up to one subnormal step of y is y's own rounding (a constant fit to subnormal y). That rounding is counted
@@ -234,6 +262,112 @@ namespace ToolBelt.Numerics
         }
 
         private const double MinNormal = 2.2250738585072014e-308;
+
+        // Σ cu_j·((x − shift)/scale)^j in powers of x (units of 2^ex), as Fit's expansion does, in double-double; false when
+        // a value leaves [2^-450, 2^450] (or 0), where the products' errors could overflow or underflow.
+        private static bool ExpandDoubleDouble(double[] cu, double shift, double scale, int ex, out double[] hi, out double[] lo)
+        {
+            int m = cu.Length;
+            hi = new double[m];
+            lo = new double[m];
+            double s = ScaleB(scale, -ex), p0h = -shift / scale, p1h = 1 / s;
+            // p0 and p1 are taken rounded: the refinement against the data that follows removes their error with the rest.
+            if (!Safe(shift) || !Safe(scale) || !Safe(p0h)) return false;
+            hi[0] = cu[m - 1];
+            for (int j = m - 2, len = 1; j >= 0; j--, len++)
+            {
+                for (int k = len; k >= 0; k--)
+                {
+                    if (!Safe(hi[k]) || (k > 0 && !Safe(hi[k - 1]))) return false;
+                    var (ah, al) = TimesDD(hi[k], lo[k], p0h);
+                    var (bh, bl) = k > 0 ? TimesDD(hi[k - 1], lo[k - 1], p1h) : (cu[j], 0.0);
+                    (hi[k], lo[k]) = PlusDD(ah, al, bh, bl);
+                }
+            }
+            foreach (double c in hi)
+                if (!Safe(c)) return false;
+            return true;
+        }
+
+        // One step of refinement of the coefficients in x themselves (units of 2^ex and of y's 2^ey), in double-double:
+        // the residual of y against them at the data, fitted in u by the same reflections and expanded, is added on.
+        // Left as they are where a value leaves the safe range.
+        private static void RefineInX(double[,] a, double[] diag, double[] vtvs, IReadOnlyList<double> x, IReadOnlyList<double> y,
+            int ey, double shift, double scale, int ex, double[] hi, double[] lo)
+        {
+            int m = hi.Length, n = x.Count;
+            var residual = new double[n];
+            for (int k = 0; k < n; k++)
+            {
+                double t = ScaleB(x[k], -ex), ph = hi[m - 1], pl = lo[m - 1];
+                if (!Safe(t)) return;
+                for (int j = m - 2; j >= 0; j--)
+                {
+                    if (!Safe(ph)) return;
+                    (ph, pl) = TimesDD(ph, pl, t);
+                    (ph, pl) = PlusDD(ph, pl, hi[j], lo[j]);
+                }
+                if (!Safe(ph)) return;
+                residual[k] = PlusDD(ScaleB(y[k], -ey), 0, -ph, -pl).Hi;
+            }
+            double[] cu = Correction(a, diag, vtvs, residual);
+            // The correction is small next to the coefficients: expanded in doubles, its own rounding is second order.
+            double p0 = -shift / scale, p1 = 1 / ScaleB(scale, -ex);
+            var dc = new double[m];
+            dc[0] = cu[m - 1];
+            for (int j = m - 2, len = 1; j >= 0; j--, len++)
+            {
+                for (int k = len; k >= 1; k--) dc[k] = dc[k] * p0 + dc[k - 1] * p1;
+                dc[0] = dc[0] * p0 + cu[j];
+            }
+            foreach (double c in dc)
+                if (double.IsNaN(c) || double.IsInfinity(c)) return;
+            for (int j = 0; j < m; j++) (hi[j], lo[j]) = PlusDD(hi[j], lo[j], dc[j], 0);
+        }
+
+        // The least-squares correction in u for a residual at the data: the reflections applied to it, then R solved.
+        private static double[] Correction(double[,] a, double[] diag, double[] vtvs, double[] residual)
+        {
+            int m = diag.Length, n = residual.Length;
+            for (int j = 0; j < m; j++)
+            {
+                if (diag[j] == 0) continue;
+                double db = 0;
+                for (int k = j; k < n; k++) db += a[k, j] * residual[k];
+                double fb = 2 * db / vtvs[j];
+                for (int k = j; k < n; k++) residual[k] -= fb * a[k, j];
+            }
+            var correction = new double[m];
+            BackSolve(a, diag, residual, correction);
+            return correction;
+        }
+
+        private static bool Safe(double v) => v == 0 || (Math.Abs(v) >= 3.5e-136 && Math.Abs(v) <= 2.9e135); // 2^-450, 2^450
+
+        private static (double Hi, double Lo) TimesDD(double ah, double al, double b)
+        {
+            var (p, e) = TwoProduct(ah, b);
+            e += al * b;
+            double h = p + e;
+            return (h, e - (h - p));
+        }
+
+        private static (double Hi, double Lo) PlusDD(double ah, double al, double bh, double bl)
+        {
+            double sum = ah + bh, v = sum - ah, e = ((ah - (sum - v)) + (bh - v)) + al + bl, h = sum + e;
+            return (h, e - (h - sum));
+        }
+
+        // Solves R·c = b for the upper triangle above diag (R's diagonal), as Householder QR leaves them in a.
+        private static void BackSolve(double[,] a, double[] diag, double[] b, double[] c)
+        {
+            for (int j = c.Length - 1; j >= 0; j--)
+            {
+                double sum = b[j];
+                for (int k = j + 1; k < c.Length; k++) sum -= a[j, k] * c[k];
+                c[j] = sum / diag[j];
+            }
+        }
 
         private static double Lb(double v) => Math.Log(v) / 0.69314718055994530942;
 

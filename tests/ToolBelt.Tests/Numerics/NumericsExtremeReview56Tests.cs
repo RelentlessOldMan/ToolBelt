@@ -377,9 +377,13 @@ namespace ToolBelt.Tests.Numerics
 
         public void Differentiation_StepThatOverflows_ThrowsNamingH()
         {
-            var ex = Check.Throws<ArgumentOutOfRangeException>(() => Differentiation.Derivative(x => x, 0, Max));
+            // Since round 336 a width past the range is taken (x ± MaxValue at 0), and x + h past it steps toward zero; only
+            // a step that is not finite names h.
+            Check.Equal(1.0, Differentiation.Derivative(x => x, 0, Max));
+            Check.Equal(1.0, Differentiation.Derivative(x => x, Max / 2, Max));
+            var ex = Check.Throws<ArgumentOutOfRangeException>(() => Differentiation.Derivative(x => x, 0, double.PositiveInfinity));
             Check.Equal("h", ex.ParamName);
-            Check.True(ex.Message.Contains("overflow"), ex.Message);
+            Check.True(ex.Message.Contains("finite"), ex.Message);
         }
 
         public void Integration_TrapezoidEndsNearMaxValue_IsFinite()

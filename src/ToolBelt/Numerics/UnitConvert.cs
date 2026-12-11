@@ -50,8 +50,6 @@ namespace ToolBelt.Numerics
             if (from.Category != to.Category)
                 throw new ArgumentException($"Cannot convert '{fromUnit}' ({from.Category}) to '{toUnit}' ({to.Category}).", nameof(toUnit));
 
-            if (fromUnit == toUnit) return value; // exact: the round trip through the base unit was not
-
             if (from.Category == "temperature")
             {
                 // −500 °C came back as −226.85 K.
@@ -61,8 +59,12 @@ namespace ToolBelt.Numerics
                 // The double nearest absolute zero stands for it: −459.67 °F is 1.6e-14 °F below it, and came back as
                 // a negative kelvin.
                 if (value == zero) return AbsoluteZero(toUnit);
+                // After that check: taken first, it let −500 °C to °C through.
+                if (fromUnit == toUnit) return value;
                 return Temperature(value, fromUnit, toUnit);
             }
+
+            if (fromUnit == toUnit) return value; // exact: the round trip through the base unit was not
 
             // Ratio first: value · factor overflowed for 1e308 km. The table's factors are short decimals, so their ratio
             // is taken in decimal: in doubles 0.3048 / 0.0254 is 12.000000000000002 and 0.001 / 1e-6 is 999.9999999999999.
