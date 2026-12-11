@@ -110,24 +110,24 @@ namespace ToolBelt.Numerics
             // The pieces fit but their running sum overflowed ([6e307 × 5, −6e307 × 2] over 1 gave ∞ for 1.6e308): as in
             // Trapezoid, those of 2⁹⁷⁰ or more are summed again on samples scaled by 2⁻⁵⁵⁰ and the rest as they are. Every
             // piece on scaled samples lost those below about 2⁻⁴⁷⁴: [0, 1e308, 0, 1e308, 0, −1e308, 0, −1e308, 1e-200,
-            // 1e-200, 1e-200] over 1 gave 0, not 2e-200.
+            // 1e-200, 1e-200] over 1 gave 0, not 2e-200. dx is scaled by 2⁻⁵⁵⁰ too, as Trapezoid's width is: with samples
+            // scaled alone a piece still overflowed for a dx past about 3e165, and opposite ones gave NaN ([1e308 × 3,
+            // −5e307 × 2] over 1e300).
             var down = new Scaled(y, Tiny);
-            double large = 0, small = 0;
+            double large = 0, small = 0, dxDown = dx * Tiny;
             for (int i = 0; i < even; i += 2)
             {
                 double piece = SimpsonPair(one, i, dx);
                 if (Math.Abs(piece) < Threshold) small += piece;
-                else large += SimpsonPair(down, i, dx);
+                else large += SimpsonPair(down, i, dxDown);
             }
             if (even != intervals)
             {
                 double piece = SimpsonTail(one, intervals, dx);
                 if (Math.Abs(piece) < Threshold) small += piece;
-                else large += SimpsonTail(down, intervals, dx);
+                else large += SimpsonTail(down, intervals, dxDown);
             }
-            if (large == 0) return small;
-            double back = large * Big;
-            return IsFinite(back) ? back + small : (large + small * Tiny) * Big;
+            return Total(large, small);
         }
 
         // The Simpson piece over samples i, i + 1, i + 2.
@@ -203,19 +203,30 @@ namespace ToolBelt.Numerics
             // 2⁻⁵⁵⁰ first, and 2⁻¹¹⁰⁰ only if that still overflows: 2⁻¹¹⁰⁰ alone took every sample below 2²⁶ to 0, so 1
             // over ±1e308 integrated to 0, not ∞. A sample lost at either scale is 2⁻⁵²³ of the piece that overflowed.
             double scaled = 0, back = 0;
-            // Each sample is also checked against its mirror, f(a + b − x), for the noise case below.
-            double sum = a + b;
-            bool odd = false;
+            // Each sample is also checked against its mirror, f(a + b − x), for the noise case below: unscaled, as a part
+            // that is not odd could be below the scaling's reach (x³ + 1e-200 over ±1e100 passed as odd and gave 0). A
+            // mirror call is an evaluation like any other, charged to the budget (x³ over ±1e100 with 100 called f 130
+            // times); with none left, oddness is not shown. a + b can overflow ([2^1023, 1.5·2^1023] called f(∞)): then
+            // the mirror is taken from a − x instead, and held in [a, b].
+            double ends = a + b;
+            Func<double, double> mirror = double.IsInfinity(ends)
+                ? x => Math.Min(b, Math.Max(a, (a - x) + b))
+                : x => Math.Min(b, Math.Max(a, ends - x));
+            bool odd = fa + fb == 0 && budget > 0;
+            if (odd)
+            {
+                budget--;
+                odd = fm + f(mirror(m)) == 0; // a NaN there only fails the check
+            }
             for (int pass = 1; pass <= 2; pass++)
             {
                 int p = pass;
                 double ga = Down(fa, pass), gb = Down(fb, pass), gm = Down(fm, pass);
-                odd = ga + gb == 0 && gm + Down(Eval(f, sum - m), pass) == 0;
                 Func<double, double> g = x =>
                 {
-                    double v = Down(f(x), p);
-                    if (odd && v + Down(f(sum - x), p) != 0) odd = false;
-                    return v;
+                    double raw = f(x);
+                    if (odd && (budget-- <= 0 || raw + f(mirror(x)) != 0)) odd = false;
+                    return Down(raw, p);
                 };
                 mass = 0;
                 excess = 0;

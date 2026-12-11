@@ -71,7 +71,9 @@ namespace ToolBelt.Numerics
         /// when x is so large that a coefficient in x falls below the double range and the fit would miss y by more than
         /// 10⁻⁹ of its largest magnitude (degree 2 at x near 1e170 needs an x² coefficient near 1e-338), or likewise
         /// when a coefficient in x is past the double range (a slope of 3e308). A coefficient past the range whose term
-        /// is within that bound (rounding noise at tiny x) is returned as 0.
+        /// is within that bound (rounding noise at tiny x) is returned as 0. Throws too when the coefficients in x, each
+        /// rounded to a double, cancel so that the fit evaluated at the data misses its least-squares values by more than
+        /// that bound (degree 3 at x = 1e8 + 0..10 misses by about 3e6 for y in [−1, 1]): centre x first.
         /// </summary>
         public static Polynomial Fit(IReadOnlyList<double> x, IReadOnlyList<double> y, int degree)
         {
@@ -213,7 +215,22 @@ namespace ToolBelt.Numerics
                 throw new InvalidOperationException(past
                     ? $"A degree-{degree} fit to this data needs coefficients in x too large for doubles."
                     : $"A degree-{degree} fit at x this large needs coefficients in x too small for doubles.");
-            return new Polynomial(coeffs);
+            // Coefficients in x, each right to an ulp, can still cancel: at x = 1e8 + 0..10, degree 3, terms near 1e22 sum
+            // to y in [−1, 1], and the fit evaluated at the data missed it by about 3e6. It is measured at each x against
+            // the fit in u, and refused past the same bound.
+            var fitted = new Polynomial(coeffs);
+            double miss = 0;
+            for (int k = 0; k < n; k++)
+            {
+                double u = (x[k] - shift) / scale, inU = cu[m - 1];
+                for (int j = m - 2; j >= 0; j--) inU = inU * u + cu[j];
+                double gap = Math.Abs(fitted.Evaluate(x[k]) - ScaleB(inU, ey));
+                if (!(gap <= miss)) miss = gap; // NaN too
+            }
+            if (!(miss <= 1e-6 * yMax + total + 8 * double.Epsilon))
+                throw new InvalidOperationException(
+                    $"A degree-{degree} fit to this data cannot be held as coefficients in x: they cancel to within their rounding at these x (centre x first).");
+            return fitted;
         }
 
         private const double MinNormal = 2.2250738585072014e-308;

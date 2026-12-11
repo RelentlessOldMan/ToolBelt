@@ -20,6 +20,7 @@ namespace ToolBelt.Numerics
         private readonly double _sx, _sy; // the stored x and y are the inputs times these (see RangeScale)
         private readonly double[] _yIn;   // the y given, returned exactly at the knots (scaling can flush a tiny y to 0)
         private readonly int _slopeExp;   // a stored slope is the true one times 2^−_slopeExp (_sx/_sy, as an exponent)
+        private readonly double[]? _tIn;  // y scaled down only: the slopes worked unscaled, NaN where that is not finite
 
         public AkimaSpline(IReadOnlyList<double> x, IReadOnlyList<double> y, bool modified = false)
         {
@@ -55,6 +56,21 @@ namespace ToolBelt.Numerics
             // held there (small enough that the extrapolated slopes and weights below cannot overflow). The curve still
             // passes through every point; it is just flatter at the knots of such a step.
             for (int i = 0; i < n - 1; i++) m[i + 2] = Slope(_y[i + 1] - _y[i], _h[i]);
+            _t = PointSlopes(m, n, modified);
+
+            // y scaled down flushes the small values beside the largest ({1e-300 .. 5e-300, 1e308} gave 0 at 0.5 and a
+            // slope of 0, not 1.5e-300 and 1e-300). The slopes are also worked unscaled, and used wherever every step of
+            // them is finite; scaling by a power of two is otherwise exact, so elsewhere the two agree.
+            if (_sy < 1)
+            {
+                for (int i = 0; i < n - 1; i++) m[i + 2] = (_yIn[i + 1] - _yIn[i]) / (_x[i + 1] - _x[i]);
+                _tIn = PointSlopes(m, n, modified);
+            }
+        }
+
+        // The slope at each point from the segment slopes m (offset 2); NaN where a step is not finite.
+        private static double[] PointSlopes(double[] m, int n, bool modified)
+        {
             if (n == 2)
             {
                 m[0] = m[1] = m[3] = m[4] = m[2];
@@ -67,7 +83,7 @@ namespace ToolBelt.Numerics
                 m[n + 2] = 2 * m[n + 1] - m[n];
             }
 
-            _t = new double[n];
+            var t = new double[n];
             for (int i = 0; i < n; i++)
             {
                 // Point i sits between segment slopes m[i+1] (left) and m[i+2] (right).
@@ -78,12 +94,23 @@ namespace ToolBelt.Numerics
                     w1 += Math.Abs(mR2 + mR1) / 2;
                     w2 += Math.Abs(mL1 + mL2) / 2;
                 }
-                if (w1 + w2 == 0) { _t[i] = mL1 / 2 + mR1 / 2; continue; }
+                if (!IsFinite(mL2) || !IsFinite(mL1) || !IsFinite(mR1) || !IsFinite(mR2) || !IsFinite(w1 + w2))
+                {
+                    t[i] = double.NaN;
+                    continue;
+                }
+                if (w1 + w2 == 0) { t[i] = mL1 / 2 + mR1 / 2; continue; }
                 // The weighted mean with normalised weights: w·m overflowed for steep slopes (a 1e-150 step beside 1e160).
                 double r = w1 >= w2 ? w2 / w1 : w1 / w2, big = 1 / (1 + r), small = r / (1 + r);
-                _t[i] = w1 >= w2 ? big * mL1 + small * mR1 : small * mL1 + big * mR1;
+                t[i] = w1 >= w2 ? big * mL1 + small * mR1 : small * mL1 + big * mR1;
             }
+            return t;
         }
+
+        private static bool IsFinite(double v) => !double.IsNaN(v) && !double.IsInfinity(v);
+
+        // Point i's slope in the caller's units: unscaled where that is finite, else the stored one.
+        private double SlopeAt(int i) => _tIn != null && IsFinite(_tIn[i]) ? _tIn[i] : Unscale(_t[i]);
 
         /// <summary>The interpolated value (clamped to the end values outside the data range).</summary>
         public double Interpolate(double x)
@@ -96,6 +123,11 @@ namespace ToolBelt.Numerics
             double h = _h[i], s = Fraction(x, _x[i], _x[i + 1]);
             double h10 = s * (1 - s) * (1 - s);
             double h01 = s * s * (3 - 2 * s), h11 = s * s * (s - 1);
+            if (_tIn != null && IsFinite(_tIn[i]) && IsFinite(_tIn[i + 1]))
+            {
+                double plain = _yIn[i] + h01 * (_yIn[i + 1] - _yIn[i]) + (_x[i + 1] - _x[i]) * (h10 * _tIn[i] + h11 * _tIn[i + 1]);
+                if (IsFinite(plain)) return plain;
+            }
             // Difference form: h00·y0 + h01·y1 rounded off a flat segment (constant 0.1 came back 0.10000000000000003).
             double v = (_y[i] + h01 * (_y[i + 1] - _y[i]) + h * (h10 * _t[i] + h11 * _t[i + 1])) / _sy;
             if (!double.IsInfinity(v) || _sy <= 1) return v;
@@ -111,10 +143,15 @@ namespace ToolBelt.Numerics
         {
             if (double.IsNaN(x)) return double.NaN;
             if (x < _x[0] || x > _x[_x.Length - 1]) return 0;
-            if (x == _x[_x.Length - 1]) return Unscale(_t[_t.Length - 1]);
+            if (x == _x[_x.Length - 1]) return SlopeAt(_t.Length - 1);
             int i = Segment(x);
             double s = Fraction(x, _x[i], _x[i + 1]);
             double d01 = -6 * s * s + 6 * s, d10 = 3 * s * s - 4 * s + 1, d11 = 3 * s * s - 2 * s;
+            if (_tIn != null && IsFinite(_tIn[i]) && IsFinite(_tIn[i + 1]))
+            {
+                double plain = d01 * ((_yIn[i + 1] - _yIn[i]) / (_x[i + 1] - _x[i])) + d10 * _tIn[i] + d11 * _tIn[i + 1];
+                if (IsFinite(plain)) return plain;
+            }
             // d00 = −d01, so the rise term is d01·(y1 − y0)/h, which is a capped slope times d01 (h can be 0, see Width).
             return Unscale(d01 * Slope(_y[i + 1] - _y[i], _h[i]) + d10 * _t[i] + d11 * _t[i + 1]);
         }
@@ -124,9 +161,9 @@ namespace ToolBelt.Numerics
         {
             get
             {
-                if (_sx == _sy) return Array.AsReadOnly(_t); // the bare array could be cast back and written
+                if (_sx == _sy && _tIn == null) return Array.AsReadOnly(_t); // the bare array could be cast back and written
                 var slopes = new double[_t.Length];
-                for (int i = 0; i < slopes.Length; i++) slopes[i] = Unscale(_t[i]);
+                for (int i = 0; i < slopes.Length; i++) slopes[i] = SlopeAt(i);
                 return Array.AsReadOnly(slopes);
             }
         }

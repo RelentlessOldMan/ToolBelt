@@ -59,7 +59,7 @@ namespace ToolBelt.Numerics
                 int valueShift = maxValue != 0 && maxValue < 1 ? -1 - Exponent(maxValue) : 0;
                 double rs = ScaleB(r, valueShift);
                 double lo = double.PositiveInfinity, hi = double.NegativeInfinity;
-                double dev = 0, devErr = 0, total = 0, totalErr = 0;
+                double dev = 0, devErr = 0, total = 0, totalErr = 0, magnitude = 0;
                 for (int i = 0; i < values.Count; i++)
                 {
                     if (weights[i] == 0) continue;
@@ -69,6 +69,7 @@ namespace ToolBelt.Numerics
                     var (d, dErr) = TwoSum(ScaleB(v, valueShift), -rs);
                     var (p, pErr) = ProductWithError(d, weights[i], weightShift);
                     Accumulate(ref dev, ref devErr, p);
+                    magnitude += Math.Abs(p);
                     devErr += pErr + Product(dErr, weights[i], weightShift);
                     Accumulate(ref total, ref totalErr, ScaleB(weights[i], weightShift));
                 }
@@ -86,11 +87,16 @@ namespace ToolBelt.Numerics
                     qLo = ScaleB((((ScaleB(dev, s) - qt) - qtErr) + ScaleB(devErr, s) - qs * totalErr) / total, -s);
                 }
                 var (m, mErr) = TwoSum(rs, qHi);
-                double mean = ScaleB(m + (mErr + qLo), -valueShift);
+                double scaled = m + (mErr + qLo), mean = ScaleB(scaled, -valueShift);
                 // A product or weight that went subnormal lost at most 2^-1074 each (scaled), which only shows in a mean
                 // near the subnormal range: such a mean (2 ulps off) is worked exactly, as are deviations that overflow (the
                 // plain sum carried no rounding errors: [-1.14e308, 1.59e308] with tiny weights was 5 ulps off).
-                if (!double.IsNaN(mean) && !double.IsInfinity(mean) && Math.Abs(mean) >= 1e-290)
+                // So is a mean whose deviations cancel to within 2^-48·n of Σ|w(v − r)|, or whose Σ overflows: their
+                // rounding errors, summed plainly, can then be most of it. The quotient of the rounded sum gave {−3e16,
+                // 3e16, −1} weighted {1, 1, 3e-16} −2.2e-16, not −1.5e-16, and near-cancelling pairs beside a far smaller
+                // value were up to 1.8 ulps off ({9.74e66, 8.62e66, −9.74e66, −8.62e66, −3.84e36}).
+                if (!double.IsNaN(mean) && !double.IsInfinity(mean) && Math.Abs(mean) >= 1e-290
+                    && Math.Abs(scaled) * total >= values.Count * 3.5527136788005009E-15 * magnitude)
                     return Math.Max(lo, Math.Min(hi, mean));
                 return ExactMean(values, weights);
             }

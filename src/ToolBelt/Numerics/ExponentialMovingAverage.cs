@@ -41,16 +41,43 @@ namespace ToolBelt.Numerics
             else
             {
                 // As a step toward the sample: α·s + (1 − α)·v drifted on constant input (0.1 at α = 0.3 became
-                // 0.10000000000000002), where s − v is 0. A step that overflows (1e308 to −1e308) is taken in halves.
-                double step = sample - _value;
-                double next = double.IsInfinity(step)
-                    ? 2 * (0.5 * _value + _alpha * (0.5 * sample - 0.5 * _value))
-                    : _value + _alpha * step;
+                // 0.10000000000000002), where s − v is 0. The step, its product with α and the sum are each carried with
+                // their rounding errors: rounded, a step that brings the average near 0 lost it (1 then −(1 − 2^-53) at
+                // α = 0.5 gave 0, not 2^-54). Values past 2^995, where the error split could overflow (and a step from
+                // 1e308 to −1e308 does), are worked at 2^-64, exactly.
+                double scale = Math.Max(Math.Abs(sample), Math.Abs(_value)) > 3.3484643974570854E+299 ? 5.4210108624275222E-20 : 1;
+                double v = _value * scale;
+                var (d, dErr) = TwoSum(sample * scale, -v);
+                var (p, pErr) = TwoProduct(_alpha, d);
+                var (h, hErr) = TwoSum(v, p);
+                double next = (h + (hErr + (pErr + _alpha * dErr))) / scale;
                 // Never past the sample or behind the old average.
                 _value = Math.Max(Math.Min(sample, _value), Math.Min(Math.Max(sample, _value), next));
             }
             Count++;
             return _value;
+        }
+
+        private static (double Sum, double Error) TwoSum(double a, double b)
+        {
+            double s = a + b, bv = s - a;
+            return (s, (a - (s - bv)) + (b - bv));
+        }
+
+        // x·y and its exact error (Dekker, Veltkamp's split), for |x|, |y| below about 2^995.
+        private static (double Product, double Error) TwoProduct(double x, double y)
+        {
+            double p = x * y;
+            var (xh, xl) = Split(x);
+            var (yh, yl) = Split(y);
+            return (p, ((xh * yh - p) + xh * yl + xl * yh) + xl * yl);
+        }
+
+        private static (double Hi, double Lo) Split(double x)
+        {
+            double c = 134217729.0 * x; // 2^27 + 1
+            double hi = c - (c - x);
+            return (hi, x - hi);
         }
 
         public void Clear()

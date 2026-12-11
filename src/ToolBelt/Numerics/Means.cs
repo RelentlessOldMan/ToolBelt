@@ -18,7 +18,7 @@ namespace ToolBelt.Numerics
         public static double Arithmetic(IReadOnlyList<double> values)
         {
             Require(values);
-            double sum = 0, min = double.PositiveInfinity, max = double.NegativeInfinity;
+            double sum = 0, error = 0, magnitude = 0, min = double.PositiveInfinity, max = double.NegativeInfinity;
             bool nan = false, posInf = false, negInf = false;
             for (int i = 0; i < values.Count; i++)
             {
@@ -26,21 +26,32 @@ namespace ToolBelt.Numerics
                 if (double.IsNaN(v)) nan = true;
                 else if (double.IsPositiveInfinity(v)) posInf = true;
                 else if (double.IsNegativeInfinity(v)) negInf = true;
-                else { sum += v; min = Math.Min(min, v); max = Math.Max(max, v); }
+                else
+                {
+                    // Compensated (Neumaier): summed plainly, values that cancel lost the mean ({1e300, 1, −1e300} gave 0,
+                    // not 1/3), and it depended on their order.
+                    double t = sum + v;
+                    error += Math.Abs(sum) >= Math.Abs(v) ? (sum - t) + v : (v - t) + sum;
+                    sum = t;
+                    magnitude += Math.Abs(v);
+                    min = Math.Min(min, v);
+                    max = Math.Max(max, v);
+                }
             }
             // Infinities decide the mean by themselves: summed in, an overflowed finite part (1e308 + 1e308) met −∞ as NaN.
             if (nan || (posInf && negInf)) return double.NaN;
             if (posInf) return double.PositiveInfinity;
             if (negInf) return double.NegativeInfinity;
-            if (double.IsInfinity(sum))
-            {
-                // The sum of finite values overflowed (two 1e308s). Σ(x/n) could not, but rounded every term, which values
-                // that nearly cancel are left with ({1e308, 1e308, −7e307, −1.3e308} gave 0, not −2.49e291): summed
-                // exactly, as integers at the least exponent, and rounded once.
+            // The sum of finite values can overflow (two 1e308s). Σ(x/n) could not, but rounded every term, which values
+            // that nearly cancel are left with ({1e308, 1e308, −7e307, −1.3e308} gave 0, not −2.49e291): summed exactly,
+            // as integers at the least exponent, and rounded once. So is a sum that cancels to within 2^-48·n of Σ|x|,
+            // where the compensated sum's error (2ε of itself plus about nε² of Σ|x|) could pass an ulp ({1e308, −1e308,
+            // 1, 1e308, −1e308} gave 0, not 0.2), and one whose Σ|x| overflows.
+            double compensated = sum + error;
+            if (double.IsInfinity(sum) || !(Math.Abs(compensated) >= values.Count * 3.5527136788005009E-15 * magnitude))
                 return Math.Min(Math.Max(ExactMean(values), min), max);
-            }
             // Held in [min, max] as the other means are: sum / n rounds twice, so {0.1, 0.1, 0.1} gave 0.10000000000000002.
-            return Math.Min(Math.Max(sum / values.Count, min), max);
+            return Math.Min(Math.Max(compensated / values.Count, min), max);
         }
 
         /// <summary>Geometric mean (n-th root of the product), computed in log space. Requires positive values.</summary>
