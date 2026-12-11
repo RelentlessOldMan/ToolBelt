@@ -52,15 +52,19 @@ namespace ToolBelt.Numerics
                     for (int j = 0; j < bc; j++)
                         result[i, j] += aik * b[k, j];
                 }
-            for (int i = 0; i < ar; i++)
-                for (int j = 0; j < bc; j++)
+            var row = new double[ac];
+            var column = new double[ac];
+            for (int j = 0; j < bc; j++)
+            {
+                bool loaded = false;
+                for (int i = 0; i < ar; i++)
                     if (double.IsNaN(result[i, j]) || double.IsInfinity(result[i, j]))
                     {
-                        var row = new double[ac];
-                        var column = new double[ac];
-                        for (int k = 0; k < ac; k++) { row[k] = a[i, k]; column[k] = b[k, j]; }
+                        if (!loaded) { for (int k = 0; k < ac; k++) column[k] = b[k, j]; loaded = true; }
+                        for (int k = 0; k < ac; k++) row[k] = a[i, k];
                         result[i, j] = ExactDot(row, column, result[i, j]);
                     }
+            }
             return result;
         }
 
@@ -90,27 +94,80 @@ namespace ToolBelt.Numerics
         // Σ a[k]·b[k] summed exactly and rounded once, for a sum that came out ±∞ or NaN: summed in doubles, a running
         // sum that overflowed stayed ∞ ({1e308, 1e308, −1e308}·{1, 1, 1} gave ∞, not 1e308), and opposite overflows met
         // as NaN. A non-finite entry, or a product past the range with nothing to cancel it, keeps the plain result.
+        // Summed in a fixed-point accumulator of 32-bit digits spanning every product's bits (2^-2148 to 2^2048), each
+        // product added as three pieces: summed as BigIntegers, an overflowing 600 × 600 product took 25 s, not 0.4.
         private static double ExactDot(double[] a, double[] b, double plain)
         {
-            int n = a.Length, minE = int.MaxValue;
+            int n = a.Length;
+            for (int k = 0; k < n; k++)
+                if (double.IsNaN(a[k]) || double.IsInfinity(a[k]) || double.IsNaN(b[k]) || double.IsInfinity(b[k])) return plain;
+            // A sum past the range for certain is ±∞ without the exact work: summed scaled by 2^-1200, where each product
+            // loses at most 2^-649 to underflow and ε of itself to rounding, and the sum (n + 1)ε of Σ|p|.
+            double scaled = 0, size = 0, down = Pow2(-600);
             for (int k = 0; k < n; k++)
             {
-                if (double.IsNaN(a[k]) || double.IsInfinity(a[k]) || double.IsNaN(b[k]) || double.IsInfinity(b[k])) return plain;
-                if (a[k] == 0 || b[k] == 0) continue;
-                SplitBits(a[k], out _, out int ea);
-                SplitBits(b[k], out _, out int eb);
-                minE = Math.Min(minE, ea + eb);
+                double p = (a[k] * down) * (b[k] * down);
+                scaled += p;
+                size += Math.Abs(p);
             }
-            if (minE == int.MaxValue) return 0;
-            BigInteger sum = BigInteger.Zero;
+            if (Math.Abs(scaled) - ((n + 2) * 2.3e-16 * size + n * down) > Pow2(-176))
+                return scaled > 0 ? double.PositiveInfinity : double.NegativeInfinity;
+            var digits = new long[AccumulatorDigits];
+            int pending = 0;
             for (int k = 0; k < n; k++)
             {
                 if (a[k] == 0 || b[k] == 0) continue;
                 SplitBits(a[k], out long ma, out int ea);
                 SplitBits(b[k], out long mb, out int eb);
-                sum += ((BigInteger)ma * mb) << (ea + eb - minE);
+                bool negative = (ma < 0) != (mb < 0);
+                long ua = Math.Abs(ma), ub = Math.Abs(mb);
+                long ah = ua >> 26, al = ua & 0x3FFFFFF, bh = ub >> 26, bl = ub & 0x3FFFFFF; // each under 2^27
+                int bit = ea + eb + 2148;
+                AddAt(digits, ah * bh, bit + 52, negative);
+                AddAt(digits, ah * bl + al * bh, bit + 26, negative);
+                AddAt(digits, al * bl, bit, negative);
+                // A digit takes under 2^34 a product; carried before it could pass 2^63.
+                if (++pending == 1 << 24) { Carry(digits); pending = 0; }
             }
-            return RoundToDouble(sum, minE);
+            Carry(digits);
+            bool sign = digits[AccumulatorDigits - 1] < 0;
+            if (sign)
+            {
+                for (int i = 0; i < AccumulatorDigits; i++) digits[i] = -digits[i];
+                Carry(digits);
+            }
+            int low = 0, high = AccumulatorDigits - 1;
+            while (low < AccumulatorDigits && digits[low] == 0) low++;
+            if (low == AccumulatorDigits) return 0;
+            while (digits[high] == 0) high--;
+            var bytes = new byte[4 * (high - low + 1) + 1];
+            for (int i = low; i <= high; i++)
+                for (int k = 0; k < 4; k++) bytes[4 * (i - low) + k] = (byte)((digits[i] >> (8 * k)) & 0xFF);
+            var value = new BigInteger(bytes);
+            return RoundToDouble(sign ? -value : value, -2148 + 32L * low);
+        }
+
+        private const int AccumulatorDigits = 136; // 4352 bits: products reach 2^4196 above 2^-2148
+
+        // Adds (or takes away) v < 2^55 at the given bit of the accumulator.
+        private static void AddAt(long[] digits, long v, int bit, bool negative)
+        {
+            int i = bit >> 5, shift = bit & 31;
+            long low = (v & (0xFFFFFFFFL >> shift)) << shift, rest = v >> (32 - shift);
+            long mid = rest & 0xFFFFFFFFL, top = rest >> 32;
+            if (negative) { digits[i] -= low; digits[i + 1] -= mid; digits[i + 2] -= top; }
+            else { digits[i] += low; digits[i + 1] += mid; digits[i + 2] += top; }
+        }
+
+        // Leaves every digit but the last in [0, 2^32), the last holding the sign.
+        private static void Carry(long[] digits)
+        {
+            for (int i = 0; i < digits.Length - 1; i++)
+            {
+                long c = digits[i] >> 32;
+                digits[i] -= c << 32;
+                digits[i + 1] += c;
+            }
         }
 
         // x = mantissa·2^exponent exactly, for a finite x.
@@ -469,7 +526,8 @@ namespace ToolBelt.Numerics
                 scale += lo;
                 bound += hi - lo + 1 + 0.5 * Math.Log(n, 2);
             }
-            if (zeroRow) return true;
+            // A 1 × 1 matrix's determinant is its entry, −0 included (it gave +0).
+            if (zeroRow) { det = n == 1 ? a[0, 0] : 0; return true; }
             double primes = Math.Ceiling((bound + 2) / 30);
             if (primes * ((double)n * n * n / 3 + n * n) > 16777216) return false;
             BigInteger value = BigInteger.Zero, modulus = BigInteger.One;

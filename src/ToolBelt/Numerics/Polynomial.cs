@@ -43,6 +43,20 @@ namespace ToolBelt.Numerics
             double result = _coefficients[last];
             for (int i = last - 1; i >= 0; i--)
                 result = result * x + _coefficients[i];
+            if (!double.IsInfinity(x) && (double.IsNaN(result) || double.IsInfinity(result)))
+            {
+                // Horner can overflow partway to a value in range ({0.6M, −0.4M} at 3, M = double.MaxValue, gave −∞, not
+                // −1.08e308, and Fit refused that fit): worked again with the coefficients scaled down by the least power
+                // of two that holds it (exact, but for what underflows) and scaled back.
+                for (int k = 1; k <= 2048; k *= 2)
+                {
+                    double scaled = ScaleB(_coefficients[last], -k);
+                    for (int i = last - 1; i >= 0; i--)
+                        scaled = scaled * x + ScaleB(_coefficients[i], -k);
+                    if (double.IsNaN(scaled) || double.IsInfinity(scaled)) continue;
+                    return ScaleB(scaled, k);
+                }
+            }
             return result;
         }
 

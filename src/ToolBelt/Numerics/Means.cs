@@ -45,7 +45,7 @@ namespace ToolBelt.Numerics
             // The sum of finite values can overflow (two 1e308s). Σ(x/n) could not, but rounded every term, which values
             // that nearly cancel are left with ({1e308, 1e308, −7e307, −1.3e308} gave 0, not −2.49e291): summed exactly,
             // as integers at the least exponent, and rounded once. So is a sum that cancels to within 2^-48·n of Σ|x|,
-            // where the compensated sum's error (2ε of itself plus about nε² of Σ|x|) could pass an ulp ({1e308, −1e308,
+            // where the compensated sum's error (2ε of itself plus up to n²ε²/2 of Σ|x|) could pass an ulp ({1e308, −1e308,
             // 1, 1e308, −1e308} gave 0, not 0.2), and one whose Σ|x| overflows.
             double compensated = sum + error;
             if (double.IsInfinity(sum) || !(Math.Abs(compensated) >= values.Count * 3.5527136788005009E-15 * magnitude))
@@ -76,7 +76,11 @@ namespace ToolBelt.Numerics
             long bits = BitConverter.DoubleToInt64Bits(q);
             double next = BitConverter.Int64BitsToDouble(bits + ((t > 0) == (q > 0) ? 1 : -1));
             double half = Math.Abs(next - q) / 2;
-            double doubt = 4 * 1.1102230246251565E-16 * Math.Abs(t) + 4 * 1.2325951644078309E-32 * magnitude;
+            // The error accumulator is a plain sum of terms up to kε·Σ|x| each, so it rounds by up to n²ε²/2 of Σ|x|: n/2 of
+            // it in the mean. Bounded by 4ε² alone, means within that of a tie came out an ulp off and order-dependent
+            // (2^40, 99,998 values near 0.0625, −2^40). A doubt of half an ulp or more always falls back (|t| is at most
+            // about half an ulp).
+            double doubt = 4 * 1.1102230246251565E-16 * Math.Abs(t) + (4.0 + n) * 1.2325951644078309E-32 * magnitude;
             if (Math.Abs(Math.Abs(t) - half) <= doubt) return double.NaN;
             return q + t;
         }

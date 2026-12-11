@@ -143,6 +143,8 @@ namespace ToolBelt.Numerics
                 double fx = f(x);
                 if (double.IsNaN(fx)) return Failure(x, i, NaNMessage);
                 if (fx == 0) return Success(x, i, fx);
+                // f past the double range (x² − 2 at 1e200) has no step to take; it was blamed on the step.
+                if (double.IsInfinity(fx)) return Failure(x, i, "f overflowed the double range; Newton's method cannot proceed.");
                 // A small residual alone is not convergence (1e-15·(x − 5) is below 1e-12 at 0, e^−x at 28): the step
                 // must vanish too, as the tolerance is on x.
                 double dfx = derivative != null ? derivative(x) : NumericDerivative(f, x);

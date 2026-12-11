@@ -1023,6 +1023,7 @@ tests/
       NumericsCoreReview334Tests.cs (round 334: Fit noise past the range, Simpson and AdaptiveSimpson overflow fallbacks, Means and WeightedAverage near cancellation)
       NumericsCoreReview335Tests.cs (round 335: WeightedAverage and Means near cancellation, Simpson at huge dx, Fit cancelling coefficients, Akima small beside huge, EMA step, AdaptiveSimpson oddness check)
       NumericsCoreReview336Tests.cs (round 336: same-unit temperature, exact Determinant, Arithmetic rounding, Uncertainty subnormal carry, wide derivative steps, Multiply overflow, Fit exact data and offset x, Newton overflow)
+      NumericsCoreReview337Tests.cs (round 337: Arithmetic near ties, Richardson wide-step overflow, Multiply overflow speed, Evaluate overflowing partway, 1 × 1 −0 determinant, Newton f overflow)
       NumericsExtremeReview56Tests.cs (round 56, cross-cutting: values near MaxValue, subnormals, infinities, sizes past Array.MaxLength)
       NumericsReviewRegressionTests.cs  (2026-10-05 review regressions: Numerics and Signal)
       StreamingQuantileTests.cs

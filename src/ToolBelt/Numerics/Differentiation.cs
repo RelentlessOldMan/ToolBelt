@@ -168,6 +168,9 @@ namespace ToolBelt.Numerics
         {
             if (!double.IsNaN(value) && !double.IsInfinity(value)) return value;
             if (d1 == d2) return d2;
+            // Only the wide step's slope overflowed (4x at 0 with h = 6e307): the narrow one stands. Extrapolated from
+            // ∞, it gave −∞.
+            if (double.IsInfinity(d1) && !double.IsNaN(d2) && !double.IsInfinity(d2)) return d2;
             double a = 0.25 * d1, b = 0.25 * d2;
             return 4 * (b + (b - a) / q);
         }
