@@ -73,6 +73,8 @@ namespace ToolBelt.Numerics
                 if (t > 0 && t < 1) s = Math.Min(Math.Max(s, Math.Min(newMin, newMax)), Math.Max(newMin, newMax));
                 return s;
             }
+            // A target of one point takes every value there: t·0 was NaN for an infinite value (∞ onto [5, 5]).
+            if (newMin == newMax && !double.IsNaN(value)) return newMin;
             double span = newMax - newMin;
             double r = double.IsInfinity(span) ? (1 - t) * newMin + t * newMax : newMin + t * span;
             // t·span can overflow where the result does not, outside the data range (4 of [0, 1] onto [−1e308, −5e307]

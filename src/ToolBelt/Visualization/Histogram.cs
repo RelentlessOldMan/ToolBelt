@@ -223,6 +223,13 @@ namespace ToolBelt.Visualization
                     : BigInteger.Pow(2, tight ? Math.Max(k - 2, 0) : Math.Max(k - 1, 1)) * ten;
                 BigInteger diff = BigInteger.Abs(lhs - xs);
                 if (diff < gap || (diff == gap && (m & 1) == 0)) return (digits, q);
+                // Just above a power of two the gap below is half the one above, so the nearest decimal can fall short
+                // below while the next one up reads back (6.070840288205404e82 took 17 digits, not 16): try that one.
+                if (tight && lhs < xs)
+                {
+                    BigInteger up = lhs + tenUp * BigInteger.Pow(2, Math.Max(2 - k, 0)) - xs;
+                    if (up <= BigInteger.Pow(2, Math.Max(k - 1, 1)) * ten) return (digits + 1, q);   // m is even
+                }
             }
             throw new InvalidOperationException("Unreachable: 18 digits always read back.");
         }

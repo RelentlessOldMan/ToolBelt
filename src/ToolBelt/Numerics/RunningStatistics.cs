@@ -131,14 +131,27 @@ namespace ToolBelt.Numerics
         public double Max => _count > 0 ? _max : double.NaN;
 
         /// <summary>Population variance (divides by N). NaN when empty.</summary>
-        public double PopulationVariance => _count > 0 ? ScaleB(_m2 / _count, _m2Exp) : double.NaN;
+        public double PopulationVariance => _count > 0 ? Variance(_count) : double.NaN;
 
         /// <summary>Sample variance (divides by N-1, Bessel's correction). NaN with fewer than two samples.</summary>
-        public double SampleVariance => _count > 1 ? ScaleB(_m2 / (_count - 1), _m2Exp) : double.NaN;
+        public double SampleVariance => _count > 1 ? Variance(_count - 1) : double.NaN;
 
         public double PopulationStandardDeviation => _count > 0 ? Root(_count) : double.NaN;
 
         public double SampleStandardDeviation => _count > 1 ? Root(_count - 1) : double.NaN;
+
+        // m2 / divisor. In the subnormal range the division and then the scale rounded twice (2d²/3 for −d, 0, d with
+        // d = 1.3922289437057274e-154 came out an ulp low), so there it is rounded once, in quanta of 2^-1074.
+        private double Variance(long divisor)
+        {
+            double r = ScaleB(_m2 / divisor, _m2Exp);
+            if (_m2 == 0 || r >= 2.2250738585072014E-308) return r;
+            Ratio(1022, divisor, out BigInteger num, out BigInteger den);
+            BigInteger n = BigInteger.DivRem(num, den, out BigInteger rem);
+            int half = (2 * rem).CompareTo(den);
+            if (half > 0 || (half == 0 && !n.IsEven)) n++;
+            return BitConverter.Int64BitsToDouble((long)n);
+        }
 
         // √(m2 / divisor) with the exponent halved separately, so a deviation of 1e200 (variance 1e400) stays finite.
         private double Root(long divisor)

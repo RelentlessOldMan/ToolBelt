@@ -1,5 +1,6 @@
 // ToolBelt drop-in — fully self-contained (BCL only).
 using System;
+using System.Numerics;
 
 namespace ToolBelt.Numerics
 {
@@ -51,11 +52,42 @@ namespace ToolBelt.Numerics
                 var (p, pErr) = TwoProduct(_alpha, d);
                 var (h, hErr) = TwoSum(v, p);
                 double next = (h + (hErr + (pErr + _alpha * dErr))) / scale;
+                // Below the normal range the product's error is itself below 2^-1074 and lost, so a result there was an ulp
+                // off in about 3 cases in 10 (the same digits at normal scale were exact): rounded once there, exactly.
+                if (Math.Abs(next) < 4.4501477170144028E-308) next = Tiny(_alpha, sample, _value, next);
                 // Never past the sample or behind the old average.
                 _value = Math.Max(Math.Min(sample, _value), Math.Min(Math.Max(sample, _value), next));
             }
             Count++;
             return _value;
+        }
+
+        // v + α·(s − v) rounded once, in quanta of 2^-1074, for a result below 2^-1021 (where that is its ulp).
+        private static double Tiny(double alpha, double s, double v, double next)
+        {
+            long ab = BitConverter.DoubleToInt64Bits(alpha);
+            int ae = (int)((ab >> 52) & 0x7FF);
+            long am = ab & 0xFFFFFFFFFFFFFL;
+            if (ae == 0) ae = 1; else am |= 1L << 52;
+            int shift = 1075 - ae;                                     // α = am·2^-shift, shift ≥ 52 as α ≤ 1
+            BigInteger sq = Quanta(s), vq = Quanta(v);
+            BigInteger num = (vq << shift) + am * (sq - vq), den = BigInteger.One << shift;
+            BigInteger n = BigInteger.DivRem(BigInteger.Abs(num), den, out BigInteger rem);
+            int half = (2 * rem).CompareTo(den);
+            if (half > 0 || (half == 0 && !n.IsEven)) n++;
+            if (n >= BigInteger.One << 53) return next;                // not below 2^-1021 after all: next was right
+            double r = (double)(long)n * 2.2204460492503131E-16 * 2.2250738585072014E-308;   // n·2^-52, then ·2^-1022: exact
+            return num.Sign < 0 ? -r : r;
+        }
+
+        // x·2^1074, an integer for every double.
+        private static BigInteger Quanta(double x)
+        {
+            long b = BitConverter.DoubleToInt64Bits(x);
+            int e = (int)((b >> 52) & 0x7FF);
+            long m = b & 0xFFFFFFFFFFFFFL;
+            BigInteger q = e == 0 ? m : (BigInteger)(m | (1L << 52)) << (e - 1);
+            return b < 0 ? -q : q;
         }
 
         private static (double Sum, double Error) TwoSum(double a, double b)

@@ -1026,6 +1026,7 @@ tests/
       NumericsCoreReview337Tests.cs (round 337: Arithmetic near ties, Richardson wide-step overflow, Multiply overflow speed, Evaluate overflowing partway, 1 × 1 −0 determinant, Newton f overflow)
       NumericsCoreReview338Tests.cs (round 338: Evaluate's running-exponent retry, Richardson wide values overflowing alike, Newton's one-sided numeric derivative, non-finite Newton and Secant starts)
       NumericsCoreReview339Tests.cs (round 339: Evaluate's long exponent, Newton's NaN derivative, InverseLookup by binary search, Percentile and Quantile ranks from the decimal, Akima slopes held in scaled units)
+      NumericsCoreReview340Tests.cs (round 340: shortest decimals at a power of two, subnormal variance and EMA rounded once, one-point MinMax target, Trapezoid's repeated infinite x)
       NumericsExtremeReview56Tests.cs (round 56, cross-cutting: values near MaxValue, subnormals, infinities, sizes past Array.MaxLength)
       NumericsReviewRegressionTests.cs  (2026-10-05 review regressions: Numerics and Signal)
       StreamingQuantileTests.cs

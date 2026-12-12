@@ -33,7 +33,8 @@ namespace ToolBelt.Numerics
             double sum = 0;
             for (int i = 1; i < y.Count; i++)
             {
-                double h = x[i] - x[i - 1];
+                // Equal x are a panel of width 0, infinite ones too (∞ − ∞ was NaN, refused as "not ascending").
+                double h = x[i] == x[i - 1] ? 0 : x[i] - x[i - 1];
                 if (!(h >= 0)) throw new ArgumentException("x values must be ascending.", nameof(x)); // NaN too
                 // Finite ends 2e308 apart overflowed the width to ∞ (a panel of height 1e-10 integrated to ∞): halve it.
                 if (double.IsInfinity(h) && IsFinite(x[i]) && IsFinite(x[i - 1]))
