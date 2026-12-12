@@ -51,8 +51,10 @@ namespace ToolBelt.Numerics
                 // pass M only where the value itself does, past any return. (Scaling every coefficient by one power of two
                 // up to 2^-2048 underflowed them all: x³ at 1e300 came out 0, not ∞.) e is kept as low as it can go, and an
                 // overflow needs |x| ≥ 2^-53, so what a scaled coefficient loses below the subnormals is ~2^-1019 of m·x.
+                // e is a long: it grows by up to ~1,080 a term, and an int wrapped after ~2 million terms near 1e308 and
+                // dropped the leading part (x^3000000 + 5 at 1e308 gave 5).
                 double m = 0;
-                int e = 0;
+                long e = 0;
                 for (int i = last; i >= 0; i--)
                 {
                     Normalize(ref m, ref e);
@@ -971,10 +973,10 @@ namespace ToolBelt.Numerics
 
         // v·2^e unchanged, with |v| in [1/4, 1/2), or below it where e would go negative (e ≥ 0); exact, as a normal
         // v is scaled into the normal range or up.
-        private static void Normalize(ref double v, ref int e)
+        private static void Normalize(ref double v, ref long e)
         {
             if (v == 0) { e = 0; return; }
-            int s = Math.Max(-e, Exponent(Math.Abs(v)) + 2);
+            long s = Math.Max(-e, Exponent(Math.Abs(v)) + 2);
             v = ScaleB(v, -s);
             e += s;
         }
@@ -982,7 +984,7 @@ namespace ToolBelt.Numerics
         // x·2^k without overflowing the factor itself (2^k alone is out of range for |k| > 1023), rounded once. Steps of
         // 2^±1022 are exact while the result is normal; one that went subnormal and was scaled again rounded twice, so a
         // result below the normal range is reached from 2^-1022 in a single multiplication.
-        private static double ScaleB(double x, int k)
+        private static double ScaleB(double x, long k)
         {
             if (x == 0 || double.IsNaN(x) || double.IsInfinity(x)) return x;
             long kk = k;

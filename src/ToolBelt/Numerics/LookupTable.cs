@@ -25,6 +25,7 @@ namespace ToolBelt.Numerics
         private readonly double[] _x;
         private readonly double[] _y;
         private readonly Extrapolation _policy;
+        private readonly bool _monotone, _increasing;
 
         public LookupTable(IReadOnlyList<double> x, IReadOnlyList<double> y, Extrapolation policy = Extrapolation.Clamp)
         {
@@ -48,6 +49,12 @@ namespace ToolBelt.Numerics
                 _y[i] = y[i];
             }
             _policy = policy;
+            // Worked out once: InverseLookup checked every y and scanned for its segment on each call (2 ms a call at 2
+            // million points, against a binary search for Interpolate).
+            _increasing = _y[_y.Length - 1] > _y[0];
+            _monotone = true;
+            for (int i = 1; i < _y.Length && _monotone; i++)
+                _monotone = _increasing ? _y[i] >= _y[i - 1] : _y[i] <= _y[i - 1];
         }
 
         /// <summary>
@@ -74,25 +81,22 @@ namespace ToolBelt.Numerics
         /// run (equal y values) the first x of the run is returned.</summary>
         public double InverseLookup(double y)
         {
-            bool increasing = _y[_y.Length - 1] > _y[0];
-            for (int i = 1; i < _y.Length; i++)
-            {
-                bool ok = increasing ? _y[i] >= _y[i - 1] : _y[i] <= _y[i - 1];
-                if (!ok) throw new InvalidOperationException("Inverse lookup requires monotone y values.");
-            }
+            if (!_monotone) throw new InvalidOperationException("Inverse lookup requires monotone y values.");
 
             double first = _y[0], last = _y[_y.Length - 1];
             double lo = Math.Min(first, last), hiv = Math.Max(first, last);
             if (!(y >= lo && y <= hiv)) // also rejects NaN, which fell through to the last x
                 throw new ArgumentOutOfRangeException(nameof(y), y, "Value is outside the table's y range.");
 
-            for (int i = 1; i < _y.Length; i++)
+            // The first segment that reaches y, as the scan this replaced found it: on a flat run its first x.
+            int k = 1, top = _y.Length - 1;
+            while (k < top)
             {
-                double a = _y[i - 1], b = _y[i];
-                if ((y >= Math.Min(a, b)) && (y <= Math.Max(a, b)))
-                    return a == b ? _x[i - 1] : Lerp(a, _x[i - 1], b, _x[i], y); // flat: Lerp divided 0 by 0
+                int mid = k + (top - k) / 2;
+                if (_increasing ? _y[mid] >= y : _y[mid] <= y) top = mid;
+                else k = mid + 1;
             }
-            return _x[_x.Length - 1];
+            return Lerp(_y[k - 1], _x[k - 1], _y[k], _x[k], y); // on a flat run y is the first knot, which Lerp returns as is
         }
 
         private double Extrapolate(double x, int i0, int i1, string side)

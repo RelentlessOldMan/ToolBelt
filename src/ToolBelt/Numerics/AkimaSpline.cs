@@ -20,7 +20,7 @@ namespace ToolBelt.Numerics
         private readonly double _sx, _sy; // the stored x and y are the inputs times these (see RangeScale)
         private readonly double[] _yIn;   // the y given, returned exactly at the knots (scaling can flush a tiny y to 0)
         private readonly int _slopeExp;   // a stored slope is the true one times 2^−_slopeExp (_sx/_sy, as an exponent)
-        private readonly double[]? _tIn;  // y scaled down only: the slopes worked unscaled, NaN where that is not finite
+        private readonly double[]? _tIn;  // the slopes worked unscaled where they are used (see below), NaN elsewhere
 
         public AkimaSpline(IReadOnlyList<double> x, IReadOnlyList<double> y, bool modified = false)
         {
@@ -55,17 +55,55 @@ namespace ToolBelt.Numerics
             // A rise over a tiny step ({0, 1e-300, 1, 2}) overflowed to ∞ and the curve became NaN: a slope beyond 2¹⁰¹⁶ is
             // held there (small enough that the extrapolated slopes and weights below cannot overflow). The curve still
             // passes through every point; it is just flatter at the knots of such a step.
-            for (int i = 0; i < n - 1; i++) m[i + 2] = Slope(_y[i + 1] - _y[i], _h[i]);
+            bool held = false;
+            for (int i = 0; i < n - 1; i++)
+            {
+                m[i + 2] = Slope(_y[i + 1] - _y[i], _h[i]);
+                held |= Math.Abs(m[i + 2]) == MaxSlope;
+            }
             _t = PointSlopes(m, n, modified);
 
             // y scaled down flushes the small values beside the largest ({1e-300 .. 5e-300, 1e308} gave 0 at 0.5 and a
             // slope of 0, not 1.5e-300 and 1e-300). The slopes are also worked unscaled, and used wherever every step of
             // them is finite; scaling by a power of two is otherwise exact, so elsewhere the two agree.
-            if (_sy < 1)
+            // A slope is held at 2¹⁰¹⁶ in scaled units, which is far less in the caller's once x is scaled down or y up
+            // ({0, 1e-160, 1, 1e301}: x by 2^-501, so a slope of 1.5e160 was held at 3.2e155, and that knot three segments
+            // away changed the curve). The unscaled slopes are used there too, at the points whose slope a held one
+            // reaches and their neighbours (so both ends of each segment they touch); elsewhere the scaled ones are exact,
+            // and the unscaled can lose bits below the normal range.
+            if (_sy < 1 || held)
             {
-                for (int i = 0; i < n - 1; i++) m[i + 2] = (_yIn[i + 1] - _yIn[i]) / (_x[i + 1] - _x[i]);
+                var near = held && _sy >= 1 ? HeldNear(m, n) : null;
+                for (int i = 0; i < n - 1; i++) m[i + 2] = PlainSlope(_x[i], _x[i + 1], _yIn[i], _yIn[i + 1]);
                 _tIn = PointSlopes(m, n, modified);
+                if (near != null)
+                    for (int i = 0; i < n; i++)
+                        if (!near[i]) _tIn[i] = double.NaN;
             }
+        }
+
+        // The points whose slope reads a held segment slope (m, offset 2, before extrapolation), and their neighbours. The
+        // extrapolated slopes need no marks: the points that read them read the first two and last two directly.
+        private static bool[] HeldNear(double[] m, int n)
+        {
+            var heldAt = new bool[n + 3];
+            for (int k = 2; k <= n; k++) heldAt[k] = Math.Abs(m[k]) == MaxSlope;
+            var reads = new bool[n];
+            for (int i = 0; i < n; i++)
+                reads[i] = heldAt[i] || heldAt[i + 1] || heldAt[i + 2] || heldAt[i + 3];
+            var near = new bool[n];
+            for (int i = 0; i < n; i++)
+                near[i] = reads[i] || (i > 0 && reads[i - 1]) || (i < n - 1 && reads[i + 1]);
+            return near;
+        }
+
+        // (y1 − y0)/(x1 − x0) in the caller's units; over halves where the width overflows (y/∞ made a slope of 1e300
+        // over 2e308 0, not 5e-9). Halving is exact for a normal y, and a subnormal one's lost bit is far below the last
+        // bit of any slope over such a width that is not 0.
+        private static double PlainSlope(double x0, double x1, double y0, double y1)
+        {
+            double dx = x1 - x0;
+            return double.IsInfinity(dx) ? (0.5 * y1 - 0.5 * y0) / (0.5 * x1 - 0.5 * x0) : (y1 - y0) / dx;
         }
 
         // The slope at each point from the segment slopes m (offset 2); NaN where a step is not finite.
@@ -149,7 +187,7 @@ namespace ToolBelt.Numerics
             double d01 = -6 * s * s + 6 * s, d10 = 3 * s * s - 4 * s + 1, d11 = 3 * s * s - 2 * s;
             if (_tIn != null && IsFinite(_tIn[i]) && IsFinite(_tIn[i + 1]))
             {
-                double plain = d01 * ((_yIn[i + 1] - _yIn[i]) / (_x[i + 1] - _x[i])) + d10 * _tIn[i] + d11 * _tIn[i + 1];
+                double plain = d01 * PlainSlope(_x[i], _x[i + 1], _yIn[i], _yIn[i + 1]) + d10 * _tIn[i] + d11 * _tIn[i + 1];
                 if (IsFinite(plain)) return plain;
             }
             // d00 = −d01, so the rise term is d01·(y1 − y0)/h, which is a capped slope times d01 (h can be 0, see Width).

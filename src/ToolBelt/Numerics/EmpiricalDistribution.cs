@@ -1,6 +1,7 @@
 // ToolBelt drop-in — fully self-contained (BCL only).
 using System;
 using System.Collections.Generic;
+using System.Numerics;
 
 namespace ToolBelt.Numerics
 {
@@ -63,19 +64,60 @@ namespace ToolBelt.Numerics
 
         // p·(n − 1) rounds twice (p itself is already rounded): p = 0.29 over 101 samples ranked 28.999999999999996, where
         // Percentile(29) ranks 29, and 0.7 over 198 ranked an ulp off 137.9 (an answer 3e-8 low for data i·1e6). A p that is
-        // the nearest double to k / (n − 1) is rank k; one that is the nearest double to a decimal of up to 15 places is
-        // ranked from that decimal, rounded once. Percentile forms its rank the same way, so the two agree.
+        // the nearest double to k / (n − 1) is rank k; one that is the nearest double to a decimal of up to 17 places is
+        // ranked from that decimal, rounded once (from 14 places m·(n − 1) passed 2^53 and was rounded twice). Percentile
+        // forms its rank the same way, so the two agree where P = 100p is a decimal of up to 15 places.
         private static double Rank(double p, int last)
         {
             double plain = p * last, k = Math.Round(plain);
             if (k / last == p) return k;
-            double scale = 1;
-            for (int places = 0; places <= 15; places++, scale *= 10)
+            return Decimal(p, out BigInteger m, out int places) ? Ratio(m * last, BigInteger.Pow(10, places)) : plain;
+        }
+
+        // The decimal m / 10^k (k ≤ 17, fewest places first) whose nearest double is v, worked exactly; false if none.
+        // In doubles, m·10^k passed 2^53 at 14 places and m was itself rounded.
+        private static bool Decimal(double v, out BigInteger m, out int places)
+        {
+            long bits = BitConverter.DoubleToInt64Bits(v);
+            int be = (int)((bits >> 52) & 0x7FF);
+            long mant = bits & 0xFFFFFFFFFFFFFL;
+            if (be != 0) mant |= 1L << 52; else be = 1;
+            int e = be - 1075; // v = mant·2^e exactly
+            BigInteger pow = BigInteger.One;
+            for (places = 0; places <= 17; places++, pow *= 10)
             {
-                double m = Math.Round(p * scale);
-                if (m / scale == p) return m * last <= 9007199254740992.0 ? m * last / scale : plain;
+                if (e >= 0) m = (new BigInteger(mant) << e) * pow;
+                else
+                {
+                    BigInteger den = BigInteger.One << -e;
+                    m = BigInteger.DivRem(new BigInteger(mant) * pow, den, out BigInteger r);
+                    int c = (r << 1).CompareTo(den);
+                    if (c > 0 || (c == 0 && !m.IsEven)) m += BigInteger.One;
+                }
+                if (Ratio(m, pow) == v) return true;
             }
-            return plain;
+            m = BigInteger.Zero;
+            return false;
+        }
+
+        // n / d rounded once (n, d > 0, the quotient normal): a quotient of 62–63 bits, n·2^s / d, with a sticky bit for
+        // the remainder, converted through long, whose conversion rounds correctly (as Fraction.ToDouble).
+        private static double Ratio(BigInteger n, BigInteger d)
+        {
+            int s = 62 - (BitLength(n) - BitLength(d));
+            BigInteger q = s >= 0 ? BigInteger.DivRem(n << s, d, out BigInteger rem) : BigInteger.DivRem(n, d << -s, out rem);
+            if (!rem.IsZero) q |= BigInteger.One;
+            return (long)q * Math.Pow(2, -s);
+        }
+
+        private static int BitLength(BigInteger v)
+        {
+            byte[] bytes = v.ToByteArray(); // little-endian two's complement; v > 0 here
+            int top = bytes.Length - 1;
+            while (top > 0 && bytes[top] == 0) top--;
+            int bits = top * 8;
+            for (int b = bytes[top]; b != 0; b >>= 1) bits++;
+            return bits;
         }
     }
 }

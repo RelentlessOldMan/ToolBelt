@@ -155,7 +155,10 @@ namespace ToolBelt.Numerics
                 if (dfx == 0 || double.IsNaN(dfx))
                 {
                     if (Math.Abs(fx) < tolerance && ChangesSign(f, x, Tol(tolerance, x))) return Success(x, i, fx);
-                    return Failure(x, i, "Derivative vanished; Newton's method cannot proceed.");
+                    // A supplied derivative that returns NaN has not vanished; it was told it had.
+                    return Failure(x, i, double.IsNaN(dfx)
+                        ? "The derivative returned NaN; Newton's method cannot proceed."
+                        : "Derivative vanished; Newton's method cannot proceed.");
                 }
                 double next = x - fx / dfx;
                 // An overflowing step (x² − 2 from 1e308: f and f′ both ∞) went on as NaN and was reported as f returning
