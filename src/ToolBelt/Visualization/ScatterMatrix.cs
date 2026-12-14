@@ -115,7 +115,7 @@ namespace ToolBelt.Visualization
                     {
                         AppendHistogram(sb, columns[col], xt, x0, y0, size, o.Bins);
                         sb.Append("<text x=\"").Append(SvgUtils.Number(x0 + 5)).Append("\" y=\"").Append(SvgUtils.Number(y0 + 13))
-                          .Append("\" font-weight=\"bold\" font-size=\"11\"").Append(SvgUtils.FitWidth(names[col], 11, size - 10, bold: true)) // a long name ran into the next cells
+                          .Append("\" font-weight=\"bold\" font-size=\"11\"").Append(SvgUtils.FitWidth(names[col], 11, Math.Max(1, size - 10), bold: true)) // a long name ran into the next cells; FitWidth reads a room of 0 or less as no limit
                           .Append('>').Append(SvgUtils.EscapeText(names[col])).Append("</text>\n");
                     }
                     else
@@ -167,8 +167,12 @@ namespace ToolBelt.Visualization
                         }
                     }
                 }
-                sb.Append("<text x=\"").Append(SvgUtils.Number(left + row * (size + gap) + size / 2)).Append("\" y=\"").Append(SvgUtils.Number(height - 6))
-                  .Append("\" text-anchor=\"middle\" font-size=\"11\">").Append(SvgUtils.EscapeText(names[row])).Append("</text>\n");
+                // The column's name, squeezed to its column and the canvas: a long one ran over its neighbours and off the left edge.
+                double cx = left + row * (size + gap) + size / 2;
+                double room = Math.Max(1, Math.Min(size + gap - 4, 2 * Math.Min(cx, width - cx) - 8));
+                sb.Append("<text x=\"").Append(SvgUtils.Number(cx)).Append("\" y=\"").Append(SvgUtils.Number(height - 6))
+                  .Append("\" text-anchor=\"middle\" font-size=\"11\"").Append(SvgUtils.FitWidth(names[row], 11, room))
+                  .Append('>').Append(SvgUtils.EscapeText(names[row])).Append("</text>\n");
             }
 
             if (groupNames.Length > 0)

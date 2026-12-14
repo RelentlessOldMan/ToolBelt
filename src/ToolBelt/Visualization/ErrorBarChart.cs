@@ -79,8 +79,10 @@ namespace ToolBelt.Visualization
             OpenPastLimit(ref minX, ref maxX, options.MinX.HasValue, options.MaxX.HasValue);
             OpenPastLimit(ref minY, ref maxY, options.MinY.HasValue, options.MaxY.HasValue);
             double rangeX = maxX - minX, rangeY = maxY - minY;
-            double MapX(double v) => rangeX > 0 ? left + Fraction(v, minX, maxX) * (right - left) : (left + right) / 2;
-            double MapY(double v) => rangeY > 0 ? bottom - Fraction(v, minY, maxY) * (bottom - top) : (top + bottom) / 2;
+            // A flat axis centres its points in floating point, then rounds as every point does: in ints, (12 + 87) / 2
+            // truncated 49.5 to 49 and drew the marker a pixel up and left of LinePlot's.
+            double MapX(double v) => rangeX > 0 ? left + Fraction(v, minX, maxX) * (right - left) : (left + right) / 2.0;
+            double MapY(double v) => rangeY > 0 ? bottom - Fraction(v, minY, maxY) * (bottom - top) : (top + bottom) / 2.0;
 
             int cap = Math.Max(0, options.CapHalfWidth);
             for (int i = 0; i < x.Count; i++)

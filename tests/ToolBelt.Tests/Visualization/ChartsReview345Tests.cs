@@ -138,9 +138,10 @@ namespace ToolBelt.Tests.Visualization
                 Check.Equal(bare.XMin, f.XMin, name); Check.Equal(bare.XMax, f.XMax, name);
                 Check.Equal(bare.YMin, f.YMin, name); Check.Equal(bare.YMax, f.YMax, name);
             }
-            // A drawable end still counts, and only that end: the tail at (100, 1000) ranges both axes, the tip at x = −1 neither.
+            // An arrow is drawn whole or not at all, so a drawable end does not count on its own (round 346): the tail at
+            // (100, 1000) of an arrow whose tip is at x = −1 ranges neither axis.
             PlotFrame g = SvgChart.Layout(series, Opts(new Annotations().Arrow(100, 1000, -1, 1e-6)));
-            Check.True(g.XMax >= 100 && g.YMax >= 1000, $"drawable tail: x to {g.XMax}, y to {g.YMax}");
+            Check.Equal(bare.XMax, g.XMax, "x max"); Check.Equal(bare.YMax, g.YMax, "y max");
             Check.Equal(bare.XMin, g.XMin, "x min"); Check.Equal(bare.YMin, g.YMin, "y min");
             // On linear axes every point is usable, and Extents (unfiltered) is unchanged.
             var e = new Annotations().Callout(-5, 1e6, "c").Extents();

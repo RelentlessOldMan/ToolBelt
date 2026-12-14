@@ -101,16 +101,22 @@ namespace ToolBelt.Visualization
 
             double lowerWhisker = double.PositiveInfinity, upperWhisker = double.NegativeInfinity;
             var outliers = new List<double>();
-            foreach (double v in sorted)
+            // Sorted, equal values are neighbours and share a verdict: with IQR 0 every value lies near a fence, and
+            // 2M equal values took the exact path one by one (6.9 s, eleven times as long as random data).
+            bool lastOutlier = false;
+            for (int i = 0; i < sorted.Length; i++)
             {
+                double v = sorted[i];
                 bool outlier;
-                if (exact && double.IsInfinity(v)) outlier = true;          // the exact fences are finite
+                if (i > 0 && v == sorted[i - 1]) outlier = lastOutlier;
+                else if (exact && double.IsInfinity(v)) outlier = true;          // the exact fences are finite
                 else if (exact && !(Math.Abs(v - lowerFence) > margin && Math.Abs(v - upperFence) > margin))
                 {
                     BigInteger vx = Exact(v) * Unit * 4;
                     outlier = vx < lowX || vx > highX;
                 }
                 else outlier = v < lowerFence || v > upperFence;
+                lastOutlier = outlier;
                 if (outlier) outliers.Add(v);
                 else
                 {

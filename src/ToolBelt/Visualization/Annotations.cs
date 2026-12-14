@@ -110,9 +110,10 @@ namespace ToolBelt.Visualization
             double? xMin = null, xMax = null, yMin = null, yMax = null;
             void X(double v) { if (xUsable != null && !xUsable(v)) return; xMin = xMin is null ? v : Math.Min(xMin.Value, v); xMax = xMax is null ? v : Math.Max(xMax.Value, v); }
             void Y(double v) { if (yUsable != null && !yUsable(v)) return; yMin = yMin is null ? v : Math.Min(yMin.Value, v); yMax = yMax is null ? v : Math.Max(yMax.Value, v); }
+            bool Usable(double x, double y) => (xUsable == null || xUsable(x)) && (yUsable == null || yUsable(y));
             void Point(double x, double y)
             {
-                if ((xUsable != null && !xUsable(x)) || (yUsable != null && !yUsable(y))) return;
+                if (!Usable(x, y)) return;
                 X(x); Y(y);
             }
             foreach (Item it in _items)
@@ -126,7 +127,11 @@ namespace ToolBelt.Visualization
                     // A point counts only when both its coordinates can be shown: a callout at x ≤ 0 on a log x axis is
                     // not drawn, and its y stretched the y range all the same.
                     case Kind.Callout: Point(it.A, it.B); break;
-                    case Kind.Arrow: Point(it.A, it.B); Point(it.C, it.D); break;
+                    // An arrow is drawn whole or not at all, so it counts only when both its ends can be shown: one end at
+                    // x ≤ 0 on a log x axis drew nothing, and the other end stretched the y range all the same.
+                    case Kind.Arrow:
+                        if (Usable(it.A, it.B) && Usable(it.C, it.D)) { Point(it.A, it.B); Point(it.C, it.D); }
+                        break;
                 }
             }
             return (xMin, xMax, yMin, yMax);
