@@ -29,10 +29,16 @@ namespace ToolBelt.Numerics
         private bool _halved;  // set for good once an offset or a step overflowed (the samples span more than the range)
         private double _m2;   // sum of squared deviations from the running mean, as _m2 · 2^_m2Exp
         private int _m2Exp;
-        // m2's rounding error, at the same scale: the products and sums round, and a subnormal variance or deviation is
-        // worked from m2 exactly, so rounding m2 first rounded it twice ({-1.206121E-317, -9.6671786530255E-311} had a
-        // population deviation an ulp off, half a quantum from the true one).
+        // m2's rounding error, at the same scale, carried so the products' and sums' rounding does not build up.
         private double _m2Lo;
+        // While every sample is below 2^-400, Σq and Σq² of the samples in quanta (q = x·2^1074), exactly. Only then can
+        // the variance be below 2^-1021 and not 0: once a sample is at or above 2^-400, two samples that differ do so by
+        // at least 2^-452, and the variance is at least 2^-968 for any count. There Welford's m2 is not exact even with its
+        // error carried, as the offsets and the running mean round ({-1.383816549267035E-309, 4.052869743504693E-308,
+        // -2.893222493636343E-309} had a population deviation an ulp off), so the subnormal results are worked from these.
+        private bool _tiny = true;
+        private BigInteger _q1, _q2;
+        private const double TinyBelow = 3.8725919148493183E-121; // 2^-400
         private double _min = double.PositiveInfinity;
         private double _max = double.NegativeInfinity;
         // The exact sum, as non-overlapping partials (Shewchuk) in two tiers: values of at least 2⁻⁹⁵⁸ scaled by 2⁻⁶⁴
@@ -50,6 +56,11 @@ namespace ToolBelt.Numerics
                 throw new ArgumentException("Only finite values can be added to running statistics.", nameof(value));
             _count++;
             if (_count == 1) _first = value;
+            if (_tiny)
+            {
+                if (Math.Abs(value) < TinyBelow) { BigInteger q = Quanta(value); _q1 += q; _q2 += q * q; }
+                else { _tiny = false; _q1 = _q2 = BigInteger.Zero; }
+            }
             // Small samples are stepped scaled by 2^64: a mean rounded to the subnormal grid (0 and 15·2^-1074 have the mean
             // 7.5·2^-1074, which rounded to 8) put a whole quantum's error into the deviations, and the standard deviation
             // 5e-323 came out for 5.4e-323. The scale is dropped, rounding the mean once, at the first larger sample.
@@ -145,12 +156,14 @@ namespace ToolBelt.Numerics
         public double SampleStandardDeviation => _count > 1 ? Root(_count - 1) : double.NaN;
 
         // m2 / divisor. In the subnormal range the division and then the scale rounded twice (2d²/3 for −d, 0, d with
-        // d = 1.3922289437057274e-154 came out an ulp low), so there it is rounded once, in quanta of 2^-1074.
+        // d = 1.3922289437057274e-154 came out an ulp low), so below 2^-1021 it is rounded once, in quanta of 2^-1074,
+        // from the exact sums.
         private double Variance(long divisor)
         {
             double r = ScaleB(_m2 / divisor, _m2Exp);
-            if (_m2 == 0 || r >= 2.2250738585072014E-308) return r;
-            Ratio(1022, divisor, out BigInteger num, out BigInteger den);
+            if (!_tiny || r >= 4.450147717014403E-308) return r;
+            // Σ(x − mean)² = (n·Σq² − (Σq)²) / n · 2^-2148, over the divisor and in quanta of 2^-1074.
+            BigInteger num = _count * _q2 - _q1 * _q1, den = ((BigInteger)_count * divisor) << 1074;
             BigInteger n = BigInteger.DivRem(num, den, out BigInteger rem);
             int half = (2 * rem).CompareTo(den);
             if (half > 0 || (half == 0 && !n.IsEven)) n++;
@@ -164,10 +177,10 @@ namespace ToolBelt.Numerics
             int e = _m2Exp;
             if ((e & 1) != 0) { v *= 2; e--; }
             double r = ScaleB(Math.Sqrt(v), e / 2);
-            if (_m2 == 0 || r >= 2.2250738585072014E-308) return r;
+            if (!_tiny || r >= 4.450147717014403E-308) return r;
             // In the subnormal range the root and then the scale rounded twice. Exactly, in quanta of 2^-1074: the nearest
-            // integer to √(M·2^(m2Exp + 2096) / divisor).
-            Ratio(2096, divisor, out BigInteger num, out BigInteger den);
+            // integer to √((n·Σq² − (Σq)²) / (n·divisor)).
+            BigInteger num = _count * _q2 - _q1 * _q1, den = (BigInteger)_count * divisor;
             BigInteger y = num / den, n = new BigInteger(Math.Sqrt((double)y));
             while (n * n > y) n--;
             while ((n + 1) * (n + 1) <= y) n++;
@@ -175,23 +188,6 @@ namespace ToolBelt.Numerics
             BigInteger lhs = 4 * num, rhs = (2 * n + 1) * (2 * n + 1) * den;
             if (lhs > rhs || (lhs == rhs && !n.IsEven)) n++;
             return BitConverter.Int64BitsToDouble((long)n);
-        }
-
-        // M·2^(m2Exp + shift) / divisor as integers num / den, where m2 + m2Lo = M·2^-52 (m2 is kept in [1, 2)).
-        private void Ratio(int shift, long divisor, out BigInteger num, out BigInteger den)
-        {
-            BigInteger m = (BitConverter.DoubleToInt64Bits(_m2) & 0xFFFFFFFFFFFFFL) | (1L << 52);
-            int p = _m2Exp + shift;
-            if (_m2Lo != 0)
-            {
-                // m2Lo = ml·2^(el - 52), ml an integer of 53 bits: both are put over 2^(52 + b).
-                int el = Exponent(Math.Abs(_m2Lo)), b = Math.Max(0, -el);
-                BigInteger ml = (long)ScaleB(Math.Abs(_m2Lo), 52 - el);
-                m = (m << b) + (_m2Lo < 0 ? -ml : ml) * BigInteger.Pow(2, el + b);
-                p -= b;
-            }
-            num = p >= 0 ? (BigInteger)m << p : m;
-            den = p >= 0 ? (BigInteger)divisor : (BigInteger)divisor << -p;
         }
 
         // Adds d1·d2·2^extra to the sum of squares, keeping both as a mantissa in [1, 2) and an exponent.
@@ -243,6 +239,13 @@ namespace ToolBelt.Numerics
             double c = 134217729.0 * x; // 2^27 + 1
             double hi = c - (c - x);
             return (hi, x - hi);
+        }
+
+        // x·2^1074, an integer for every double.
+        private static BigInteger Quanta(double x)
+        {
+            Split(x, out long m, out int e);
+            return (BigInteger)m << (e + 1074);
         }
 
         // floor(log2 x) for a positive finite x, subnormals included.
@@ -398,6 +401,8 @@ namespace ToolBelt.Numerics
             _m2 = 0;
             _m2Lo = 0;
             _m2Exp = 0;
+            _tiny = true;
+            _q1 = _q2 = BigInteger.Zero;
             _min = double.PositiveInfinity;
             _max = double.NegativeInfinity;
             _nBig = _nSmall = 0;

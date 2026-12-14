@@ -107,10 +107,14 @@ namespace ToolBelt.Numerics
 
         // Whether x + e, a sum rounded to x with error e, may be on the other side of the midpoint beside x, given that x + e
         // is itself within slack of the exact step (its error terms are summed after rounding: about 2^-104 of |h| + 2|p|).
+        // With e = 0 the nearer midpoint is the one toward 0, and the slack still counts: where the step cancels, it can
+        // pass half an ulp of the result (α = 0.3, 173.0896033687003 then −403.87574119363404 was 32 ulps off), and a sum
+        // of 0 may be a step that is not.
         private static bool NearTie(double x, double e, double slack)
         {
-            if (e == 0 || x == 0 || double.IsNaN(x) || double.IsInfinity(x)) return false;
-            double next = BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(x) + ((e > 0) == (x > 0) ? 1 : -1));
+            if (double.IsNaN(x) || double.IsInfinity(x)) return false;
+            if (x == 0) return slack > 0;
+            double next = BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(x) + (e != 0 && (e > 0) == (x > 0) ? 1 : -1));
             return !(Math.Abs(next - x) - 2 * Math.Abs(e) > 2 * slack);
         }
 

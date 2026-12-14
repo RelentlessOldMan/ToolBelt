@@ -80,7 +80,7 @@ namespace ToolBelt.Numerics
             double total = 0, max = 0;
             for (int i = 0; i < weights.Count; i++)
             {
-                if (!(weights[i] >= 0) || double.IsInfinity(weights[i])) throw new ArgumentException($"Weight {i} is {weights[i]}; weights must be finite and non-negative.", nameof(weights));
+                if (!(weights[i] >= 0) || double.IsInfinity(weights[i])) throw new ArgumentException($"Weight {i} is {weights[i].ToString("R", System.Globalization.CultureInfo.InvariantCulture)}; weights must be finite and non-negative.", nameof(weights));
                 total += weights[i];
                 if (weights[i] > max) max = weights[i];
             }

@@ -157,8 +157,10 @@ namespace ToolBelt.Numerics
             double t = double.IsInfinity(dx) || double.IsInfinity(dv) ? (0.5 * x - 0.5 * x0) / (0.5 * x1 - 0.5 * x0) : dv / dx;
             if (!double.IsInfinity(dy))
             {
+                // Out to x = ±∞ (t infinite) the rise is the answer: the halves below rounded an odd subnormal rise to 0
+                // ({0, −ε} gave 0·∞ = NaN at ±∞).
                 double rise = dy * t;
-                if (!double.IsInfinity(rise)) return y0 + rise;
+                if (!double.IsInfinity(rise) || double.IsInfinity(t)) return y0 + rise;
             }
             return 2 * (0.5 * y0 + (0.5 * y1 - 0.5 * y0) * t);
         }

@@ -56,10 +56,10 @@ namespace ToolBelt.Numerics
             int n = x.Count;
             for (int i = 0; i < n; i++) // an infinite position made every nearby derivative 0 or NaN
                 if (double.IsNaN(x[i]) || double.IsInfinity(x[i]))
-                    throw new ArgumentException($"x[{i}] is {x[i]}; positions must be finite.", nameof(x));
+                    throw new ArgumentException($"x[{i}] is {x[i].ToString("R", System.Globalization.CultureInfo.InvariantCulture)}; positions must be finite.", nameof(x));
             for (int i = 1; i < n; i++)
                 if (!(x[i] > x[i - 1])) // a repeated x divided by zero and returned ±∞
-                    throw new ArgumentException($"x values must be strictly ascending (x[{i}] = {x[i]}, x[{i - 1}] = {x[i - 1]}).", nameof(x));
+                    throw new ArgumentException($"x values must be strictly ascending (x[{i}] = {x[i].ToString("R", System.Globalization.CultureInfo.InvariantCulture)}, x[{i - 1}] = {x[i - 1].ToString("R", System.Globalization.CultureInfo.InvariantCulture)}).", nameof(x));
             var d = new double[n];
             // Each interior point uses its two neighbors; ends reuse the nearest triple.
             d[0] = QuadraticDerivative(x[0], x[0], x[1], x[2], y[0], y[1], y[2]);
@@ -193,10 +193,10 @@ namespace ToolBelt.Numerics
         }
 
         private static ArgumentOutOfRangeException StepOverflows(double x, double h)
-            => new ArgumentOutOfRangeException(nameof(h), h, $"Step is too large at x = {x:R}: x ± h overflows a double.");
+            => new ArgumentOutOfRangeException(nameof(h), h, $"Step is too large at x = {x.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}: x ± h overflows a double.");
 
         private static ArgumentOutOfRangeException StepTooSmall(double x, double h)
-            => new ArgumentOutOfRangeException(nameof(h), h, $"Step is below the spacing of doubles at x = {x:R}; x ± h rounds back to x.");
+            => new ArgumentOutOfRangeException(nameof(h), h, $"Step is below the spacing of doubles at x = {x.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}; x ± h rounds back to x.");
 
         // Derivative at `at` of the quadratic through (x0,f0),(x1,f1),(x2,f2) — the Lagrange interpolant.
         private static double QuadraticDerivative(double at, double x0, double x1, double x2,

@@ -28,7 +28,7 @@ namespace ToolBelt.Numerics
             {
                 double w = weights[i];
                 if (!(w >= 0) || double.IsInfinity(w)) // ∞ weight gave ∞/∞ = NaN
-                    throw new ArgumentException($"Weight at index {i} is invalid ({w}).", nameof(weights));
+                    throw new ArgumentException($"Weight at index {i} is invalid ({w.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}).", nameof(weights));
                 if (w == 0) continue; // 0·∞ was NaN
                 maxWeight = Math.Max(maxWeight, w);
                 if (double.IsNaN(values[i]) || double.IsInfinity(values[i])) allFinite = false;
