@@ -64,6 +64,12 @@ namespace ToolBelt.Visualization
         public double MinMarginRight { get; set; }
         public double MinMarginBottom { get; set; }
 
+        // The sizes the tick caps are taken from when not the canvas: MultiPanel measures a panel's margins at the panel
+        // size and draws it at its column's, and a cap taken from each chose coarser ticks, longer labels and a wider
+        // margin than planned (plot areas in one column 6.7 px apart).
+        internal double? TickCapWidth { get; set; }
+        internal double? TickCapHeight { get; set; }
+
         /// <summary>A shallow copy (the <see cref="Annotations"/> instance is shared).</summary>
         public SvgChartOptions Clone() => (SvgChartOptions)MemberwiseClone();
     }
@@ -212,8 +218,8 @@ namespace ToolBelt.Visualization
             }
 
             // More ticks than pixels cannot be drawn; MaxXTicks = 100 000 000 spent seconds building them.
-            var (xTicks, xMin, xMax) = AxisRange(dxMin, dxMax, o.XMin, o.XMax, o.XAxis, CapTicks(o.MaxXTicks, o.Width));
-            var (yTicks, yMin, yMax) = AxisRange(dyMin, dyMax, o.YMin, o.YMax, o.YAxis, CapTicks(o.MaxYTicks, o.Height));
+            var (xTicks, xMin, xMax) = AxisRange(dxMin, dxMax, o.XMin, o.XMax, o.XAxis, CapTicks(o.MaxXTicks, o.TickCapWidth ?? o.Width));
+            var (yTicks, yMin, yMax) = AxisRange(dyMin, dyMax, o.YMin, o.YMax, o.YAxis, CapTicks(o.MaxYTicks, o.TickCapHeight ?? o.Height));
 
             double fs = o.FontSize;
             double maxYLabel = 0;
@@ -512,13 +518,17 @@ namespace ToolBelt.Visualization
             if (!string.IsNullOrEmpty(o.XLabel))
             {
                 double ty = f.Bottom + (o.ShowXTickLabels ? fs + 8 : 4) + fs + 2;
-                Text(sb, f.Left + f.Width / 2, ty, o.XLabel!, "middle", ink);
+                // Axis titles are squeezed to the room either side of their centre, as the title is: a long one ran off
+                // both sides.
+                double cx = f.Left + f.Width / 2;
+                Text(sb, cx, ty, o.XLabel!, "middle", ink, fs, 2 * Math.Min(cx, o.Width - cx) - 8);
             }
             if (!string.IsNullOrEmpty(o.YLabel))
             {
                 double cx = 10 + fs * 0.8, cy = f.Top + f.Height / 2;
                 sb.Append("<text x=\"").Append(SvgUtils.Number(cx)).Append("\" y=\"").Append(SvgUtils.Number(cy))
-                  .Append("\" text-anchor=\"middle\" transform=\"").Append(SvgUtils.Rotate(-90, cx, cy)).Append("\" ").Append(ink).Append('>')
+                  .Append("\" text-anchor=\"middle\"").Append(SvgUtils.FitWidth(o.YLabel!, fs, 2 * Math.Min(cy, o.Height - cy) - 8))
+                  .Append(" transform=\"").Append(SvgUtils.Rotate(-90, cx, cy)).Append("\" ").Append(ink).Append('>')
                   .Append(SvgUtils.EscapeText(o.YLabel!)).Append("</text>\n");
             }
             if (!string.IsNullOrEmpty(o.Title))

@@ -115,7 +115,8 @@ namespace ToolBelt.Visualization
                     {
                         AppendHistogram(sb, columns[col], xt, x0, y0, size, o.Bins);
                         sb.Append("<text x=\"").Append(SvgUtils.Number(x0 + 5)).Append("\" y=\"").Append(SvgUtils.Number(y0 + 13))
-                          .Append("\" font-weight=\"bold\" font-size=\"11\">").Append(SvgUtils.EscapeText(names[col])).Append("</text>\n");
+                          .Append("\" font-weight=\"bold\" font-size=\"11\"").Append(SvgUtils.FitWidth(names[col], 11, size - 10, bold: true)) // a long name ran into the next cells
+                          .Append('>').Append(SvgUtils.EscapeText(names[col])).Append("</text>\n");
                     }
                     else
                     {

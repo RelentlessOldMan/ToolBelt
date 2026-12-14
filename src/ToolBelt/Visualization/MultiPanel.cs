@@ -202,6 +202,9 @@ namespace ToolBelt.Visualization
                     throw new ArgumentOutOfRangeException(nameof(panels), $"Panel {i}: XAxis and YAxis must be Linear, Log or Time.");
                 opts[i].Width = o.PanelWidth;
                 opts[i].Height = o.PanelHeight;
+                // Ticks capped at the size the margins are measured at, not the narrower column the panel is drawn in.
+                opts[i].TickCapWidth = o.PanelWidth;
+                opts[i].TickCapHeight = o.PanelHeight;
             }
 
             // Shared ranges: the union of what each panel would show on its own. A linear panel's range written into a
@@ -299,7 +302,13 @@ namespace ToolBelt.Visualization
             return plan;
         }
 
-        private static double CeilMicro(double v) => Math.Ceiling(v * 1e6) / 1e6;
+        // Past 1.8e302 the scaled margin overflowed to ∞, and a 1e303 margin on a 1e308 panel was "too small for its labels".
+        // Margins that large have no micro-pixel noise to round away.
+        private static double CeilMicro(double v)
+        {
+            double scaled = v * 1e6;
+            return double.IsInfinity(scaled) ? v : Math.Ceiling(scaled) / 1e6;
+        }
 
         // 2^(floor(log2 size) − 40), for a positive finite size.
         private static double Grid(double size)

@@ -223,7 +223,9 @@ namespace ToolBelt.Visualization
             double fs = o.FontSize;
             double timeLabelW = 0, valueLabelW = 0;
             foreach (string s in tT.Labels) timeLabelW = Math.Max(timeLabelW, SvgUtils.EstimateTextWidth(s, 1) * fs);
-            foreach (string s in vT.Labels) valueLabelW = Math.Max(valueLabelW, SvgUtils.EstimateTextWidth(s, 1) * fs);
+            // Flat data draws its one value, not the ticks: 0.30000000000000004 ran 90 px off the canvas.
+            if (!(vMax - vMin > 0)) valueLabelW = SvgUtils.EstimateTextWidth(FlatLabel(vMin), 1) * fs;
+            else foreach (string s in vT.Labels) valueLabelW = Math.Max(valueLabelW, SvgUtils.EstimateTextWidth(s, 1) * fs);
 
             double top = 12 + (string.IsNullOrEmpty(o.Title) ? 0 : fs * 1.35 + 8);
             double left = 10 + (string.IsNullOrEmpty(o.TimeLabel) ? 0 : fs + 8) + timeLabelW + 9;
@@ -280,15 +282,19 @@ namespace ToolBelt.Visualization
                 Text(sb, f.Left - 8, py + fs * 0.35, l.TimeTicks.Labels[i], "end", ink);
             }
             if (!string.IsNullOrEmpty(o.FrequencyLabel))
-                Text(sb, f.Left + f.Width / 2, f.Bottom + fs + 8 + fs + 2, o.FrequencyLabel, "middle", ink);
+                Text(sb, f.Left + f.Width / 2, f.Bottom + fs + 8 + fs + 2, o.FrequencyLabel, "middle", ink, fs, Room(f.Left + f.Width / 2, o.Width));
             if (!string.IsNullOrEmpty(o.TimeLabel))
-                Rotated(sb, 10 + fs * 0.8, f.Top + f.Height / 2, o.TimeLabel, ink);
+                Rotated(sb, 10 + fs * 0.8, f.Top + f.Height / 2, o.TimeLabel, ink, fs, o.Height);
             if (!string.IsNullOrEmpty(o.Title))
                 sb.Append("<text x=\"").Append(SvgUtils.Number(o.Width / 2)).Append("\" y=\"").Append(SvgUtils.Number(10 + fs * 1.2))
                   .Append("\" text-anchor=\"middle\" font-weight=\"bold\" font-size=\"").Append(SvgUtils.Number(fs * 1.2)).Append('"')
                   .Append(SvgUtils.FitWidth(o.Title!, fs * 1.2, o.Width - 8, bold: true)).Append(" fill=\"#000000\">") // a long title ran off both sides
                   .Append(SvgUtils.EscapeText(o.Title!)).Append("</text>\n");
         }
+
+        // Round-trip, without a sign on zero: "G4" printed 12345.678 as 1.235E+04, and -0 as "-0" on .NET 8 only. "R" is
+        // checked: on .NET Framework it printed 0.84551240822557006 as 0.84551240822557, another double.
+        private static string FlatLabel(double v) => RoundTrip(v == 0 ? 0 : v);
 
         private static void ColorScale(StringBuilder sb, WaterfallLayout l, WaterfallOptions o)
         {
@@ -316,10 +322,7 @@ namespace ToolBelt.Visualization
                 // Flat data: every tick would land at the same height and the labels would overprint. Show the one value.
                 double py = f.Bottom - 0.5 * f.Height;
                 Tick(sb, x + BarWidth, py, x + BarWidth + 4, py, axis);
-                // Round-trip, without a sign on zero: "G4" printed 12345.678 as 1.235E+04, and -0 as "-0" on .NET 8 only. "R"
-                // is checked: on .NET Framework it printed 0.84551240822557006 as 0.84551240822557, another double.
-                double flat = l.VMin == 0 ? 0 : l.VMin;
-                Text(sb, x + BarWidth + 6, py + fs * 0.35, RoundTrip(flat), "start", ink);
+                Text(sb, x + BarWidth + 6, py + fs * 0.35, FlatLabel(l.VMin), "start", ink);
             }
             else
             {
@@ -336,7 +339,7 @@ namespace ToolBelt.Visualization
                 }
             }
             if (!string.IsNullOrEmpty(o.ValueLabel))
-                Rotated(sb, o.Width - 10 - fs * 0.4, f.Top + f.Height / 2, o.ValueLabel!, ink);
+                Rotated(sb, o.Width - 10 - fs * 0.4, f.Top + f.Height / 2, o.ValueLabel!, ink, fs, o.Height);
         }
 
         private static int CapTicks(int maxTicks, double pixels)
@@ -346,14 +349,18 @@ namespace ToolBelt.Visualization
             => sb.Append("<line x1=\"").Append(SvgUtils.Number(x1)).Append("\" y1=\"").Append(SvgUtils.Number(y1))
                  .Append("\" x2=\"").Append(SvgUtils.Number(x2)).Append("\" y2=\"").Append(SvgUtils.Number(y2)).Append("\" ").Append(stroke).Append("/>\n");
 
-        private static void Text(StringBuilder sb, double x, double y, string text, string anchor, string fill)
+        private static void Text(StringBuilder sb, double x, double y, string text, string anchor, string fill, double fontSize = 0, double maxWidth = 0)
             => sb.Append("<text x=\"").Append(SvgUtils.Number(x)).Append("\" y=\"").Append(SvgUtils.Number(y))
-                 .Append("\" text-anchor=\"").Append(anchor).Append("\" ").Append(fill).Append('>')
+                 .Append("\" text-anchor=\"").Append(anchor).Append('"').Append(SvgUtils.FitWidth(text, fontSize, maxWidth)).Append(' ').Append(fill).Append('>')
                  .Append(SvgUtils.EscapeText(text)).Append("</text>\n");
 
-        private static void Rotated(StringBuilder sb, double cx, double cy, string text, string fill)
+        // Axis titles are squeezed to the room either side of their centre along a canvas side of length `size`, as the
+        // title is: a long one ran off both ends.
+        private static double Room(double centre, double size) => 2 * Math.Min(centre, size - centre) - 8;
+
+        private static void Rotated(StringBuilder sb, double cx, double cy, string text, string fill, double fontSize, double size)
             => sb.Append("<text x=\"").Append(SvgUtils.Number(cx)).Append("\" y=\"").Append(SvgUtils.Number(cy))
-                 .Append("\" text-anchor=\"middle\" transform=\"").Append(SvgUtils.Rotate(-90, cx, cy)).Append("\" ").Append(fill).Append('>')
+                 .Append("\" text-anchor=\"middle\"").Append(SvgUtils.FitWidth(text, fontSize, Room(cy, size))).Append(" transform=\"").Append(SvgUtils.Rotate(-90, cx, cy)).Append("\" ").Append(fill).Append('>')
                  .Append(SvgUtils.EscapeText(text)).Append("</text>\n");
 
         private static void Validate(double[,] data, WaterfallOptions o)

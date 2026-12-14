@@ -110,6 +110,11 @@ namespace ToolBelt.Visualization
             double? xMin = null, xMax = null, yMin = null, yMax = null;
             void X(double v) { if (xUsable != null && !xUsable(v)) return; xMin = xMin is null ? v : Math.Min(xMin.Value, v); xMax = xMax is null ? v : Math.Max(xMax.Value, v); }
             void Y(double v) { if (yUsable != null && !yUsable(v)) return; yMin = yMin is null ? v : Math.Min(yMin.Value, v); yMax = yMax is null ? v : Math.Max(yMax.Value, v); }
+            void Point(double x, double y)
+            {
+                if ((xUsable != null && !xUsable(x)) || (yUsable != null && !yUsable(y))) return;
+                X(x); Y(y);
+            }
             foreach (Item it in _items)
             {
                 switch (it.Kind)
@@ -118,8 +123,10 @@ namespace ToolBelt.Visualization
                     case Kind.VLine: X(it.A); break;
                     case Kind.HBand: Y(it.A); Y(it.B); break;
                     case Kind.VBand: X(it.A); X(it.B); break;
-                    case Kind.Callout: X(it.A); Y(it.B); break;
-                    case Kind.Arrow: X(it.A); Y(it.B); X(it.C); Y(it.D); break;
+                    // A point counts only when both its coordinates can be shown: a callout at x ≤ 0 on a log x axis is
+                    // not drawn, and its y stretched the y range all the same.
+                    case Kind.Callout: Point(it.A, it.B); break;
+                    case Kind.Arrow: Point(it.A, it.B); Point(it.C, it.D); break;
                 }
             }
             return (xMin, xMax, yMin, yMax);

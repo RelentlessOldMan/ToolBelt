@@ -248,9 +248,14 @@ namespace ToolBelt.Visualization
             if (o.Title != null) sb.Append("<text x=\"").Append(SvgUtils.Number(frame.Left + pw / 2)).Append("\" y=\"20\" text-anchor=\"middle\" font-size=\"14\" font-weight=\"bold\"")
                                    .Append(SvgUtils.FitWidth(o.Title, 14, 2 * Math.Min(frame.Left + pw / 2, o.Width - (frame.Left + pw / 2)) - 8, bold: true)).Append('>')
                                    .Append(SvgUtils.EscapeText(o.Title)).Append("</text>\n");
-            if (o.XLabel != null) sb.Append(Text(frame.Left + pw / 2, o.Height - 10, o.XLabel, "middle"));
+            // Axis titles too (at the document's font size, 11): a long one ran off both sides.
+            if (o.XLabel != null)
+                sb.Append("<text x=\"").Append(SvgUtils.Number(frame.Left + pw / 2)).Append("\" y=\"").Append(SvgUtils.Number(o.Height - 10))
+                  .Append("\" text-anchor=\"middle\"").Append(SvgUtils.FitWidth(o.XLabel, 11, 2 * Math.Min(frame.Left + pw / 2, o.Width - (frame.Left + pw / 2)) - 8))
+                  .Append('>').Append(SvgUtils.EscapeText(o.XLabel)).Append("</text>\n");
             if (o.YLabel != null)
-                sb.Append("<text x=\"16\" y=\"").Append(SvgUtils.Number(frame.Top + ph / 2)).Append("\" text-anchor=\"middle\" transform=\"")
+                sb.Append("<text x=\"16\" y=\"").Append(SvgUtils.Number(frame.Top + ph / 2)).Append("\" text-anchor=\"middle\"")
+                  .Append(SvgUtils.FitWidth(o.YLabel, 11, 2 * Math.Min(frame.Top + ph / 2, o.Height - (frame.Top + ph / 2)) - 8)).Append(" transform=\"")
                   .Append(SvgUtils.Rotate(-90, 16, frame.Top + ph / 2)).Append("\">").Append(SvgUtils.EscapeText(o.YLabel)).Append("</text>\n");
             sb.Append("</svg>\n");
             return sb.ToString();
