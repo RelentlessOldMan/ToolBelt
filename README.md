@@ -653,6 +653,7 @@ tests/
     Framework/
       TestRunner.cs         reflection-based discovery ( *Tests classes )
       TestPlatform.cs       platform checks that compile on .NET Framework too
+      LoopbackHttp.cs       starts an HttpListener on a free loopback port, retrying on a fresh one
       Check.cs              minimal assertion helpers (Close fails when only one side is NaN)
     Guards/
       GuardTests.cs, GuardHardeningTests.cs
@@ -1109,7 +1110,7 @@ tests/
       PortCheckTests.cs
       TcpLineClientTests.cs
       HostInfoTests.cs
-      HttpDownloadTests.cs
+      HttpDownloadTests.cs, LoopbackHttpReview345Tests.cs (test servers retry a port taken before Start)
     Threading/
       AsyncEventTests.cs
       AtomicCountersTests.cs

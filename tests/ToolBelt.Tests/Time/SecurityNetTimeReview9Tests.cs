@@ -129,16 +129,14 @@ namespace ToolBelt.Tests.Time
 
         private sealed class Server : IDisposable
         {
-            private readonly HttpListener _listener = new HttpListener();
+            private readonly HttpListener _listener;
             public string Url { get; }
             public int Requests;
 
             public Server(Action<HttpListenerContext> handler)
             {
-                int port = PortCheck.FindFreePort();
+                _listener = LoopbackHttp.Start(out int port);
                 Url = $"http://localhost:{port}/file";
-                _listener.Prefixes.Add($"http://localhost:{port}/");
-                _listener.Start();
                 _ = Task.Run(async () =>
                 {
                     while (_listener.IsListening)
