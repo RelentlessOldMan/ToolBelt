@@ -222,8 +222,8 @@ namespace ToolBelt.Visualization
 
             double fs = o.FontSize;
             double timeLabelW = 0, valueLabelW = 0;
-            foreach (string s in tT.Labels) timeLabelW = Math.Max(timeLabelW, SvgUtils.EstimateTextWidth(s, fs));
-            foreach (string s in vT.Labels) valueLabelW = Math.Max(valueLabelW, SvgUtils.EstimateTextWidth(s, fs));
+            foreach (string s in tT.Labels) timeLabelW = Math.Max(timeLabelW, SvgUtils.EstimateTextWidth(s, 1) * fs);
+            foreach (string s in vT.Labels) valueLabelW = Math.Max(valueLabelW, SvgUtils.EstimateTextWidth(s, 1) * fs);
 
             double top = 12 + (string.IsNullOrEmpty(o.Title) ? 0 : fs * 1.35 + 8);
             double left = 10 + (string.IsNullOrEmpty(o.TimeLabel) ? 0 : fs + 8) + timeLabelW + 9;

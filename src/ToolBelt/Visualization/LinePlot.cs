@@ -47,8 +47,8 @@ namespace ToolBelt.Visualization
         public Rgba FrameColor { get; set; } = Rgba.Black;
         public int Margin { get; set; } = 10;
         public bool DrawFrame { get; set; } = true;
-        /// <summary>Explicit axis limits (null: from the data). A pair with Min above Max draws that axis reversed; an
-        /// equal pair is rejected.</summary>
+        /// <summary>Explicit axis limits (null: from the data, and on y zero too when a series is drawn as bars). A pair
+        /// with Min above Max draws that axis reversed; an equal pair is rejected.</summary>
         public double? MinX { get; set; }
         public double? MaxX { get; set; }
         public double? MinY { get; set; }
@@ -220,6 +220,13 @@ namespace ToolBelt.Visualization
                         if (options.MaxX is null && x > maxX) maxX = x;
                         if (options.MinY is null && y < minY) minY = y;
                         if (options.MaxY is null && y > maxY) maxY = y;
+                        // Bars stand on 0, so an auto-ranged y axis reaches it, as SvgChart's does: from the data minimum,
+                        // bars of 5, 6 and 7 stood 1, 10 and 20 pixels tall.
+                        if (s.Style == PlotStyle.Bar)
+                        {
+                            if (options.MinY is null && 0 < minY) minY = 0;
+                            if (options.MaxY is null && 0 > maxY) maxY = 0;
+                        }
                     }
             }
         }

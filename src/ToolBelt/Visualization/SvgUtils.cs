@@ -172,7 +172,9 @@ namespace ToolBelt.Visualization
         public static string FitWidth(string text, double fontSize, double maxWidth, bool bold = false)
         {
             if (double.IsNaN(maxWidth)) throw new ArgumentOutOfRangeException(nameof(maxWidth), maxWidth, "Width must not be NaN.");
-            double w = EstimateWidth(text, fontSize, bold);
+            // A width beyond the double range is wider than any limit, so the text is squeezed: it threw, naming "fontSize",
+            // out of every chart whose title was long and font size huge.
+            double w = EstimateWidth(text, fontSize, bold, overflowIsInfinite: true);
             // A positive width written as "0" (1e-7) squeezed the text to nothing: textLength="0", the very value that sets
             // no limit.
             string written = maxWidth > 0 && !double.IsInfinity(maxWidth) ? Number(maxWidth) : "0";
@@ -181,7 +183,7 @@ namespace ToolBelt.Visualization
                 : "";
         }
 
-        private static double EstimateWidth(string text, double fontSize, bool bold)
+        private static double EstimateWidth(string text, double fontSize, bool bold, bool overflowIsInfinite = false)
         {
             if (text is null) throw new ArgumentNullException(nameof(text));
             if (!(fontSize >= 0) || double.IsInfinity(fontSize))                   // ∞ gave NaN for "" and ∞ otherwise
@@ -228,7 +230,7 @@ namespace ToolBelt.Visualization
                 if (ch != '\uFE0F') joined = ch == '\u200D';             // a variation selector keeps the join
             }
             double width = units / 1000.0 * fontSize * (bold ? BoldFactor : 1.0);
-            if (double.IsInfinity(width))                                          // a finite size near MaxValue gave ∞
+            if (double.IsInfinity(width) && !overflowIsInfinite)                   // a finite size near MaxValue gave ∞
                 throw new ArgumentOutOfRangeException(nameof(fontSize), fontSize, "Font size too large: the width is not representable.");
             return width;
         }

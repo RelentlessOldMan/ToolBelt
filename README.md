@@ -1223,6 +1223,7 @@ tests/
       ChartsReview275Tests.cs (twenty-first pass: bars spaced past MaxValue and past the top edge, tiny flat tick ranges opened, FormatTime rounded once, box-plot outliers on half rows)
       ChartsReview277Tests.cs (twenty-second pass: the clock's last edge, colorbar and composed-image size errors, NaN time span, exact huge time labels on .NET Framework, histogram half pixels)
       ChartsReview279Tests.cs (twenty-third pass: one time-label form per axis past 2^53 s, the clock's cycle cap on the edges drawn)
+      ChartsReview344Tests.cs (twenty-fourth pass: panel errors name "panels", huge font sizes, r labels at exact midpoints, log-axis annotation ranges, bars on 0)
       DocsVizReviewRegressionTests.cs  (2026-10-05 review regressions: Documents and Visualization)
     Resilience/
       RetryTests.cs

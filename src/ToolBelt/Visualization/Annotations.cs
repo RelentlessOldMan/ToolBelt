@@ -101,11 +101,15 @@ namespace ToolBelt.Visualization
         /// The data-space extent the annotations occupy on each axis (null where none contributes), for hosts that
         /// auto-range. Bands and lines contribute their values; callouts and arrows their data points.
         /// </summary>
-        public (double? XMin, double? XMax, double? YMin, double? YMax) Extents()
+        public (double? XMin, double? XMax, double? YMin, double? YMax) Extents() => ExtentsWhere(null, null);
+
+        // Only the values an axis can show: on a log axis the overall minimum of a band at −5 hid a line at 1e-3, which the
+        // host could only drop.
+        internal (double? XMin, double? XMax, double? YMin, double? YMax) ExtentsWhere(Func<double, bool>? xUsable, Func<double, bool>? yUsable)
         {
             double? xMin = null, xMax = null, yMin = null, yMax = null;
-            void X(double v) { xMin = xMin is null ? v : Math.Min(xMin.Value, v); xMax = xMax is null ? v : Math.Max(xMax.Value, v); }
-            void Y(double v) { yMin = yMin is null ? v : Math.Min(yMin.Value, v); yMax = yMax is null ? v : Math.Max(yMax.Value, v); }
+            void X(double v) { if (xUsable != null && !xUsable(v)) return; xMin = xMin is null ? v : Math.Min(xMin.Value, v); xMax = xMax is null ? v : Math.Max(xMax.Value, v); }
+            void Y(double v) { if (yUsable != null && !yUsable(v)) return; yMin = yMin is null ? v : Math.Min(yMin.Value, v); yMax = yMax is null ? v : Math.Max(yMax.Value, v); }
             foreach (Item it in _items)
             {
                 switch (it.Kind)
@@ -176,7 +180,7 @@ namespace ToolBelt.Visualization
                 // the room left, ≤ 0 within 6 px of it, set no limit at all, and the label started past the plot.
                 double tx = Math.Min(x0, x1) + 4, ty = Baseline(Math.Min(y0, y1) + fontSize + 2, f, fontSize);
                 double room = f.Right - 2 - tx;
-                if (SvgUtils.EstimateTextWidth(it.Label!, fontSize) <= room || room >= (f.Right - f.Left) / 2)
+                if (SvgUtils.EstimateTextWidth(it.Label!, 1) * fontSize <= room || room >= (f.Right - f.Left) / 2)
                     Text(sb, tx, ty, it.Label!, Opaque(it.Color), "start", fontSize, room);
                 else
                     Text(sb, f.Right - 2, ty, it.Label!, Opaque(it.Color), "end", fontSize, f.Right - 2 - (f.Left + 2));
@@ -217,7 +221,7 @@ namespace ToolBelt.Visualization
                 // Right of the line near the top; flipped left when it would run off the plot and fits there. Wider than
                 // both sides, it is squeezed into the roomier one: the flip checked only the right, so a line near the
                 // left edge ran its label off the chart.
-                double w = SvgUtils.EstimateTextWidth(it.Label!, fontSize);
+                double w = SvgUtils.EstimateTextWidth(it.Label!, 1) * fontSize;    // ∞ past the double range: it threw, naming "fontSize"
                 double roomRight = f.Right - 2 - (x1 + 4), roomLeft = x1 - 4 - (f.Left + 2);
                 bool flip = w > roomRight && (w <= roomLeft || roomLeft > roomRight);
                 Text(sb, flip ? x1 - 4 : x1 + 4, Baseline(f.Top + fontSize + 2, f, fontSize), it.Label!, it.Color, flip ? "end" : "start",
@@ -290,7 +294,7 @@ namespace ToolBelt.Visualization
             out double tailX, out double tailY, out bool runsLeft, out bool above)
         {
             tailX = tipX + it.C; tailY = tipY + it.D;
-            double w = SvgUtils.EstimateTextWidth(it.Label ?? "", fontSize);
+            double w = SvgUtils.EstimateTextWidth(it.Label ?? "", 1) * fontSize;
             runsLeft = tipX >= tailX; // label anchored "end"
             double minX = f.Left + 2 + (runsLeft ? w : 0), maxX = f.Right - 2 - (runsLeft ? 0 : w);
             // Wider than the plot, the label starts at the edge it runs from and is squeezed to the plot below: the

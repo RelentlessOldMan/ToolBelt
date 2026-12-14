@@ -155,6 +155,29 @@ namespace ToolBelt.Visualization
             public double Height;
         }
 
+        // A panel's bad series or options failed inside SvgChart, naming its "series" or "options" (the figure's options are
+        // "options" here too): they are the panel's, so the exception names "panels" and the panel.
+        private static T ForPanel<T>(int i, Func<T> layout)
+        {
+            try { return layout(); }
+            catch (ArgumentException ex) when (ex.ParamName == "series" || ex.ParamName == "options")
+            {
+                string message = $"Panel {i}: {BareMessage(ex)}";
+                if (ex is ArgumentOutOfRangeException) throw new ArgumentOutOfRangeException("panels", message);
+                throw new ArgumentException(message, "panels", ex);
+            }
+        }
+
+        // The message without the runtime's parameter suffix (" (Parameter 'x')", or a new line and "Parameter name: x" on
+        // .NET Framework), kept whole when it has neither.
+        private static string BareMessage(ArgumentException ex)
+        {
+            string m = ex.Message;
+            foreach (string suffix in new[] { $" (Parameter '{ex.ParamName}')", Environment.NewLine + "Parameter name: " + ex.ParamName })
+                if (m.EndsWith(suffix, StringComparison.Ordinal)) return m.Substring(0, m.Length - suffix.Length);
+            return m;
+        }
+
         private static FigurePlan Plan(IReadOnlyList<ChartPanel> panels, MultiPanelOptions o)
         {
             if (panels is null) throw new ArgumentNullException(nameof(panels));
@@ -197,7 +220,8 @@ namespace ToolBelt.Visualization
                 PlotFrame? fallback = null;
                 for (int i = 0; i < n; i++)
                 {
-                    PlotFrame f = SvgChart.LayoutWithPlaceholders(panels[i].Series, opts[i], out bool xNone, out bool yNone);
+                    bool xNone = false, yNone = false;
+                    PlotFrame f = ForPanel(i, () => SvgChart.LayoutWithPlaceholders(panels[i].Series, opts[i], out xNone, out yNone));
                     fallback ??= f;
                     if (!xNone) { xMin = Math.Min(xMin, f.XMin); xMax = Math.Max(xMax, f.XMax); }
                     if (!yNone) { yMin = Math.Min(yMin, f.YMin); yMax = Math.Max(yMax, f.YMax); }
@@ -229,7 +253,7 @@ namespace ToolBelt.Visualization
             var rowT = new double[rows]; var rowB = new double[rows];
             for (int i = 0; i < n; i++)
             {
-                PlotFrame f = SvgChart.Layout(panels[i].Series, opts[i]);
+                PlotFrame f = ForPanel(i, () => SvgChart.Layout(panels[i].Series, opts[i]));
                 int r = i / cols, c = i % cols;
                 colL[c] = Math.Max(colL[c], f.Left);                       // read directly: exact
                 rowT[r] = Math.Max(rowT[r], f.Top);

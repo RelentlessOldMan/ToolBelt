@@ -194,11 +194,11 @@ namespace ToolBelt.Visualization
             }
             if (o.Annotations != null)
             {
-                var e = o.Annotations.Extents();
-                if (e.XMin is double ax0 && Usable(ax0, o.XAxis)) Extend(ref dxMin, ref dxMax, ax0);
-                if (e.XMax is double ax1 && Usable(ax1, o.XAxis)) Extend(ref dxMin, ref dxMax, ax1);
-                if (e.YMin is double ay0 && Usable(ay0, o.YAxis)) Extend(ref dyMin, ref dyMax, ay0);
-                if (e.YMax is double ay1 && Usable(ay1, o.YAxis)) Extend(ref dyMin, ref dyMax, ay1);
+                var e = o.Annotations.ExtentsWhere(v => Usable(v, o.XAxis), v => Usable(v, o.YAxis));
+                if (e.XMin is double ax0) Extend(ref dxMin, ref dxMax, ax0);
+                if (e.XMax is double ax1) Extend(ref dxMin, ref dxMax, ax1);
+                if (e.YMin is double ay0) Extend(ref dyMin, ref dyMax, ay0);
+                if (e.YMax is double ay1) Extend(ref dyMin, ref dyMax, ay1);
             }
             if (anyBar && o.YAxis != AxisKind.Log) Extend(ref dyMin, ref dyMax, 0);
             if (anyBar && o.XAxis != AxisKind.Log && dxMin.HasValue)
@@ -218,9 +218,9 @@ namespace ToolBelt.Visualization
             double fs = o.FontSize;
             double maxYLabel = 0;
             if (o.ShowYTickLabels)
-                foreach (string l in yTicks.Labels) maxYLabel = Math.Max(maxYLabel, SvgUtils.EstimateTextWidth(l, fs));
-            double lastXLabel = o.ShowXTickLabels && xTicks.Count > 0 ? SvgUtils.EstimateTextWidth(xTicks.Labels[xTicks.Count - 1], fs) : 0;
-            double firstXLabel = o.ShowXTickLabels && xTicks.Count > 0 ? SvgUtils.EstimateTextWidth(xTicks.Labels[0], fs) : 0;
+                foreach (string l in yTicks.Labels) maxYLabel = Math.Max(maxYLabel, SvgUtils.EstimateTextWidth(l, 1) * fs);
+            double lastXLabel = o.ShowXTickLabels && xTicks.Count > 0 ? SvgUtils.EstimateTextWidth(xTicks.Labels[xTicks.Count - 1], 1) * fs : 0;
+            double firstXLabel = o.ShowXTickLabels && xTicks.Count > 0 ? SvgUtils.EstimateTextWidth(xTicks.Labels[0], 1) * fs : 0;
 
             double top = 12 + (string.IsNullOrEmpty(o.Title) ? 0 : fs * 1.35 + 8);
             double left = 10 + (string.IsNullOrEmpty(o.YLabel) ? 0 : fs + 8) + (o.ShowYTickLabels ? maxYLabel + 9 : 0);
@@ -544,8 +544,8 @@ namespace ToolBelt.Visualization
             int shown = rows < named.Count ? rows - 1 : rows;
             string? more = shown < named.Count ? "+" + (named.Count - shown).ToString(CultureInfo.InvariantCulture) + " more" : null;
             double textWidth = 0;
-            for (int i = 0; i < shown; i++) textWidth = Math.Max(textWidth, SvgUtils.EstimateTextWidth(named[i].Name!, fs));
-            if (more != null) textWidth = Math.Max(textWidth, SvgUtils.EstimateTextWidth(more, fs));
+            for (int i = 0; i < shown; i++) textWidth = Math.Max(textWidth, SvgUtils.EstimateTextWidth(named[i].Name!, 1) * fs);
+            if (more != null) textWidth = Math.Max(textWidth, SvgUtils.EstimateTextWidth(more, 1) * fs);
             double maxText = Math.Max(0, f.Width - 12 - (8 + swatch + 6 + 8));
             // No room for any text: FitWidth reads a limit of 0 as none, so a 50 px chart ran the names 150 px off the canvas.
             if (maxText < 1) return;

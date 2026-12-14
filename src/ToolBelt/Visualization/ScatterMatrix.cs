@@ -134,8 +134,7 @@ namespace ToolBelt.Visualization
                         {
                             // Rounded first, then zero unsigned: r = −0.001 printed "−0.00". Half away from zero, as the
                             // format rounds: an exact r = −0.125 read "−0.12".
-                            double r = Math.Round(r0, 2, MidpointRounding.AwayFromZero);
-                            if (r == 0) r = 0;
+                            double r = LabelR(columns[col], columns[row], r0);
                             sb.Append("<text x=\"").Append(SvgUtils.Number(x0 + size - 4)).Append("\" y=\"").Append(SvgUtils.Number(y0 + 12))
                               .Append("\" text-anchor=\"end\" fill=\"#555\" stroke=\"#fafafa\" stroke-width=\"3\" paint-order=\"stroke\">r = ").Append(r.ToString("0.00", CultureInfo.InvariantCulture)).Append("</text>\n");
                         }
@@ -286,6 +285,49 @@ namespace ToolBelt.Visualization
         }
 
         private static bool IsFinite(double v) => !double.IsNaN(v) && !double.IsInfinity(v);
+
+        // r to two places, half away from zero, zero unsigned. Pearson's r is a few ulps off, so one within 1e-9 of a
+        // midpoint is settled on exact sums: an exact r = 3/8 came back 0.37499999999999994 and read "r = 0.37".
+        private static double LabelR(IReadOnlyList<double> x, IReadOnlyList<double> y, double r)
+        {
+            double q = Math.Abs(r) * 100, below = Math.Floor(q);
+            int k = (int)below + (q - below >= 0.5 ? 1 : 0);
+            if (Math.Abs(q - (below + 0.5)) < 1e-7) k = AtLeast(x, y, 2 * (int)below + 1) ? (int)below + 1 : (int)below;
+            return (r < 0 ? -k : k) / 100.0;                                     // an int 0 carries no sign
+        }
+
+        // Whether |r| ≥ m / 200, on the exact values: r² = cxy² / (cxx·cyy) with c·· = n·Σ·· − Σ·Σ·, so the test is
+        // 40000·cxy² ≥ m²·cxx·cyy.
+        private static bool AtLeast(IReadOnlyList<double> x, IReadOnlyList<double> y, int m)
+        {
+            var xs = new List<double>(); var ys = new List<double>();
+            for (int i = 0; i < x.Count; i++) if (IsFinite(x[i]) && IsFinite(y[i])) { xs.Add(x[i]); ys.Add(y[i]); }
+            BigInteger[] X = Exact(xs), Y = Exact(ys);
+            BigInteger sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0, n = xs.Count;
+            for (int i = 0; i < X.Length; i++) { sx += X[i]; sy += Y[i]; sxx += X[i] * X[i]; syy += Y[i] * Y[i]; sxy += X[i] * Y[i]; }
+            BigInteger cxx = n * sxx - sx * sx, cyy = n * syy - sy * sy, cxy = n * sxy - sx * sy;
+            return 40000 * cxy * cxy >= (BigInteger)m * m * cxx * cyy;
+        }
+
+        // Each value as an integer, all in units of the column's smallest nonzero value's ulp (a common scale, which r
+        // ignores).
+        private static BigInteger[] Exact(List<double> v)
+        {
+            var f = new long[v.Count]; var e = new int[v.Count];
+            int min = int.MaxValue;
+            for (int i = 0; i < v.Count; i++)
+            {
+                long bits = BitConverter.DoubleToInt64Bits(v[i]);
+                int be = (int)((bits >> 52) & 0x7FF);
+                long frac = bits & 0xFFFFFFFFFFFFFL;
+                if (be == 0) be = 1; else frac |= 1L << 52;                       // value = frac · 2^(be − 1075)
+                f[i] = bits < 0 ? -frac : frac; e[i] = be;
+                if (frac != 0) min = Math.Min(min, be);
+            }
+            var r = new BigInteger[v.Count];
+            for (int i = 0; i < v.Count; i++) r[i] = f[i] == 0 ? BigInteger.Zero : (BigInteger)f[i] << (e[i] - min);
+            return r;
+        }
 
         // Multiplies every value by the power of two that brings the largest magnitude into [1, 2) (two steps for subnormals).
         private static bool Constant(double[] v)
