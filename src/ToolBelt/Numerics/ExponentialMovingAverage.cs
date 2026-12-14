@@ -51,10 +51,17 @@ namespace ToolBelt.Numerics
                 var (d, dErr) = TwoSum(sample * scale, -v);
                 var (p, pErr) = TwoProduct(_alpha, d);
                 var (h, hErr) = TwoSum(v, p);
-                double next = (h + (hErr + (pErr + _alpha * dErr))) / scale;
-                // Below the normal range the product's error is itself below 2^-1074 and lost, so a result there was an ulp
-                // off in about 3 cases in 10 (the same digits at normal scale were exact): rounded once there, exactly.
-                if (Math.Abs(next) < 4.4501477170144028E-308) next = Tiny(_alpha, sample, _value, next);
+                var (sum, sumErr) = TwoSum(h, hErr + (pErr + _alpha * dErr));
+                double next = sum / scale;
+                // Below 2^-968 a product's error can fall below 2^-1074 and be lost, so a result there was an ulp off (about
+                // 3 in 10 below the normal range, and still about 1 in 1,000 at 2^-1019, where the same digits at normal scale
+                // were exact): where the result or a product is that small, the step is rounded once, exactly. So is a sum
+                // that lands next to a midpoint, where the terms summed after rounding can tip it the wrong way (1 + 2^-52
+                // then −1e-300 at α = 0.25 gave 0.7500000000000002, not 0.7500000000000001).
+                const double Lossy = 4.0083367200179456E-292;   // 2^-968
+                if (Math.Abs(next) < Lossy || (p != 0 && Math.Abs(p) < Lossy) || (dErr != 0 && Math.Abs(_alpha * dErr) < Lossy)
+                    || NearTie(sum, sumErr, (Math.Abs(h) + 2 * Math.Abs(p) + Math.Abs(v)) * 7.8886090522101181E-31))
+                    next = Exact(_alpha, sample, _value);
                 // Never past the sample or behind the old average.
                 _value = Math.Max(Math.Min(sample, _value), Math.Min(Math.Max(sample, _value), next));
             }
@@ -62,8 +69,8 @@ namespace ToolBelt.Numerics
             return _value;
         }
 
-        // v + α·(s − v) rounded once, in quanta of 2^-1074, for a result below 2^-1021 (where that is its ulp).
-        private static double Tiny(double alpha, double s, double v, double next)
+        // v + α·(s − v) rounded once, to nearest with ties to even. Over 2^1074·2^shift it is an integer, num.
+        private static double Exact(double alpha, double s, double v)
         {
             long ab = BitConverter.DoubleToInt64Bits(alpha);
             int ae = (int)((ab >> 52) & 0x7FF);
@@ -71,12 +78,20 @@ namespace ToolBelt.Numerics
             if (ae == 0) ae = 1; else am |= 1L << 52;
             int shift = 1075 - ae;                                     // α = am·2^-shift, shift ≥ 52 as α ≤ 1
             BigInteger sq = Quanta(s), vq = Quanta(v);
-            BigInteger num = (vq << shift) + am * (sq - vq), den = BigInteger.One << shift;
-            BigInteger n = BigInteger.DivRem(BigInteger.Abs(num), den, out BigInteger rem);
-            int half = (2 * rem).CompareTo(den);
+            BigInteger num = (vq << shift) + am * (sq - vq);
+            if (num.IsZero) return 0;
+            BigInteger mag = BigInteger.Abs(num);
+            // The result's ulp is 2^u: 53 bits below its leading one, but never below 2^-1074.
+            byte[] bytes = mag.ToByteArray();
+            int bits = (bytes.Length - 1) * 8;
+            for (int top = bytes[bytes.Length - 1]; top != 0; top >>= 1) bits++;
+            int u = Math.Max(bits - 53 - shift - 1074, -1074);
+            int k = u + shift + 1074;                                  // bits of num below the ulp, ≥ shift ≥ 52
+            BigInteger n = mag >> k, rem = mag - (n << k);
+            int half = (2 * rem).CompareTo(BigInteger.One << k);
             if (half > 0 || (half == 0 && !n.IsEven)) n++;
-            if (n >= BigInteger.One << 53) return next;                // not below 2^-1021 after all: next was right
-            double r = (double)(long)n * 2.2204460492503131E-16 * 2.2250738585072014E-308;   // n·2^-52, then ·2^-1022: exact
+            // n·2^u in [2^52, 2^53] (or below 2^52 at u = -1074): its exponent field is u + 1075, and n = 2^53 carries.
+            double r = BitConverter.Int64BitsToDouble(((long)(u + 1075) << 52) + ((long)n - (1L << 52)));
             return num.Sign < 0 ? -r : r;
         }
 
@@ -88,6 +103,15 @@ namespace ToolBelt.Numerics
             long m = b & 0xFFFFFFFFFFFFFL;
             BigInteger q = e == 0 ? m : (BigInteger)(m | (1L << 52)) << (e - 1);
             return b < 0 ? -q : q;
+        }
+
+        // Whether x + e, a sum rounded to x with error e, may be on the other side of the midpoint beside x, given that x + e
+        // is itself within slack of the exact step (its error terms are summed after rounding: about 2^-104 of |h| + 2|p|).
+        private static bool NearTie(double x, double e, double slack)
+        {
+            if (e == 0 || x == 0 || double.IsNaN(x) || double.IsInfinity(x)) return false;
+            double next = BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(x) + ((e > 0) == (x > 0) ? 1 : -1));
+            return !(Math.Abs(next - x) - 2 * Math.Abs(e) > 2 * slack);
         }
 
         private static (double Sum, double Error) TwoSum(double a, double b)

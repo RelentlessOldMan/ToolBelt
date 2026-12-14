@@ -87,7 +87,8 @@ namespace ToolBelt.Numerics
                     qLo = ScaleB((((ScaleB(dev, s) - qt) - qtErr) + ScaleB(devErr, s) - qs * totalErr) / total, -s);
                 }
                 var (m, mErr) = TwoSum(rs, qHi);
-                double scaled = m + (mErr + qLo), mean = ScaleB(scaled, -valueShift);
+                var (scaled, scaledErr) = TwoSum(m, mErr + qLo);
+                double mean = ScaleB(scaled, -valueShift);
                 // A product or weight that went subnormal lost at most 2^-1074 each (scaled), which only shows in a mean
                 // near the subnormal range: such a mean (2 ulps off) is worked exactly, as are deviations that overflow (the
                 // plain sum carried no rounding errors: [-1.14e308, 1.59e308] with tiny weights was 5 ulps off).
@@ -95,8 +96,11 @@ namespace ToolBelt.Numerics
                 // rounding errors, summed plainly, can then be most of it. The quotient of the rounded sum gave {−3e16,
                 // 3e16, −1} weighted {1, 1, 3e-16} −2.2e-16, not −1.5e-16, and near-cancelling pairs beside a far smaller
                 // value were up to 1.8 ulps off ({9.74e66, 8.62e66, −9.74e66, −8.62e66, −3.84e36}).
+                // And so is a mean next to a midpoint, where the error terms summed after rounding can tip it the wrong way
+                // ({-88.41, -1.8972347602539596E+183} weighted {1, 9} was an ulp off).
                 if (!double.IsNaN(mean) && !double.IsInfinity(mean) && Math.Abs(mean) >= 1e-290
-                    && Math.Abs(scaled) * total >= values.Count * 3.5527136788005009E-15 * magnitude)
+                    && Math.Abs(scaled) * total >= values.Count * 3.5527136788005009E-15 * magnitude
+                    && !NearTie(scaled, scaledErr, (values.Count * magnitude / total + Math.Abs(scaled)) * 7.8886090522101181E-31))
                     return Math.Max(lo, Math.Min(hi, mean));
                 return ExactMean(values, weights);
             }
@@ -217,6 +221,15 @@ namespace ToolBelt.Numerics
             int ea = Exponent(Math.Abs(a)), ew = Exponent(w);
             var (p, err) = TwoProduct(ScaleB(a, -ea), ScaleB(w, -ew));
             return (ScaleB(p, ea + ew + k), ScaleB(err, ea + ew + k));
+        }
+
+        // Whether x + e, a sum rounded to x with error e, may be on the other side of the midpoint beside x, given that x + e
+        // is itself within slack of the exact mean (2^-100 of Σ|w(v − r)|·n / Σw and of the mean bounds it with room).
+        private static bool NearTie(double x, double e, double slack)
+        {
+            if (e == 0 || x == 0 || double.IsNaN(x) || double.IsInfinity(x)) return false;
+            double next = BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(x) + ((e > 0) == (x > 0) ? 1 : -1));
+            return !(Math.Abs(next - x) - 2 * Math.Abs(e) > 2 * slack);
         }
 
         private static (double Sum, double Error) TwoSum(double a, double b)

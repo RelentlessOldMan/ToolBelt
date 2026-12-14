@@ -36,6 +36,12 @@ namespace ToolBelt.Numerics
                 // Equal x are a panel of width 0, infinite ones too (∞ − ∞ was NaN, refused as "not ascending").
                 double h = x[i] == x[i - 1] ? 0 : x[i] - x[i - 1];
                 if (!(h >= 0)) throw new ArgumentException("x values must be ascending.", nameof(x)); // NaN too
+                // A panel of width 0, or of height 0 over an infinite width, adds nothing: (1 + ∞)·0 and 0·∞ were NaN.
+                if (h == 0 || (y[i - 1] == 0 && y[i] == 0))
+                {
+                    if (double.IsNaN(y[i - 1]) || double.IsNaN(y[i])) sum = double.NaN;
+                    continue;
+                }
                 // Finite ends 2e308 apart overflowed the width to ∞ (a panel of height 1e-10 integrated to ∞): halve it.
                 if (double.IsInfinity(h) && IsFinite(x[i]) && IsFinite(x[i - 1]))
                     sum += 2 * Panel(y[i - 1], y[i], 0.5 * x[i] - 0.5 * x[i - 1]);

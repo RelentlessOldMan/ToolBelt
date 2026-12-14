@@ -23,6 +23,7 @@ namespace ToolBelt.Numerics
         private double[] _partials = new double[4];
         private int _np;
         private int _nan, _posInf, _negInf; // non-finite samples in the window (kept out of the sum)
+        private int _negZero;     // samples of −0 in the window: a window of nothing else averages to −0, as the plain sum does
         private int _huge;        // finite samples of magnitude 2⁹⁶⁰ or more in the window: only these can overflow the sum
         private const double Huge = 9.7453140114e288; // 2⁹⁶⁰, roughly: below it 2³¹ samples sum to under 2⁹⁹¹
         private bool _scaled;     // the sum holds v·2⁻³² because the plain sum overflowed (huge finite samples)
@@ -57,6 +58,8 @@ namespace ToolBelt.Numerics
                 if (_nan > 0 || (_posInf > 0 && _negInf > 0)) return double.NaN;
                 if (_posInf > 0) return double.PositiveInfinity;
                 if (_negInf > 0) return double.NegativeInfinity;
+                // Partials of +0 and −0 cancelled to +0 once a −0 window had dropped a −0 (−0, −0, −0 in a window of 2).
+                if (_negZero == _count) return -0.0;
                 // One exact partial divides correctly rounded. Otherwise the exact sum is divided exactly and rounded once:
                 // rounding the sum first and then the quotient put {0.1, 0.1, 0.1} at 0.10000000000000002, outside the
                 // window's own range.
@@ -97,7 +100,7 @@ namespace ToolBelt.Numerics
             _next = 0;
             _count = 0;
             _np = _nSmall = 0;
-            _nan = _posInf = _negInf = _huge = 0;
+            _nan = _posInf = _negInf = _huge = _negZero = 0;
             _scaled = _overflowed = false;
         }
 
@@ -109,6 +112,7 @@ namespace ToolBelt.Numerics
             else
             {
                 if (Math.Abs(v) >= Huge) _huge += sign;
+                if (v == 0 && BitConverter.DoubleToInt64Bits(v) < 0) _negZero += sign;
                 if (_scaled && Math.Abs(v) < SmallBelow) AccumulateSmall(sign * v);
                 else Accumulate(sign * v);
             }
@@ -177,7 +181,7 @@ namespace ToolBelt.Numerics
             _scaled = scaled;
             _overflowed = false;
             _np = _nSmall = 0;
-            _nan = _posInf = _negInf = _huge = 0;
+            _nan = _posInf = _negInf = _huge = _negZero = 0;
             for (int i = 0; i < _count; i++) Include(_buffer[i], +1);
             if (_overflowed && !scaled) Rebuild(scaled: true);
         }

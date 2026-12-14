@@ -29,6 +29,10 @@ namespace ToolBelt.Numerics
         private bool _halved;  // set for good once an offset or a step overflowed (the samples span more than the range)
         private double _m2;   // sum of squared deviations from the running mean, as _m2 · 2^_m2Exp
         private int _m2Exp;
+        // m2's rounding error, at the same scale: the products and sums round, and a subnormal variance or deviation is
+        // worked from m2 exactly, so rounding m2 first rounded it twice ({-1.206121E-317, -9.6671786530255E-311} had a
+        // population deviation an ulp off, half a quantum from the true one).
+        private double _m2Lo;
         private double _min = double.PositiveInfinity;
         private double _max = double.NegativeInfinity;
         // The exact sum, as non-overlapping partials (Shewchuk) in two tiers: values of at least 2⁻⁹⁵⁸ scaled by 2⁻⁶⁴
@@ -173,11 +177,19 @@ namespace ToolBelt.Numerics
             return BitConverter.Int64BitsToDouble((long)n);
         }
 
-        // M·2^(m2Exp + shift) / divisor as integers num / den, where m2 = M·2^-52 (m2 is kept in [1, 2)).
+        // M·2^(m2Exp + shift) / divisor as integers num / den, where m2 + m2Lo = M·2^-52 (m2 is kept in [1, 2)).
         private void Ratio(int shift, long divisor, out BigInteger num, out BigInteger den)
         {
-            long m = (BitConverter.DoubleToInt64Bits(_m2) & 0xFFFFFFFFFFFFFL) | (1L << 52);
+            BigInteger m = (BitConverter.DoubleToInt64Bits(_m2) & 0xFFFFFFFFFFFFFL) | (1L << 52);
             int p = _m2Exp + shift;
+            if (_m2Lo != 0)
+            {
+                // m2Lo = ml·2^(el - 52), ml an integer of 53 bits: both are put over 2^(52 + b).
+                int el = Exponent(Math.Abs(_m2Lo)), b = Math.Max(0, -el);
+                BigInteger ml = (long)ScaleB(Math.Abs(_m2Lo), 52 - el);
+                m = (m << b) + (_m2Lo < 0 ? -ml : ml) * BigInteger.Pow(2, el + b);
+                p -= b;
+            }
             num = p >= 0 ? (BigInteger)m << p : m;
             den = p >= 0 ? (BigInteger)divisor : (BigInteger)divisor << -p;
         }
@@ -187,15 +199,50 @@ namespace ToolBelt.Numerics
         {
             if (d1 == 0 || d2 == 0) return;
             int e1 = Exponent(Math.Abs(d1)), e2 = Exponent(Math.Abs(d2));
-            double t = ScaleB(d1, -e1) * ScaleB(d2, -e2);
+            var (t, tErr) = TwoProduct(ScaleB(d1, -e1), ScaleB(d2, -e2));
             int te = e1 + e2 + extra;
-            if (_m2 == 0) { _m2 = t; _m2Exp = te; }
-            else if (te > _m2Exp) { _m2 = ScaleB(_m2, _m2Exp - te) + t; _m2Exp = te; }
-            else _m2 += ScaleB(t, te - _m2Exp);
-            if (_m2 == 0) { _m2Exp = 0; return; }
+            double sum, sumErr;
+            if (_m2 == 0 && _m2Lo == 0) { sum = t; sumErr = tErr; _m2Exp = te; }
+            else if (te > _m2Exp)
+            {
+                int k = _m2Exp - te;
+                (sum, sumErr) = TwoSum(ScaleB(_m2, k), t);
+                sumErr += ScaleB(_m2Lo, k) + tErr;
+                _m2Exp = te;
+            }
+            else
+            {
+                int k = te - _m2Exp;
+                (sum, sumErr) = TwoSum(_m2, ScaleB(t, k));
+                sumErr += _m2Lo + ScaleB(tErr, k);
+            }
+            (_m2, _m2Lo) = TwoSum(sum, sumErr);
+            if (_m2 == 0) { _m2Lo = 0; _m2Exp = 0; return; }
             int e = Exponent(Math.Abs(_m2));
             _m2 = ScaleB(_m2, -e);
+            _m2Lo = ScaleB(_m2Lo, -e);
             _m2Exp += e;
+        }
+
+        private static (double Sum, double Error) TwoSum(double a, double b)
+        {
+            double s = a + b, bb = s - a;
+            return (s, (a - (s - bb)) + (b - bb));
+        }
+
+        private static (double Product, double Error) TwoProduct(double x, double y)
+        {
+            double p = x * y;
+            var (xh, xl) = Halves(x);
+            var (yh, yl) = Halves(y);
+            return (p, ((xh * yh - p) + xh * yl + xl * yh) + xl * yl);
+        }
+
+        private static (double Hi, double Lo) Halves(double x)
+        {
+            double c = 134217729.0 * x; // 2^27 + 1
+            double hi = c - (c - x);
+            return (hi, x - hi);
         }
 
         // floor(log2 x) for a positive finite x, subnormals included.
@@ -349,6 +396,7 @@ namespace ToolBelt.Numerics
             _meanScaled = true;
             _halved = false;
             _m2 = 0;
+            _m2Lo = 0;
             _m2Exp = 0;
             _min = double.PositiveInfinity;
             _max = double.NegativeInfinity;
