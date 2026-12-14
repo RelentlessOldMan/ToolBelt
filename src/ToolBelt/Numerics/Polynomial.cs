@@ -402,8 +402,12 @@ namespace ToolBelt.Numerics
             return r;
         }
 
-        /// <summary>The real roots, for degree 1 to 3. Degree 0 has none; degree ≥ 4 is not supported. Throws
-        /// <see cref="InvalidOperationException"/> when a coefficient is NaN or infinite.</summary>
+        /// <summary>The real roots, for degree 1 to 3, ascending, each the double nearest a root. Degree 0 has none; degree ≥ 4
+        /// is not supported. A root beyond the double range is ±∞. A cubic whose turning point it passes within round-off of
+        /// the coefficients, without crossing, also reports that turning point: it is taken for a double root that rounding
+        /// the coefficients pushed over ((x − 0.1)²(x − 2) built in doubles has one), so it may not be an exact root of the
+        /// coefficients as given. Throws <see cref="InvalidOperationException"/> when a coefficient is NaN or
+        /// infinite.</summary>
         public double[] RealRoots()
         {
             // A NaN leading coefficient threw ArithmeticException from Math.Sign, and an infinite one gave −∞ as a root.
