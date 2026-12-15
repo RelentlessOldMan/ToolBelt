@@ -37,6 +37,7 @@ namespace ToolBelt.Signal
         {
             if (taps is null) throw new ArgumentNullException(nameof(taps));
             if (taps.Count == 0) throw new ArgumentException("At least one tap is required.", nameof(taps));
+            if (taps.Count > MaxTaps) throw new ArgumentException($"{taps.Count} taps are more than Array.MaxLength (0x7FFFFFC7; 0x7FEFFFFF on .NET Framework) holds.", nameof(taps));
             _taps = new double[taps.Count];
             for (int i = 0; i < _taps.Length; i++)
             {
@@ -136,6 +137,8 @@ namespace ToolBelt.Signal
         public double[] Filter(IReadOnlyList<double> samples)
         {
             if (samples is null) throw new ArgumentNullException(nameof(samples));
+            // Past the largest array the output threw OutOfMemoryException (after Rescaled had read the whole signal).
+            if (samples.Count > MaxTaps) throw new ArgumentException($"The signal has {samples.Count} samples, more than Array.MaxLength (0x7FFFFFC7; 0x7FEFFFFF on .NET Framework) holds.", nameof(samples));
             return Rescaled(samples, scale =>
             {
                 var output = new double[samples.Count];
@@ -159,6 +162,7 @@ namespace ToolBelt.Signal
             if (samples is null) throw new ArgumentNullException(nameof(samples));
             if (_taps.Length % 2 == 0) throw new InvalidOperationException("Aligned filtering needs an odd number of taps (an even count delays by a half sample).");
             int n = samples.Count, delay = _taps.Length / 2;
+            if (n > MaxTaps) throw new ArgumentException($"The signal has {n} samples, more than Array.MaxLength (0x7FFFFFC7; 0x7FEFFFFF on .NET Framework) holds.", nameof(samples));
             return Rescaled(samples, scale =>
             {
                 var output = new double[n];
@@ -285,7 +289,14 @@ namespace ToolBelt.Signal
             return new FirFilter(h);
         }
 
+#if NETSTANDARD2_0
+        // The largest double[]: past it the allocation was an OutOfMemoryException. .NET Framework caps an array of elements
+        // wider than a byte at 0x7FEFFFFF; Array.MaxLength (0x7FFFFFC7) is .NET's.
+        private static readonly int MaxTaps = System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription
+            .StartsWith(".NET Framework", StringComparison.Ordinal) ? 0x7FEFFFFF : 0x7FFFFFC7;
+#else
         private const int MaxTaps = 0x7FFFFFC7;     // the largest double[] (Array.MaxLength); past it the allocation was an OutOfMemoryException
+#endif
 
         private static double[] NewTaps(int taps)
         {

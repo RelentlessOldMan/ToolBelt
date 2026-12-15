@@ -11,6 +11,15 @@ namespace ToolBelt.Collections
     /// </summary>
     public static class Combinatorics
     {
+#if NETSTANDARD2_0
+        // .NET Framework caps an array of elements wider than a byte at 0x7FEFFFFF; Array.MaxLength (0x7FFFFFC7) is .NET's.
+        // A length between passed the check there and threw OutOfMemoryException.
+        private static readonly int ArrayMaxLength = System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription
+            .StartsWith(".NET Framework", StringComparison.Ordinal) ? 0x7FEFFFFF : 0x7FFFFFC7;
+#else
+        private const int ArrayMaxLength = 0x7FFFFFC7;   // Array.MaxLength
+#endif
+
         /// <summary>
         /// All <paramref name="k"/>-element combinations of <paramref name="items"/> (order preserved). A list whose count
         /// changes during enumeration throws InvalidOperationException; a change that keeps the count is not noticed.
@@ -19,6 +28,8 @@ namespace ToolBelt.Collections
         {
             if (items is null) throw new ArgumentNullException(nameof(items));
             if (k < 0) throw new ArgumentOutOfRangeException(nameof(k), k, "k must not be negative.");
+            // Past the largest int[] the indices threw OutOfMemoryException (for a list at least that long).
+            if (k > ArrayMaxLength) throw new ArgumentOutOfRangeException(nameof(k), k, "k must be at most Array.MaxLength (0x7FFFFFC7; 0x7FEFFFFF on .NET Framework).");
             return CombinationsIterator(items, k);
         }
 
@@ -65,6 +76,8 @@ namespace ToolBelt.Collections
         public static IEnumerable<T[]> Permutations<T>(IReadOnlyList<T> items)
         {
             if (items is null) throw new ArgumentNullException(nameof(items));
+            // Past Array.MaxLength the copy threw OutOfMemoryException.
+            if (items.Count > 0x7FFFFFC7) throw new ArgumentException($"The list has {items.Count} elements, more than Array.MaxLength (0x7FFFFFC7) holds.", nameof(items));
             return Permute(items);
         }
 
@@ -74,7 +87,14 @@ namespace ToolBelt.Collections
         private static IEnumerable<T[]> Permute<T>(IReadOnlyList<T> items)
         {
             int n = items.Count;
-            var arr = new T[n];
+            T[] arr;
+            // Whether T is one byte is not known here, so a length past .NET Framework's 0x7FEFFFFF is tried; its
+            // OutOfMemoryException there (refused before anything is allocated) is the length limit, not memory.
+            try { arr = new T[n]; }
+            catch (OutOfMemoryException) when (n > ArrayMaxLength)
+            {
+                throw new ArgumentException("The list is past the runtime's array limit (0x7FEFFFFF for this type on .NET Framework).", nameof(items));
+            }
             for (int i = 0; i < n; i++)
                 arr[i] = items[i];
             if (n <= 1)

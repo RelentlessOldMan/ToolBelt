@@ -54,8 +54,13 @@ namespace ToolBelt.Diagnostics
     /// </summary>
     public static class Benchmark
     {
-        /// <summary>The most iterations a run takes: one timing sample is kept per iteration, in one array.</summary>
-        public const int MaxIterations = 0x7FFFFFC7;
+        /// <summary>
+        /// The most iterations a run takes: one timing sample is kept per iteration, in one array, so it is the runtime's
+        /// largest array of doubles: Array.MaxLength (0x7FFFFFC7), or 0x7FEFFFFF on .NET Framework.
+        /// </summary>
+        // Was a const 0x7FFFFFC7: on .NET Framework a count between passed the check and threw OutOfMemoryException.
+        public static readonly int MaxIterations = System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription
+            .StartsWith(".NET Framework", StringComparison.Ordinal) ? 0x7FEFFFFF : 0x7FFFFFC7;
 
         public static BenchmarkResult Run(string name, Action action, int iterations = 10000, int warmupIterations = 1000)
         {

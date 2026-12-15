@@ -11,6 +11,15 @@ namespace ToolBelt.Signal
     /// </summary>
     public static class PhaseUnwrap
     {
+#if NETSTANDARD2_0
+        // .NET Framework caps an array of elements wider than a byte at 0x7FEFFFFF; Array.MaxLength (0x7FFFFFC7) is .NET's.
+        // A length between passed the check there and threw OutOfMemoryException.
+        private static readonly int ArrayMaxLength = System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription
+            .StartsWith(".NET Framework", StringComparison.Ordinal) ? 0x7FEFFFFF : 0x7FFFFFC7;
+#else
+        private const int ArrayMaxLength = 0x7FFFFFC7;   // Array.MaxLength
+#endif
+
         /// <summary>
         /// Unwraps <paramref name="phase"/> (radians): wherever a successive difference is at least <paramref name="tolerance"/>
         /// in magnitude, whole turns of 2π are added or removed to bring it into (−π, π], as NumPy's <c>unwrap</c> (with
@@ -80,7 +89,7 @@ namespace ToolBelt.Signal
             if (n != frequencies.Count) throw new ArgumentException("Phase and frequency arrays must have the same length.", nameof(frequencies));
             if (n < 2) throw new ArgumentException("Need at least two points.", nameof(unwrappedPhase));
             // Past Array.MaxLength the result threw OutOfMemoryException ("array dimensions exceeded"), after the whole check.
-            if (n > 0x7FFFFFC7) throw new ArgumentException($"The phase has {n} points, more than an array holds.", nameof(unwrappedPhase));
+            if (n > ArrayMaxLength) throw new ArgumentException($"The phase has {n} points, more than Array.MaxLength (0x7FFFFFC7; 0x7FEFFFFF on .NET Framework) holds.", nameof(unwrappedPhase));
             // An infinite frequency passed the order check and made Δf infinite: the delay at it and at its finite
             // neighbour came out 0. A NaN phase only spread NaN.
             for (int i = 0; i < n; i++)

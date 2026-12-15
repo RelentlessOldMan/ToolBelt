@@ -307,7 +307,7 @@ src/
       Deadband.cs           deadband shaping + report-by-exception DeadbandFilter
       FirstOrderLag.cs      time-constant low-pass, exact for any (irregular) update interval
     Diagnostics/
-      Benchmark.cs          micro-benchmark harness (warmup, stats, bytes/op, compare-to-baseline, MaxIterations; .NET Framework counts the domain's bytes)
+      Benchmark.cs          micro-benchmark harness (warmup, stats, bytes/op, compare-to-baseline, MaxIterations: the runtime's largest double array; .NET Framework counts the domain's bytes)
       MetricsRegistry.cs    named counters / gauges / timers with percentile snapshots (thread-safe, capped samples per timer)
       ScopedTimer.cs        time a using-block to a callback / metrics (injectable clock; a clock stepped back reports zero)
       ExceptionUtils.cs     root-cause / flatten / describe (deep and cyclic aggregates bounded) / transient-vs-permanent classify
@@ -740,6 +740,7 @@ tests/
       TopNTests.cs
       TrieTests.cs
       TtlCacheTests.cs
+      CollectionsReview358Tests.cs (round 358: SlidingWindow, Combinations and Permutations past the array limit, thrown at the call)
     Configuration/
       ConfigLayersTests.cs
       ConfigBinderTests.cs
@@ -772,6 +773,7 @@ tests/
       HealthCheckTests.cs
       DiskSpaceTests.cs
       AssertInvariantTests.cs
+      DiagnosticsReview358Tests.cs (round 358: MaxIterations is the runtime's array limit)
     Documents/
       MarkdownReportTests.cs
       HtmlReportTests.cs
@@ -879,6 +881,7 @@ tests/
       FiltersReview170Tests.cs (round 170: group delay at and near a notch's zeros against the poles' delay, NaN exactly on a zero for every order, elliptic and Chebyshev I designs holding −rp at the edge or refused)
       WindowTests.cs
       ZeroCrossingTests.cs
+      SignalReview358Tests.cs (round 358: lengths past .NET Framework's array limit, and unchecked filter lengths past Array.MaxLength)
     Objects/
       ActivatorUtilsTests.cs
       AttributeCacheTests.cs
@@ -1067,6 +1070,7 @@ tests/
       Vector2Tests.cs
       WeightedAverageTests.cs
       ZScoreTests.cs
+      NumericsReview358Tests.cs      (round 358: lengths past .NET Framework's array limit in Histogram, MovingAverage, ToGrid, Polynomial.Fit, SampleWithoutReplacement)
     Text/
       AnsiTextTests.cs
       CaseConverterTests.cs, CaseConverterHardeningTests.cs
@@ -1234,6 +1238,7 @@ tests/
       ChartsReview351Tests.cs (thirty-first pass: colormap stops sharing a fraction or a position, loose linear ticks bracketing data, fast exact histogram edges)
       ChartsReview352Tests.cs (thirty-second pass: box plot fences past an overflowed reach, loose linear ticks from the first nice step that fits)
       DocsVizReviewRegressionTests.cs  (2026-10-05 review regressions: Documents and Visualization)
+      ChartsReview358Tests.cs (round 358: Histogram.Bin's edges past .NET Framework's array limit)
     Resilience/
       RetryTests.cs
       CircuitBreakerTests.cs
@@ -1246,6 +1251,7 @@ tests/
       AppInfoTests.cs
       MemoryPressureTests.cs
       ArrayPoolScopeTests.cs
+      RuntimeReview358Tests.cs (round 358: ArrayPoolScope.Rent past the array limit)
     Security/
       HashingTests.cs
       HmacTests.cs

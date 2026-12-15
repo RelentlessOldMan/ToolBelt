@@ -475,6 +475,15 @@ namespace ToolBelt.Signal
     /// </summary>
     public sealed class IirFilter
     {
+#if NETSTANDARD2_0
+        // .NET Framework caps an array of elements wider than a byte at 0x7FEFFFFF; Array.MaxLength (0x7FFFFFC7) is .NET's.
+        // A length between passed the check there and threw OutOfMemoryException.
+        private static readonly int ArrayMaxLength = System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription
+            .StartsWith(".NET Framework", StringComparison.Ordinal) ? 0x7FEFFFFF : 0x7FFFFFC7;
+#else
+        private const int ArrayMaxLength = 0x7FFFFFC7;   // Array.MaxLength
+#endif
+
         private readonly Biquad[] _sections;
         private readonly double[] _z1, _z2;
         private readonly double[] _o1, _o2;    // the state before the current sample, to retry it rescaled
@@ -616,6 +625,8 @@ namespace ToolBelt.Signal
         public double[] Filter(IReadOnlyList<double> samples)
         {
             if (samples is null) throw new ArgumentNullException(nameof(samples));
+            // Past the largest array the output threw OutOfMemoryException.
+            if (samples.Count > ArrayMaxLength) throw new ArgumentException($"The signal has {samples.Count} samples, more than Array.MaxLength (0x7FFFFFC7; 0x7FEFFFFF on .NET Framework) holds.", nameof(samples));
             var output = new double[samples.Count];
             for (int i = 0; i < output.Length; i++) output[i] = samples[i];
             Run(output, new double[_sections.Length], new double[_sections.Length]);
@@ -684,8 +695,8 @@ namespace ToolBelt.Signal
             if (n <= pad) throw new ArgumentException($"The signal must be longer than the pad length ({pad}); pass a smaller padLength for short signals.", nameof(samples));
 
             // n + 2·pad wrapped in int (an OverflowException in the checked build) for a long signal with a long pad.
-            if ((long)n + 2L * pad > 0x7FFFFFC7)
-                throw new ArgumentOutOfRangeException(nameof(padLength), pad, "The padded signal (length + 2 × pad) is longer than the largest array.");
+            if ((long)n + 2L * pad > ArrayMaxLength)
+                throw new ArgumentOutOfRangeException(nameof(padLength), pad, "The padded signal (length + 2 × pad) is longer than Array.MaxLength (0x7FFFFFC7; 0x7FEFFFFF on .NET Framework).");
             double[] Pass(IReadOnlyList<double> x, double scale)
             {
                 var ext = new double[n + 2 * pad];

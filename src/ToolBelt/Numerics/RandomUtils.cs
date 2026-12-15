@@ -12,6 +12,12 @@ namespace ToolBelt.Numerics
     /// </summary>
     public static class RandomUtils
     {
+        // .NET Framework caps an array of elements wider than a byte at 0x7FEFFFFF (Array.MaxLength, 0x7FFFFFC7, is .NET's),
+        // and whether T is one byte is not known here, so a length in between is tried. Its OutOfMemoryException there
+        // (refused before anything is allocated) is the length limit, not memory.
+        private static bool PastFrameworkLimit(int length) => length > 0x7FEFFFFF
+            && System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription.StartsWith(".NET Framework", StringComparison.Ordinal);
+
         /// <summary>A double in [min, max) (exactly min when min == max). Both bounds must be finite.</summary>
         public static double NextDouble(this Random random, double min, double max)
         {
@@ -55,7 +61,15 @@ namespace ToolBelt.Numerics
             if (count < 0 || count > source.Count)
                 throw new ArgumentOutOfRangeException(nameof(count), count, "Count must be in [0, source length].");
 
-            var pool = new T[source.Count];
+            // Past Array.MaxLength the copy threw OutOfMemoryException.
+            if (source.Count > 0x7FFFFFC7)
+                throw new ArgumentException($"The source has {source.Count} elements, more than Array.MaxLength (0x7FFFFFC7) holds.", nameof(source));
+            T[] pool;
+            try { pool = new T[source.Count]; }
+            catch (OutOfMemoryException) when (PastFrameworkLimit(source.Count))
+            {
+                throw new ArgumentException("The source is past .NET Framework's array limit (0x7FEFFFFF for this type).", nameof(source));
+            }
             for (int i = 0; i < source.Count; i++) pool[i] = source[i];
             // Partial Fisher-Yates: the first `count` slots become the sample.
             for (int i = 0; i < count; i++)

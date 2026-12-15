@@ -45,10 +45,20 @@ namespace ToolBelt.Runtime
         internal ArrayPoolScope(int length, bool clearOnReturn)
         {
             if (length < 0) throw new ArgumentOutOfRangeException(nameof(length), length, "Length must be non-negative.");
+            // Past Array.MaxLength the rent (or allocation) threw OutOfMemoryException.
+            if (length > 0x7FFFFFC7) throw new ArgumentOutOfRangeException(nameof(length), length, "Length must be at most Array.MaxLength (0x7FFFFFC7).");
             Length = length;
             _clearOnReturn = clearOnReturn;
 #if NETSTANDARD2_0
-            _array = length == 0 ? new T[0] : new T[length];
+            // .NET Framework caps an array of elements wider than a byte at 0x7FEFFFFF, and whether T is one byte is not known
+            // here, so a length in between is tried. Its OutOfMemoryException there (refused before anything is allocated) is
+            // the length limit, not memory.
+            try { _array = length == 0 ? new T[0] : new T[length]; }
+            catch (OutOfMemoryException) when (length > 0x7FEFFFFF
+                && System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription.StartsWith(".NET Framework", StringComparison.Ordinal))
+            {
+                throw new ArgumentOutOfRangeException(nameof(length), length, "Length is past .NET Framework's array limit (0x7FEFFFFF for this type).");
+            }
             IsPooled = false;
 #else
             _array = length == 0 ? System.Array.Empty<T>() : ArrayPool<T>.Shared.Rent(length);

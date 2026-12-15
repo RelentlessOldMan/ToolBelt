@@ -14,6 +14,15 @@ namespace ToolBelt.Signal
     /// </summary>
     public static class Convolution
     {
+#if NETSTANDARD2_0
+        // .NET Framework caps an array of elements wider than a byte at 0x7FEFFFFF; Array.MaxLength (0x7FFFFFC7) is .NET's.
+        // A length between passed the check there and threw OutOfMemoryException.
+        private static readonly int ArrayMaxLength = System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription
+            .StartsWith(".NET Framework", StringComparison.Ordinal) ? 0x7FEFFFFF : 0x7FFFFFC7;
+#else
+        private const int ArrayMaxLength = 0x7FFFFFC7;   // Array.MaxLength
+#endif
+
         /// <summary>Full linear convolution of <paramref name="a"/> and <paramref name="b"/> (length a+b-1).</summary>
         public static double[] Convolve(IReadOnlyList<double> a, IReadOnlyList<double> b)
         {
@@ -189,7 +198,7 @@ namespace ToolBelt.Signal
         private static int ResultLength(IReadOnlyList<double> a, IReadOnlyList<double> b)
         {
             long length = (long)a.Count + b.Count - 1;
-            if (length > 0x7FFFFFC7) throw new ArgumentException($"The result would have {length} elements, more than an array holds.", nameof(b));
+            if (length > ArrayMaxLength) throw new ArgumentException($"The result would have {length} elements, more than Array.MaxLength (0x7FFFFFC7; 0x7FEFFFFF on .NET Framework) holds.", nameof(b));
             return (int)length;
         }
 

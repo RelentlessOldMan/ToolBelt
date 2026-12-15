@@ -12,6 +12,15 @@ namespace ToolBelt.Signal
     /// </summary>
     public static class MedianFilter
     {
+#if NETSTANDARD2_0
+        // .NET Framework caps an array of elements wider than a byte at 0x7FEFFFFF; Array.MaxLength (0x7FFFFFC7) is .NET's.
+        // A length between passed the check there and threw OutOfMemoryException.
+        private static readonly int ArrayMaxLength = System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription
+            .StartsWith(".NET Framework", StringComparison.Ordinal) ? 0x7FEFFFFF : 0x7FFFFFC7;
+#else
+        private const int ArrayMaxLength = 0x7FFFFFC7;   // Array.MaxLength
+#endif
+
         public static double[] Apply(IReadOnlyList<double> signal, int windowSize)
         {
             if (signal is null) throw new ArgumentNullException(nameof(signal));
@@ -20,7 +29,7 @@ namespace ToolBelt.Signal
 
             int n = signal.Count;
             // Past Array.MaxLength the result threw OutOfMemoryException ("array dimensions exceeded").
-            if (n > 0x7FFFFFC7) throw new ArgumentException($"The signal has {n} samples, more than an array holds.", nameof(signal));
+            if (n > ArrayMaxLength) throw new ArgumentException($"The signal has {n} samples, more than Array.MaxLength (0x7FFFFFC7; 0x7FEFFFFF on .NET Framework) holds.", nameof(signal));
             var result = new double[n];
             // Read once: a list whose values changed between reads left a leaving sample that was never in the window, and
             // Array.Copy threw with ParamName "length".

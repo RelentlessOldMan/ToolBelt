@@ -14,6 +14,15 @@ namespace ToolBelt.Numerics
     /// </summary>
     public sealed class Polynomial
     {
+#if NETSTANDARD2_0
+        // .NET Framework caps an array of elements wider than a byte at 0x7FEFFFFF; Array.MaxLength (0x7FFFFFC7) is .NET's.
+        // A length between passed the check there and threw OutOfMemoryException.
+        private static readonly int ArrayMaxLength = System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription
+            .StartsWith(".NET Framework", StringComparison.Ordinal) ? 0x7FEFFFFF : 0x7FFFFFC7;
+#else
+        private const int ArrayMaxLength = 0x7FFFFFC7;   // Array.MaxLength
+#endif
+
         private readonly double[] _coefficients;
 
         /// <param name="coefficients">Ascending order: c₀ + c₁x + c₂x² + … Trailing zeros are trimmed; an empty
@@ -105,6 +114,9 @@ namespace ToolBelt.Numerics
                 throw new ArgumentException($"Need at least {(long)degree + 1} points to fit degree {degree}.", nameof(x));
 
             int n = x.Count, m = degree + 1;
+            // The n-long work arrays: on .NET Framework 0x7FF00000 points passed the check below and threw OutOfMemoryException.
+            if (n > ArrayMaxLength)
+                throw new ArgumentException($"{n} points are more than Array.MaxLength (0x7FFFFFC7; 0x7FEFFFFF on .NET Framework) holds.", nameof(x));
             if ((long)n * m > 0x7FFFFFC7) // Array.MaxLength: the n × (degree + 1) design matrix threw OutOfMemoryException
                 throw new ArgumentOutOfRangeException(nameof(degree), degree, $"{n} points at degree {degree} need more than Array.MaxLength (0x7FFFFFC7) cells.");
             double lo = double.PositiveInfinity, hi = double.NegativeInfinity;

@@ -12,10 +12,18 @@ namespace ToolBelt.Collections
     /// </summary>
     public static class SlidingWindow
     {
+        // .NET Framework caps an array of elements wider than a byte at 0x7FEFFFFF (Array.MaxLength, 0x7FFFFFC7, is .NET's),
+        // and whether T is one byte is not known here, so a length in between is tried. Its OutOfMemoryException there
+        // (refused before anything is allocated) is the length limit, not memory.
+        private static bool PastFrameworkLimit(int length) => length > 0x7FEFFFFF
+            && System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription.StartsWith(".NET Framework", StringComparison.Ordinal);
+
         public static IEnumerable<T[]> Over<T>(IReadOnlyList<T> source, int size)
         {
             if (source is null) throw new ArgumentNullException(nameof(source));
             if (size <= 0) throw new ArgumentOutOfRangeException(nameof(size), size, "Window size must be positive.");
+            // Past Array.MaxLength each window threw OutOfMemoryException (for a list at least that long).
+            if (size > 0x7FFFFFC7) throw new ArgumentOutOfRangeException(nameof(size), size, "Window size must be at most Array.MaxLength (0x7FFFFFC7).");
             return Iterator(source, size);
         }
 
@@ -27,7 +35,12 @@ namespace ToolBelt.Collections
             {
                 // As Combinatorics.Combinations: a list that changed is an InvalidOperationException, not a bad "index".
                 if (source.Count != count) throw new InvalidOperationException("The list changed during enumeration.");
-                var window = new T[size];
+                T[] window;
+                try { window = new T[size]; }
+                catch (OutOfMemoryException) when (PastFrameworkLimit(size))
+                {
+                    throw new ArgumentOutOfRangeException(nameof(size), size, "Window size is past .NET Framework's array limit (0x7FEFFFFF for this type).");
+                }
                 for (int j = 0; j < size; j++)
                     window[j] = source[start + j];
                 yield return window;

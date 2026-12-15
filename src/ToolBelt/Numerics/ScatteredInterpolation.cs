@@ -13,6 +13,15 @@ namespace ToolBelt.Numerics
     /// </summary>
     public static class ScatteredInterpolation
     {
+#if NETSTANDARD2_0
+        // .NET Framework caps an array of elements wider than a byte at 0x7FEFFFFF; Array.MaxLength (0x7FFFFFC7) is .NET's.
+        // A length between passed the check there and threw OutOfMemoryException.
+        private static readonly int ArrayMaxLength = System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription
+            .StartsWith(".NET Framework", StringComparison.Ordinal) ? 0x7FEFFFFF : 0x7FFFFFC7;
+#else
+        private const int ArrayMaxLength = 0x7FFFFFC7;   // Array.MaxLength
+#endif
+
         /// <summary>The inverse-distance-weighted value at (<paramref name="x"/>, <paramref name="y"/>).</summary>
         public static double InverseDistance(IReadOnlyList<(double X, double Y, double Value)> samples, double x, double y,
             double power = 2, int? nearest = null, double? radius = null)
@@ -40,6 +49,10 @@ namespace ToolBelt.Numerics
             RequireFinite(xMax, nameof(xMax));
             RequireFinite(yMin, nameof(yMin));
             RequireFinite(yMax, nameof(yMax));
+            // .NET Framework caps each dimension at 0x7FEFFFFF: one row of 0x7FF00000 passed the cell check and threw
+            // OutOfMemoryException.
+            if (columns > ArrayMaxLength) throw new ArgumentOutOfRangeException(nameof(columns), columns, "The grid has more columns than Array.MaxLength (0x7FFFFFC7; 0x7FEFFFFF on .NET Framework).");
+            if (rows > ArrayMaxLength) throw new ArgumentOutOfRangeException(nameof(rows), rows, "The grid has more rows than Array.MaxLength (0x7FFFFFC7; 0x7FEFFFFF on .NET Framework).");
             if ((long)rows * columns > 0x7FFFFFC7) // Array.MaxLength: past it the allocation threw OutOfMemoryException
                 throw new ArgumentOutOfRangeException(nameof(rows), rows, $"A {rows} × {columns} grid exceeds Array.MaxLength (0x7FFFFFC7) cells.");
             var grid = new double[rows, columns];

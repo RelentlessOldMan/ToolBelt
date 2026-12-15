@@ -12,6 +12,15 @@ namespace ToolBelt.Numerics
     /// </summary>
     public sealed class Histogram
     {
+#if NETSTANDARD2_0
+        // .NET Framework caps an array of elements wider than a byte at 0x7FEFFFFF; Array.MaxLength (0x7FFFFFC7) is .NET's.
+        // A length between passed the check there and threw OutOfMemoryException.
+        private static readonly int ArrayMaxLength = System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription
+            .StartsWith(".NET Framework", StringComparison.Ordinal) ? 0x7FEFFFFF : 0x7FFFFFC7;
+#else
+        private const int ArrayMaxLength = 0x7FFFFFC7;   // Array.MaxLength
+#endif
+
         private readonly long[] _bins;
         private readonly int _binCount;   // set before _bins, for the range checks
         private readonly double _min;
@@ -23,8 +32,8 @@ namespace ToolBelt.Numerics
             if (double.IsNaN(min) || double.IsInfinity(min)) throw new ArgumentException("min must be finite.", nameof(min));
             if (double.IsNaN(max) || double.IsInfinity(max)) throw new ArgumentException("max must be finite.", nameof(max));
             if (min >= max) throw new ArgumentException("Require min < max.", nameof(min));
-            if (binCount <= 0 || binCount > 0x7FFFFFC7)   // Array.MaxLength
-                throw new ArgumentOutOfRangeException(nameof(binCount), binCount, "Bin count must be 1 to Array.MaxLength (0x7FFFFFC7).");
+            if (binCount <= 0 || binCount > ArrayMaxLength)
+                throw new ArgumentOutOfRangeException(nameof(binCount), binCount, "Bin count must be 1 to Array.MaxLength (0x7FFFFFC7; 0x7FEFFFFF on .NET Framework).");
 
             _min = min;
             _max = max;

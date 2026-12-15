@@ -11,6 +11,15 @@ namespace ToolBelt.Signal
     /// </summary>
     public static class Resample
     {
+#if NETSTANDARD2_0
+        // .NET Framework caps an array of elements wider than a byte at 0x7FEFFFFF; Array.MaxLength (0x7FFFFFC7) is .NET's.
+        // A length between passed the check there and threw OutOfMemoryException.
+        private static readonly int ArrayMaxLength = System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription
+            .StartsWith(".NET Framework", StringComparison.Ordinal) ? 0x7FEFFFFF : 0x7FFFFFC7;
+#else
+        private const int ArrayMaxLength = 0x7FFFFFC7;   // Array.MaxLength
+#endif
+
         /// <summary>
         /// Resamples <paramref name="samples"/> to exactly <paramref name="newLength"/> points by linear
         /// interpolation, holding the endpoints fixed.
@@ -19,7 +28,7 @@ namespace ToolBelt.Signal
         {
             if (samples is null) throw new ArgumentNullException(nameof(samples));
             // Past Array.MaxLength the result threw OutOfMemoryException ("array dimensions exceeded").
-            if (newLength < 1 || newLength > 0x7FFFFFC7) throw new ArgumentOutOfRangeException(nameof(newLength), newLength, "New length must be 1 to Array.MaxLength (0x7FFFFFC7).");
+            if (newLength < 1 || newLength > ArrayMaxLength) throw new ArgumentOutOfRangeException(nameof(newLength), newLength, "New length must be 1 to Array.MaxLength (0x7FFFFFC7; 0x7FEFFFFF on .NET Framework).");
             if (samples.Length == 0) throw new ArgumentException("Input must be non-empty.", nameof(samples));
 
             var result = new double[newLength];
@@ -70,7 +79,7 @@ namespace ToolBelt.Signal
                 length = l;
             }
             // Past Array.MaxLength (not int.MaxValue) the result threw OutOfMemoryException.
-            if (!(length <= 0x7FFFFFC7)) throw new ArgumentOutOfRangeException(nameof(targetRate), targetRate, "The resampled signal would be too long for an array.");
+            if (!(length <= ArrayMaxLength)) throw new ArgumentOutOfRangeException(nameof(targetRate), targetRate, "The resampled signal would be longer than Array.MaxLength (0x7FFFFFC7; 0x7FEFFFFF on .NET Framework).");
             int newLength = Math.Max(1, (int)length);
 
             // Not Linear(samples, newLength): that pins both endpoints, which stretches the spacing away from the target rate.

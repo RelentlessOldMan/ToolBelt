@@ -15,6 +15,15 @@ namespace ToolBelt.Signal
     /// </summary>
     public static class SavitzkyGolay
     {
+#if NETSTANDARD2_0
+        // .NET Framework caps an array of elements wider than a byte at 0x7FEFFFFF; Array.MaxLength (0x7FFFFFC7) is .NET's.
+        // A length between passed the check there and threw OutOfMemoryException.
+        private static readonly int ArrayMaxLength = System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription
+            .StartsWith(".NET Framework", StringComparison.Ordinal) ? 0x7FEFFFFF : 0x7FFFFFC7;
+#else
+        private const int ArrayMaxLength = 0x7FFFFFC7;   // Array.MaxLength
+#endif
+
         public static double[] Smooth(IReadOnlyList<double> data, int windowSize, int polynomialOrder)
         {
             if (data is null) throw new ArgumentNullException(nameof(data));
@@ -27,7 +36,9 @@ namespace ToolBelt.Signal
 
             int n = data.Count;
             // Past Array.MaxLength the result threw OutOfMemoryException ("array dimensions exceeded").
-            if (n > 0x7FFFFFC7) throw new ArgumentException($"The data has {n} samples, more than an array holds.", nameof(data));
+            // The window too: a window that long needs an array of its own length.
+            if (windowSize > ArrayMaxLength) throw new ArgumentOutOfRangeException(nameof(windowSize), windowSize, "Window size must be at most Array.MaxLength (0x7FFFFFC7; 0x7FEFFFFF on .NET Framework).");
+            if (n > ArrayMaxLength) throw new ArgumentException($"The data has {n} samples, more than Array.MaxLength (0x7FFFFFC7; 0x7FEFFFFF on .NET Framework) holds.", nameof(data));
             // Order w − 1 fits every window exactly, so the output is the input. Building the w × w basis for it took 120 s
             // at w = 2001 (and w² doubles).
             if (polynomialOrder == windowSize - 1)

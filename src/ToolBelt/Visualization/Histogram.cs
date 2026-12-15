@@ -30,6 +30,15 @@ namespace ToolBelt.Visualization
     /// </summary>
     public static class Histogram
     {
+#if NETSTANDARD2_0
+        // .NET Framework caps an array of elements wider than a byte at 0x7FEFFFFF; Array.MaxLength (0x7FFFFFC7) is .NET's.
+        // A length between passed the check there and threw OutOfMemoryException.
+        private static readonly int ArrayMaxLength = System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription
+            .StartsWith(".NET Framework", StringComparison.Ordinal) ? 0x7FEFFFFF : 0x7FFFFFC7;
+#else
+        private const int ArrayMaxLength = 0x7FFFFFC7;   // Array.MaxLength
+#endif
+
         /// <summary>
         /// Counts <paramref name="data"/> into <paramref name="bins"/> equal-width bins. Returns the bin
         /// edges (length <c>bins+1</c>) and counts (length <c>bins</c>). Values are placed in bin
@@ -44,7 +53,7 @@ namespace ToolBelt.Visualization
         {
             if (data is null) throw new ArgumentNullException(nameof(data));
             // bins + 1 edges past Array.MaxLength threw OutOfMemoryException ("array dimensions exceeded").
-            if (bins < 1 || bins >= 0x7FFFFFC7) throw new ArgumentOutOfRangeException(nameof(bins), bins, "Need between 1 and Array.MaxLength − 1 (0x7FFFFFC6) bins.");
+            if (bins < 1 || bins >= ArrayMaxLength) throw new ArgumentOutOfRangeException(nameof(bins), bins, "Need between 1 and Array.MaxLength (0x7FFFFFC7; 0x7FEFFFFF on .NET Framework) − 1 bins.");
 
             if (min.HasValue && (double.IsNaN(min.Value) || double.IsInfinity(min.Value)))
                 throw new ArgumentOutOfRangeException(nameof(min), min, "Min must be finite.");

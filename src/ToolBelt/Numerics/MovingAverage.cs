@@ -15,6 +15,15 @@ namespace ToolBelt.Numerics
     /// </summary>
     public sealed class MovingAverage
     {
+#if NETSTANDARD2_0
+        // .NET Framework caps an array of elements wider than a byte at 0x7FEFFFFF; Array.MaxLength (0x7FFFFFC7) is .NET's.
+        // A length between passed the check there and threw OutOfMemoryException.
+        private static readonly int ArrayMaxLength = System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription
+            .StartsWith(".NET Framework", StringComparison.Ordinal) ? 0x7FEFFFFF : 0x7FFFFFC7;
+#else
+        private const int ArrayMaxLength = 0x7FFFFFC7;   // Array.MaxLength
+#endif
+
         private readonly double[] _buffer;
         private int _next;   // index to write next; equals the oldest slot once full
         private int _count;
@@ -38,8 +47,8 @@ namespace ToolBelt.Numerics
         public MovingAverage(int windowSize)
         {
             // Past Array.MaxLength the buffer threw OutOfMemoryException ("array dimensions exceeded").
-            if (windowSize <= 0 || windowSize > 0x7FFFFFC7)
-                throw new ArgumentOutOfRangeException(nameof(windowSize), windowSize, "Window size must be 1 to Array.MaxLength (0x7FFFFFC7).");
+            if (windowSize <= 0 || windowSize > ArrayMaxLength)
+                throw new ArgumentOutOfRangeException(nameof(windowSize), windowSize, "Window size must be 1 to Array.MaxLength (0x7FFFFFC7; 0x7FEFFFFF on .NET Framework).");
             _buffer = new double[windowSize];
         }
 

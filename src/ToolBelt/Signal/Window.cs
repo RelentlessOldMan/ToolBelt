@@ -28,11 +28,20 @@ namespace ToolBelt.Signal
     /// </summary>
     public static class Window
     {
+#if NETSTANDARD2_0
+        // .NET Framework caps an array of elements wider than a byte at 0x7FEFFFFF; Array.MaxLength (0x7FFFFFC7) is .NET's.
+        // A length between passed the check there and threw OutOfMemoryException.
+        private static readonly int ArrayMaxLength = System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription
+            .StartsWith(".NET Framework", StringComparison.Ordinal) ? 0x7FEFFFFF : 0x7FFFFFC7;
+#else
+        private const int ArrayMaxLength = 0x7FFFFFC7;   // Array.MaxLength
+#endif
+
         /// <summary>Builds a window of the given length.</summary>
         public static double[] Create(WindowType type, int length)
         {
             // Past Array.MaxLength the window threw OutOfMemoryException ("array dimensions exceeded").
-            if (length <= 0 || length > 0x7FFFFFC7) throw new ArgumentOutOfRangeException(nameof(length), length, "Length must be 1 to Array.MaxLength (0x7FFFFFC7).");
+            if (length <= 0 || length > ArrayMaxLength) throw new ArgumentOutOfRangeException(nameof(length), length, "Length must be 1 to Array.MaxLength (0x7FFFFFC7; 0x7FEFFFFF on .NET Framework).");
             if (!Enum.IsDefined(typeof(WindowType), type)) throw new ArgumentOutOfRangeException(nameof(type), type, "Unknown window type.");
             var w = new double[length];
             if (length == 1) { w[0] = 1.0; return w; }
@@ -67,7 +76,7 @@ namespace ToolBelt.Signal
             if (samples is null) throw new ArgumentNullException(nameof(samples));
             if (samples.Count == 0) return Array.Empty<double>();   // Create(type, 0) threw, naming "length"
             // Past Array.MaxLength Create threw too, naming its own "length".
-            if (samples.Count > 0x7FFFFFC7) throw new ArgumentException($"The signal has {samples.Count} samples, more than an array holds.", nameof(samples));
+            if (samples.Count > ArrayMaxLength) throw new ArgumentException($"The signal has {samples.Count} samples, more than Array.MaxLength (0x7FFFFFC7; 0x7FEFFFFF on .NET Framework) holds.", nameof(samples));
             var w = Create(type, samples.Count);
             var result = new double[samples.Count];
             for (int i = 0; i < samples.Count; i++) result[i] = samples[i] * w[i];
