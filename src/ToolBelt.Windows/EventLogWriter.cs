@@ -109,16 +109,26 @@ namespace ToolBelt.Windows
         /// </summary>
         public static void RegisterSource(string source, string log = "Application")
         {
-            using RegistryKey key = Registry.LocalMachine.CreateSubKey(SourceKey(source, log), writable: true)
+            string path = SourceKey(source, log);
+            // RegistryKey's own check named its parameter "name" for a name past the limit.
+            if (source.Length > MaxKeyNameLength) throw new ArgumentException($"A source name is at most {MaxKeyNameLength} characters.", nameof(source));
+            if (log.Length > MaxKeyNameLength) throw new ArgumentException($"A log name is at most {MaxKeyNameLength} characters.", nameof(log));
+            using RegistryKey key = Registry.LocalMachine.CreateSubKey(path, writable: true)
                 ?? throw new UnauthorizedAccessException("Could not create the event source registry key.");
             key.SetValue("EventMessageFile", GenericMessageFile, RegistryValueKind.ExpandString);
             key.SetValue("TypesSupported", 7, RegistryValueKind.DWord);
         }
 
-        /// <summary>Removes a registration made by <see cref="RegisterSource"/> (administrator rights required).</summary>
+        /// <summary>
+        /// Removes a registration made by <see cref="RegisterSource"/> (administrator rights required). A name past the
+        /// registry's 255-character limit cannot be registered, so there is nothing to remove.
+        /// </summary>
         public static void UnregisterSource(string source, string log = "Application")
         {
-            Registry.LocalMachine.DeleteSubKeyTree(SourceKey(source, log), throwOnMissingSubKey: false);
+            string path = SourceKey(source, log);
+            // RegistryKey threw for such a name, with ParamName "name"; as for IsSourceRegistered, no such key can exist.
+            if (source.Length > MaxKeyNameLength || log.Length > MaxKeyNameLength) return;
+            Registry.LocalMachine.DeleteSubKeyTree(path, throwOnMissingSubKey: false);
         }
 
         // Both names are single registry key names: an empty log or a backslash would address some other key

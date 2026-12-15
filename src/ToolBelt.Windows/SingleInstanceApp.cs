@@ -175,6 +175,9 @@ namespace ToolBelt.Windows
         // hundreds of milliseconds (a 100 ms floor still lost launches under load).
         private const int MinWaitMs = 1000;
 
+        // The least time a primary that took the connection gets to answer.
+        private const int PostConnectMinMs = 500;
+
         // Infinite (or MaxValue, which overflowed a DateTime deadline) means no deadline; a Stopwatch ignores clock steps.
         private sealed class Deadline
         {
@@ -213,8 +216,11 @@ namespace ToolBelt.Windows
                     // Pipes don't support ReadTimeout. Past the deadline (5 s, or what is left of the forward timeout, which a
                     // stalled primary otherwise stretched) a timer cancels the pipe's I/O, so a primary that took the
                     // connection and then stopped reading or writing can't hang this launch. It repeats every 50 ms: a cancel
-                    // that lands between two calls has nothing to cancel. (Blocking on the async calls was sync-over-async.)
-                    using var cancelIo = new Timer(CancelPipeIo, client, Math.Min(RemainingMs(), 5000), 50);
+                    // that lands between two calls has nothing to cancel. (Blocking on the async calls was sync-over-async.) A
+                    // primary that took the connection gets PostConnectMinMs even at the deadline: a connect that succeeded
+                    // as the wait ran out set the timer due at once, its cancel raced the pid read, and the launch was lost
+                    // (13 of 150) to a primary that had accepted it and was alive, so it was not retried or taken over.
+                    using var cancelIo = new Timer(CancelPipeIo, client, Math.Min(Math.Max(RemainingMs(), PostConnectMinMs), 5000), 50);
                     var pid = new byte[4];
                     client.ReadExactly(pid);
                     AllowSetForegroundWindow(BitConverter.ToInt32(pid, 0));           // let the primary come to the front

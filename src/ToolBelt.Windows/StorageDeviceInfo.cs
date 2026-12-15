@@ -62,7 +62,9 @@ namespace ToolBelt.Windows
         /// <summary>
         /// Describes the device behind the volume containing <paramref name="path"/> (a drive letter or any path on it,
         /// including <c>\\?\C:\…</c> device paths and <c>\\?\Volume{…}\</c> volume names; a folder that is a volume
-        /// mount point describes the mounted volume). A network path or mapped network drive throws <see cref="ArgumentException"/>.
+        /// mount point describes the mounted volume). A network path or mapped network drive, or a spelling that is no drive
+        /// (<c>1:\</c>, <c>ß:\</c>), throws <see cref="ArgumentException"/>; a drive letter with no drive behind it throws
+        /// <see cref="DriveNotFoundException"/>.
         /// </summary>
         public static StorageDevice Describe(string path)
         {
@@ -71,7 +73,7 @@ namespace ToolBelt.Windows
             string full = Path.GetFullPath(path);
             // \\?\C:\x and \\.\C: are device-path spellings of a local drive.
             if ((full.StartsWith(@"\\?\", StringComparison.Ordinal) || full.StartsWith(@"\\.\", StringComparison.Ordinal))
-                && full.Length >= 6 && full[5] == ':' && char.IsLetter(full[4]))
+                && full.Length >= 6 && full[5] == ':' && IsDriveLetter(full[4]))
             {
                 full = full.Substring(4);
                 if (full.Length == 2) full += @"\";
@@ -79,10 +81,24 @@ namespace ToolBelt.Windows
             // \\?\Volume{…}\ (or \\.\Volume{…}\) names a local volume directly; it was rejected as a network path.
             if (full.StartsWith(@"\\.\Volume{", StringComparison.OrdinalIgnoreCase)) full = @"\\?\" + full.Substring(4);
             bool volumeName = full.StartsWith(@"\\?\Volume{", StringComparison.OrdinalIgnoreCase);
+            // \\?\UNC\server\share is a network path's device spelling: it was called an unsupported device path.
+            if (full.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase) || full.StartsWith(@"\\.\UNC\", StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("Network paths have no local storage device.", nameof(path));
             // A device path that is neither (\\.\PhysicalDrive0, \\?\GLOBALROOT\…, \\.\pipe\x) was called a network path.
             if (!volumeName && (full.StartsWith(@"\\?\", StringComparison.Ordinal) || full.StartsWith(@"\\.\", StringComparison.Ordinal)))
                 throw new ArgumentException("Only drive and volume-name device paths are supported.", nameof(path));
             if (!volumeName && full.StartsWith(@"\\", StringComparison.Ordinal)) throw new ArgumentException("Network paths have no local storage device.", nameof(path));
+            // GetFullPath keeps any character before the colon: 1:\ and ß:\ (a letter to char.IsLetter) reached the volume
+            // query and threw a bare Win32Exception, as did a letter with no drive behind it.
+            if (!volumeName && full.Length >= 2 && full[1] == ':')
+            {
+                if (!IsDriveLetter(full[0])) throw new ArgumentException($"'{full[0]}' is not a drive letter.", nameof(path));
+                // A remembered but disconnected mapping has no root either; it is still a network drive.
+                if (GetDriveTypeW(full.Substring(0, 2) + @"\") == DRIVE_NO_ROOT_DIR)
+                    throw GetUncPath(full.Substring(0, 2)) != null
+                        ? new ArgumentException("Network paths have no local storage device.", nameof(path))
+                        : new DriveNotFoundException($"There is no drive {full.Substring(0, 2)}.");
+            }
 
             // The volume that holds the path: its drive root, or the mount folder of a volume mounted inside another.
             var mount = new StringBuilder(1024);
@@ -202,7 +218,9 @@ namespace ToolBelt.Windows
 
         private const uint IOCTL_STORAGE_QUERY_PROPERTY = 0x002D1400, FILE_SHARE_READ = 1, FILE_SHARE_WRITE = 2, OPEN_EXISTING = 3;
         private const int StorageDeviceProperty = 0, StorageDeviceSeekPenaltyProperty = 7;
-        private const uint DRIVE_REMOTE = 4;
+        private const uint DRIVE_NO_ROOT_DIR = 1, DRIVE_REMOTE = 4;
+
+        private static bool IsDriveLetter(char c) => (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
         private static extern uint GetDriveTypeW(string rootPathName);

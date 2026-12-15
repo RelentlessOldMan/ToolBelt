@@ -15,8 +15,16 @@ namespace ToolBelt.Windows
     /// </summary>
     public static class FileAssociation
     {
-        /// <summary>The full path of the executable that opens files of this extension (the "Open With" chooser if unregistered).</summary>
-        public static string? GetAssociatedExecutable(string extension) => Query(ASSOCSTR_EXECUTABLE, extension);
+        /// <summary>
+        /// The full path of the executable that opens files of this extension (the "Open With" chooser if unregistered), or
+        /// null for a type whose files run themselves (.exe, .bat, .cmd, .com: their open command is <c>"%1" %*</c>).
+        /// </summary>
+        public static string? GetAssociatedExecutable(string extension)
+        {
+            string? exe = Query(ASSOCSTR_EXECUTABLE, extension);
+            // The shell answers with the command's first token, which for these is the placeholder "%1", not a path.
+            return exe != null && exe.Length == 2 && exe[0] == '%' ? null : exe;
+        }
 
         /// <summary>The friendly display name of the default app (e.g. "Notepad"), or null if none.</summary>
         public static string? GetFriendlyAppName(string extension) => Query(ASSOCSTR_FRIENDLYAPPNAME, extension);

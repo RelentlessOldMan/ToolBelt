@@ -125,8 +125,9 @@ namespace ToolBelt.Windows
         // U+FFFD, where the other readers in this assembly keep the code units as they are.
         private static string Name(byte[] buffer)
         {
-            var chars = new char[buffer.Length / 2];
-            for (int i = 0; i < chars.Length; i++) chars[i] = (char)(buffer[2 * i] | buffer[2 * i + 1] << 8);
+            // An odd last byte is a code unit's low byte, as RegistryKey reads an odd REG_SZ (it was dropped: "ABC" read "AB").
+            var chars = new char[(buffer.Length + 1) / 2];
+            for (int i = 0; i < chars.Length; i++) chars[i] = (char)(buffer[2 * i] | (2 * i + 1 < buffer.Length ? buffer[2 * i + 1] << 8 : 0));
             return new string(chars).TrimEnd('\0');
         }
 

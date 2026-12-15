@@ -154,7 +154,7 @@ namespace ToolBelt.Tests.Visualization
 
             // The 128-bit rounding itself, against the exact quotient: ties, a sticky bit anywhere below the half bit
             // (low word included), negatives whose low word is 0, and results down in the subnormals.
-            var round128 = typeof(Histogram).GetMethod("Round128", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+            var round128 = typeof(Histogram).GetMethod("Round128", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
             for (int trial = 0; trial < 200000; trial++)
             {
                 int d = rng.Next(1, 66) + (rng.Next(2) == 0 ? 0 : rng.Next(0, 54));
@@ -173,7 +173,7 @@ namespace ToolBelt.Tests.Visualization
                 int shift = bits - rng.Next(-1130, 1000);
                 long hi = (long)(v >> 64);
                 ulong lo = (ulong)(v & ulong.MaxValue);
-                double got = (double)round128.Invoke(null, new object[] { hi, lo, shift });
+                double got = (double)round128.Invoke(null, new object[] { hi, lo, shift })!;
                 BigInteger num = shift >= 0 ? v : v << -shift, den = shift >= 0 ? BigInteger.One << shift : BigInteger.One;
                 Check.True(RoundsTo(num, den, got), $"Round128({v}, {shift}) = {got:R}");
             }
