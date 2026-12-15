@@ -27,7 +27,7 @@ namespace ToolBelt.Visualization
         /// <summary>The spacing between ticks (for log ticks, the decade factor, i.e. 10).</summary>
         public double Step { get; }
 
-        /// <summary>The suggested axis range: the outermost ticks for loose labelling, else the data range.</summary>
+        /// <summary>The suggested axis range: for loose labelling the outermost ticks, widened to the data where an end tick stands within a billionth of a step inside it; else the data range.</summary>
         public double Min { get; }
 
         /// <summary>See <see cref="Min"/>.</summary>
@@ -44,7 +44,9 @@ namespace ToolBelt.Visualization
     /// unavoidable exception: ticks sit on multiples of the step, so a loose range straddling zero needs at least
     /// three (−s, 0, s) even when <c>maxTicks</c> is 2 (it must be 2 to 10,000). With
     /// <c>loose</c> labelling the ticks bracket the data and <see cref="TickSet.Min"/>/<see cref="TickSet.Max"/>
-    /// give the rounded axis range; otherwise only ticks inside the data range are returned. A flat range
+    /// give the rounded axis range (a tick within a billionth of a step inside an end stands for it, so an end computed
+    /// as 0.1 + 0.2 still ends on 0.3; Min/Max then still take in the data); otherwise only ticks inside the data range
+    /// are returned. A flat range
     /// (<c>min == max</c>) has no inside, so it is first opened around its value (by 10% each side; at 0, [−1, 1], or [0, 1] for two ticks):
     /// its ticks, tight or loose, lie in that opened range, which <see cref="TickSet.Min"/>/<see cref="TickSet.Max"/>
     /// give, so an axis drawn from them still has width.
@@ -385,12 +387,24 @@ namespace ToolBelt.Visualization
             int walk = 0;
             if (loose)
             {
-                double lo = min + step * 1e-9, hi = max - step * 1e-9;
-                // The last k with value(k) <= lo, and the first with value(k) >= hi.
-                while (value(first) > lo) { first--; if (++walk > 64) return false; }
-                while (value(first + 1) <= lo) { first++; if (++walk > 64) return false; }
-                while (value(last) < hi) { last++; if (++walk > 64) return false; }
-                while (value(last - 1) >= hi) { last--; if (++walk > 64) return false; }
+                // Inside an end by more than the slack, measured on the difference, which is exact near the end: min + slack
+                // rounded up past the slack, so Linear(1e15 − 0.25, 1e15 + 0.25, 2) (slack 0.2) gave the one tick 1e15.
+                double slack = step * 1e-9;
+                bool AboveMin(double v) => v > min && v - min > slack;
+                bool BelowMax(double v) => v < max && max - v > slack;
+                for (int pass = 0; pass < 2; pass++)
+                {
+                    // The last k whose tick is not above min (past the slack), and the first not below max.
+                    while (AboveMin(value(first))) { first--; if (++walk > 64) return false; }
+                    while (!AboveMin(value(first + 1))) { first++; if (++walk > 64) return false; }
+                    while (BelowMax(value(last))) { last++; if (++walk > 64) return false; }
+                    while (!BelowMax(value(last - 1))) { last--; if (++walk > 64) return false; }
+                    // Both ends standing for one tick leave a range with nothing bracketing it (Linear(1e15 − 0.25,
+                    // 1e15 + 0.25, 2) was the lone tick 1e15 at step 5e8): a range that is not flat takes the ticks
+                    // outside it.
+                    if (last > first || !(min < max)) break;
+                    slack = 0;
+                }
                 if (last < first) last = first;
             }
             else

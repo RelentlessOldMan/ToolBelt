@@ -1231,6 +1231,7 @@ tests/
       ChartsReview348Tests.cs (twenty-eighth pass: exact box centres, narrow colormap segments, TimingDiagram tick thinning, MultiPanel too-small message)
       ChartsReview349Tests.cs (twenty-ninth pass: colormap hard edges on the exact fraction, TimingDiagram tick count and fitted tick labels)
       ChartsReview350Tests.cs (thirtieth pass: colormap NaN sign and ulp-wide segments, loose log ticks bracketing data near a decade)
+      ChartsReview351Tests.cs (thirty-first pass: colormap stops sharing a fraction or a position, loose linear ticks bracketing data, fast exact histogram edges)
       DocsVizReviewRegressionTests.cs  (2026-10-05 review regressions: Documents and Visualization)
     Resilience/
       RetryTests.cs

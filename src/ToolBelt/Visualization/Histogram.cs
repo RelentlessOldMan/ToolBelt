@@ -106,15 +106,39 @@ namespace ToolBelt.Visualization
             var (nLo, dLo) = DecimalRational(lo);
             var (nHi, dHi) = DecimalRational(hi);
             BigInteger wLo = nLo * dHi, wHi = nHi * dLo, den = dLo * dHi * bins;
-            // Below 2^53 the numerator and denominator are exact doubles, and one IEEE division rounds correctly: the
-            // BigInteger path took 300 ns an edge (3 s for ten million bins).
+            // Below 2^53 the numerator and denominator are exact doubles, and one IEEE division rounds correctly.
             BigInteger limit = BigInteger.One << 53;
-            bool small = den < limit && BigInteger.Max(BigInteger.Abs(wLo), BigInteger.Abs(wHi)) * bins < limit;
+            BigInteger reach = BigInteger.Max(BigInteger.Abs(wLo), BigInteger.Abs(wHi)) * bins;
+            bool small = den < limit && reach < limit;
             long sLo = small ? (long)wLo : 0, sHi = small ? (long)wHi : 0;
             double sDen = small ? (double)(long)den : 0;
+            // Otherwise each edge is stepped in 128-bit fixed point, about 2^117 at the widest edge: x_i = x_0 + i·d with
+            // both floored, so the exact edge lies in [x_i, x_i + i + 1) and is settled when both ends round to one double
+            // (rounding is monotone); the BigInteger division is left for the rare edge near a tie or near zero. Dividing
+            // every edge took 2.6 µs an edge: a million bins over ±1e308 took 1.9 s, over [1e-310, 3e-310] 2.6 s.
+            int shift = 116 - (BitLength(reach) - BitLength(den));
+            BigInteger x0 = small ? 0 : FloorScaled(wLo * bins, shift, den), dx = small ? 0 : FloorScaled(wHi - wLo, shift, den);
+            long xHi = (long)(x0 >> 64), stepHi = (long)(dx >> 64);
+            ulong xLo = (ulong)(x0 & ulong.MaxValue), stepLo = (ulong)(dx & ulong.MaxValue);
             for (int i = 1; i < bins; i++)
             {
-                double edge = small ? (sLo * (long)(bins - i) + sHi * (long)i) / sDen : RoundRational(wLo * (bins - i) + wHi * i, den);
+                double edge;
+                if (small) edge = (sLo * (long)(bins - i) + sHi * (long)i) / sDen;
+                else
+                {
+                    // Two's-complement words with their carries (unchecked: the low word wraps by design).
+                    ulong yLo;
+                    long yHi;
+                    unchecked
+                    {
+                        xLo += stepLo; xHi += stepHi + (xLo < stepLo ? 1 : 0);
+                        yLo = xLo + (ulong)i + 1;
+                        yHi = xHi + (yLo < xLo ? 1 : 0);
+                    }
+                    edge = Round128(xHi, xLo, shift);
+                    if (BitConverter.DoubleToInt64Bits(edge) != BitConverter.DoubleToInt64Bits(Round128(yHi, yLo, shift)))
+                        edge = RoundRational(wLo * (bins - i) + wHi * i, den);
+                }
                 edges[i] = Math.Min(hi, Math.Max(edges[i - 1], edge));
             }
             edges[bins] = hi;
@@ -174,6 +198,50 @@ namespace ToolBelt.Visualization
             if (cmp > 0 || (cmp == 0 && (!rem.IsZero || !kept.IsEven))) kept++;
             double r = ScaleB((double)(long)kept, drop - shift);
             return negative ? -r : r;
+        }
+
+        // floor(v·2^shift / den), den > 0.
+        private static BigInteger FloorScaled(BigInteger v, int shift, BigInteger den)
+        {
+            BigInteger q = shift >= 0 ? BigInteger.DivRem(v << shift, den, out BigInteger rem) : BigInteger.DivRem(v, den << -shift, out rem);
+            return rem.Sign < 0 ? q - 1 : q;
+        }
+
+        // The signed 128-bit integer hi:lo times 2^-shift, rounded once to the nearest double, ties to even.
+        private static double Round128(long hi, ulong lo, int shift)
+        {
+            bool negative = hi < 0;
+            ulong mHi = unchecked((ulong)hi), mLo = lo;
+            if (negative) unchecked { mLo = ~mLo + 1; mHi = ~mHi + (mLo == 0 ? 1UL : 0); }
+            int n = mHi != 0 ? 64 + BitLength64(mHi) : BitLength64(mLo);
+            if (n == 0) return 0;
+            int exp = n - 1 - shift;                                  // value in [2^exp, 2^(exp+1))
+            int drop = Math.Max(0, n - 53 + Math.Max(0, -1022 - exp)); // fewer bits kept for a subnormal
+            ulong kept;
+            if (drop == 0) kept = mLo;
+            else if (drop > n) kept = 0;
+            else
+            {
+                kept = drop >= 64 ? mHi >> (drop - 64) : (mLo >> drop) | (mHi << (64 - drop));
+                int h = drop - 1;                                      // the half bit, then whether any below it is set
+                bool half = (h >= 64 ? (mHi >> (h - 64)) & 1 : (mLo >> h) & 1) == 1;
+                bool below = h >= 64 ? mLo != 0 || (mHi & ((1UL << (h - 64)) - 1)) != 0 : (mLo & ((1UL << h) - 1)) != 0;
+                if (half && (below || (kept & 1) == 1)) kept++;
+            }
+            double r = ScaleB(kept, drop - shift);
+            return negative ? -r : r;
+        }
+
+        private static int BitLength64(ulong x)
+        {
+            int n = 0;
+            if (x >> 32 != 0) { x >>= 32; n += 32; }
+            if (x >> 16 != 0) { x >>= 16; n += 16; }
+            if (x >> 8 != 0) { x >>= 8; n += 8; }
+            if (x >> 4 != 0) { x >>= 4; n += 4; }
+            if (x >> 2 != 0) { x >>= 2; n += 2; }
+            if (x >> 1 != 0) { x >>= 1; n += 1; }
+            return n + (int)x;
         }
 
         private static int BitLength(BigInteger v)

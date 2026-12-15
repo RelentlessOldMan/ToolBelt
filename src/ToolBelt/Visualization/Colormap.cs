@@ -69,8 +69,9 @@ namespace ToolBelt.Visualization
             // A NaN of either sign is the first stop: a positive one read as an underflowed fraction and took the color past
             // a hard edge at 0.
             if (double.IsNaN(fraction)) return _stops[0].Color;
-            // The stops' own colors: with every stop at one position, Map(e) gave the first stop's color for 1.
-            if (s == e) return !(fraction > 0) ? _stops[0].Color : fraction >= 1 ? _stops[_stops.Length - 1].Color : Map(s);
+            // The stops' own colors: with every stop at one position, Map(e) gave the first stop's color for 1. Only an exact
+            // fraction of 1 is the last: MapBetween(1 − 2^-53, −3, 1) rounds its fraction up to 1 and took it.
+            if (s == e) return !(fraction > 0) ? _stops[0].Color : fraction >= 1 && exact.AtMax ? _stops[_stops.Length - 1].Color : Map(s);
             // A fraction that underflowed to 0 or rounded up to 1 is still inside: past a hard edge at either end it takes
             // the inner color.
             if (!(fraction > 0)) { if (exact.Compare(s, s, e) <= 0) return _stops[0].Color; fraction = double.Epsilon; }
@@ -140,6 +141,9 @@ namespace ToolBelt.Visualization
             private readonly double _v, _mn, _mx;
             public Ratio(double v, double mn, double mx) { _v = v; _mn = mn; _mx = mx; }
 
+            // The exact fraction is 1 (or past it).
+            public bool AtMax => _v >= _mx;
+
             // The sign of the exact fraction's position s + (v − mn)(e − s)/(mx − mn) less p.
             public int Compare(double p, double s, double e)
             {
@@ -152,8 +156,10 @@ namespace ToolBelt.Visualization
                 double t = a + (b - a) * g, half = Math.Floor(t) + 0.5;
                 int v;
                 // Where g's error spans a quarter level or more (a segment a few ulps wide), t is no guide to the nearest
-                // half: the channel is the exact a + (b − a)·g, rounded. A 29-ulp segment gave 0x61 for 0x64.
-                if (Math.Abs(b - a) * gError >= 0.25 && p1 > p0)
+                // half: the channel is the exact a + (b − a)·g, rounded. A 29-ulp segment gave 0x61 for 0x64. Stops that
+                // share a double fraction make g 0/0 and the bound 0·∞, a NaN that skipped both exact paths: alpha 255 at
+                // both stops of 0.3 and 0.1 + 0.2 came out 0.
+                if (!(Math.Abs(b - a) * gError < 0.25) && p1 > p0)
                 {
                     Dy d = Dy.Of(_mx).Sub(Dy.Of(_mn));
                     Dy den = Dy.Of(p1).Sub(Dy.Of(p0)).Mul(d);
