@@ -56,7 +56,7 @@ namespace ToolBelt.Windows
         /// standard streams are not redirected; for that, use <c>Process.Start</c> and <see cref="AssignProcess(System.Diagnostics.Process)"/>.
         /// If the job refuses the process (an active-process limit, say) it is terminated before it runs and this throws.
         /// A blank file name or working directory, or a command line over 32,766 characters (the quoted file name, a space
-        /// and the arguments), or a working directory CreateProcess refuses (one of 260 characters or more),
+        /// and the arguments), or a working directory CreateProcess refuses (one over 258 characters, a trailing backslash included),
         /// throws <see cref="ArgumentException"/>; a working directory that does not exist,
         /// <see cref="System.IO.DirectoryNotFoundException"/>.
         /// </summary>
@@ -91,7 +91,7 @@ namespace ToolBelt.Windows
                 int err = Marshal.GetLastWin32Error();
                 // An existing directory past MAX_PATH came back as a Win32Exception naming only the file.
                 if (err == ERROR_DIRECTORY && workingDirectory != null)
-                    throw new ArgumentException($"CreateProcess cannot start a process in '{workingDirectory}' (a working directory must be shorter than {MaxPath} characters).",
+                    throw new ArgumentException($"CreateProcess cannot start a process in '{workingDirectory}' (a working directory is at most {MaxWorkingDirectory} characters, a trailing backslash included).",
                         nameof(workingDirectory), new Win32Exception(err));
                 throw new Win32Exception(err, "CreateProcess failed for '" + fileName + "': " + new Win32Exception(err).Message);
             }
@@ -139,14 +139,23 @@ namespace ToolBelt.Windows
             GC.KeepAlive(process);
         }
 
-        /// <summary>Assigns a process by native handle (must have the required access rights).</summary>
+        /// <summary>
+        /// Assigns a process by native handle (must have the required access rights). A zero or invalid handle throws
+        /// <see cref="ArgumentException"/>.
+        /// </summary>
         public void AssignProcess(IntPtr processHandle)
         {
             ThrowIfDisposed();
             // A zero handle failed as a Win32Exception (invalid handle), as if the job had refused a process.
             if (processHandle == IntPtr.Zero) throw new ArgumentException("A process handle is required.", nameof(processHandle));
             if (!AssignProcessToJobObject(_handle, processHandle))
-                throw new Win32Exception(Marshal.GetLastWin32Error(), "AssignProcessToJobObject failed.");
+            {
+                int err = Marshal.GetLastWin32Error();
+                // A handle that is not one came back as a Win32Exception too, unlike a zero one.
+                if (err == ERROR_INVALID_HANDLE)
+                    throw new ArgumentException("The process handle is not a valid handle.", nameof(processHandle), new Win32Exception(err));
+                throw new Win32Exception(err, "AssignProcessToJobObject failed.");
+            }
         }
 
         /// <summary>
@@ -356,7 +365,7 @@ namespace ToolBelt.Windows
         private static extern bool CloseHandle(IntPtr hObject);
 
         private const uint CREATE_SUSPENDED = 0x4, CREATE_NO_WINDOW = 0x08000000;
-        private const int ERROR_DIRECTORY = 267, MaxPath = 260;
+        private const int ERROR_INVALID_HANDLE = 6, ERROR_DIRECTORY = 267, MaxWorkingDirectory = 258;
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         private struct STARTUPINFO

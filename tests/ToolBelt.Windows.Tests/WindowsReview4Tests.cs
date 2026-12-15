@@ -62,13 +62,12 @@ namespace ToolBelt.Windows.Tests
 
         public void DecodeDropFiles_AMissingTerminator_StaysInTheBlock()
         {
-            // No closing NULs at all, and an odd trailing byte: the last name ends at the block's end.
+            // No closing NULs at all, and an odd trailing byte: parsing stops at the block's end. The unterminated last name
+            // was returned as if whole until round 355; it is now reported as a truncated list.
             byte[] names = Encoding.Unicode.GetBytes("C:\\a\0C:\\bc");
             Array.Resize(ref names, names.Length + 1);
             names[names.Length - 1] = (byte)'z';
-            string[] files = Decode(DropBlock(20, true, names));
-            Check.Equal(2, files.Length);
-            Check.Equal("C:\\bc", files[1]);
+            Check.Throws<InvalidOperationException>(() => Decode(DropBlock(20, true, names)));
         }
 
         public void GetFileDropList_AHostileOffset_ThrowsInsteadOfReadingOutOfBounds()

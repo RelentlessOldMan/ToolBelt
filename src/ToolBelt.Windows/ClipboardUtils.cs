@@ -153,7 +153,7 @@ namespace ToolBelt.Windows
 
         /// <summary>
         /// Decodes a CF_HDROP payload (a DROPFILES header, then NUL-separated paths ending in an empty one) to its paths.
-        /// Throws <see cref="InvalidOperationException"/> when the header points outside the block.
+        /// Throws <see cref="InvalidOperationException"/> when the header points outside the block or a name runs off its end.
         /// </summary>
         public static string[] DecodeDropFiles(byte[] block)
         {
@@ -166,10 +166,12 @@ namespace ToolBelt.Windows
             if (start < 20 || start > block.Length) throw new InvalidOperationException("Clipboard file list has an invalid offset.");
             var files = new System.Collections.Generic.List<string>();
             int unit = wide ? 2 : 1, pos = (int)start;
-            while (pos + unit <= block.Length)
+            while (pos < block.Length)
             {
                 int end = pos;
                 while (end + unit <= block.Length && (wide ? block[end] | block[end + 1] : block[end]) != 0) end += unit;
+                // A name the block cut off was returned as far as it went (C:\lo for C:\long-name.txt), naming another file.
+                if (end + unit > block.Length) throw new InvalidOperationException("Clipboard file list is truncated.");
                 if (end == pos) break;   // the empty name that ends the list
                 // Raw code units, as the file system stores names: a lone surrogate (legal in an NTFS name) became U+FFFD,
                 // naming a file that does not exist.

@@ -160,7 +160,8 @@ namespace ToolBelt.Windows
 
         /// <summary>
         /// The UNC path behind a mapped network drive (<c>Z:\a\b</c> → <c>\\server\share\a\b</c>); a UNC path is returned
-        /// unchanged; a local path returns null.
+        /// unchanged; a local path returns null. A path whose drive is not a letter A-Z (<c>1:\x</c>) throws
+        /// <see cref="ArgumentException"/>, as <see cref="Describe"/> does.
         /// </summary>
         public static string? GetUncPath(string path)
         {
@@ -184,6 +185,9 @@ namespace ToolBelt.Windows
                     throw new ArgumentException("A UNC path needs a server and a share.", nameof(path));
                 return full;
             }
+            // 1:\x and ß:\x were answered as local paths (WNetGetConnection calls them bad devices) where Describe throws.
+            if (full.Length < 2 || full[1] != ':' || !IsDriveLetter(full[0]))
+                throw new ArgumentException($"'{full[0]}' is not a drive letter.", nameof(path));
             string drive = full.Substring(0, 2);
             int length = 512;
             var sb = new StringBuilder(length);
@@ -200,15 +204,18 @@ namespace ToolBelt.Windows
             return sb.ToString().TrimEnd('\\') + (rest.Length > 0 ? rest : @"\");
         }
 
-        /// <summary>True if the path is on a mapped network drive (connected or remembered-but-disconnected).</summary>
+        /// <summary>
+        /// True if the path is on a mapped network drive (connected or remembered-but-disconnected). A drive that is not a
+        /// letter throws <see cref="ArgumentException"/>, as <see cref="GetUncPath"/> does.
+        /// </summary>
         public static bool IsNetworkDrive(string path)
             => !IsUncOrDevice(Path.GetFullPath(path ?? throw new ArgumentNullException(nameof(path)))) && GetUncPath(path) != null;
 
-        // \\?\Z:\x and \\.\Z:\x spell a drive letter: a mapped one is a network drive (they read as never one).
+        // \\?\Z:\x and \\.\Z:\x spell a drive (they read as never a network one); GetUncPath judges whether it is a letter.
         private static bool IsUncOrDevice(string full)
             => full.StartsWith(@"\\", StringComparison.Ordinal)
                && !((full.StartsWith(@"\\?\", StringComparison.Ordinal) || full.StartsWith(@"\\.\", StringComparison.Ordinal))
-                    && full.Length >= 6 && full[5] == ':' && char.IsLetter(full[4]));
+                    && full.Length >= 6 && full[5] == ':');
 
         private static byte[] Query(SafeFileHandle h, int propertyId, int size, out int returned)
         {
