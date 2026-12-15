@@ -11,13 +11,17 @@ namespace ToolBelt.Windows
     /// Read-only — it reports the current association without changing it. A method returns null only when
     /// the shell yields no value; note that for <i>unregistered</i> extensions Windows commonly supplies a
     /// fallback (the "Open With" chooser for the executable) rather than failing, so a non-null result does not
-    /// by itself prove a real association. The extension may be given with or without a leading dot.
+    /// by itself prove a real association. The extension may be given with or without a leading dot; trailing spaces and
+    /// dots are ignored, as Windows ignores them in file names (".txt " and "txt." are .txt), and one that is nothing
+    /// else (" ", ".", "..") throws <see cref="ArgumentException"/>.
     /// </summary>
     public static class FileAssociation
     {
         /// <summary>
-        /// The full path of the executable that opens files of this extension (the "Open With" chooser if unregistered), or
-        /// null for a type whose files run themselves (.exe, .bat, .cmd, .com: their open command is <c>"%1" %*</c>).
+        /// The full path of the program file the shell names for this extension's open command (the "Open With" chooser if
+        /// unregistered). For a command run through rundll32 that is the DLL (cryptext.dll for .cer), not rundll32.exe. Null
+        /// for a type whose files run themselves (.exe, .bat, .cmd, .com: their open command is <c>"%1" %*</c>), or when the
+        /// shell yields nothing (a command whose program no longer exists).
         /// </summary>
         public static string? GetAssociatedExecutable(string extension)
         {
@@ -44,7 +48,12 @@ namespace ToolBelt.Windows
             // A path is not an extension: C:\x\y.txt was queried as ".C:\x\y.txt", and the shell answered for .txt.
             if (extension.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
                 throw new ArgumentException("Extension must not contain path separators or other characters invalid in a file name.", nameof(extension));
-            string assoc = extension[0] == '.' ? extension : "." + extension;
+            // ".txt " and ".txt." were answered as unknown types, though a file named a.txt. is a .txt file to Windows.
+            string trimmed = extension.TrimEnd(' ', '.');
+            string name = trimmed.Length > 0 && trimmed[0] == '.' ? trimmed.Substring(1) : trimmed;
+            if (name.Length == 0)
+                throw new ArgumentException("Extension must name a type: it is blank, or only dots.", nameof(extension));
+            string assoc = "." + name;
 
             uint length = 0;
             // First call: ask for the required buffer length.

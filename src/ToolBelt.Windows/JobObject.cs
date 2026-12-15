@@ -56,7 +56,8 @@ namespace ToolBelt.Windows
         /// standard streams are not redirected; for that, use <c>Process.Start</c> and <see cref="AssignProcess(System.Diagnostics.Process)"/>.
         /// If the job refuses the process (an active-process limit, say) it is terminated before it runs and this throws.
         /// A blank file name or working directory, or a command line over 32,766 characters (the quoted file name, a space
-        /// and the arguments), throws <see cref="ArgumentException"/>; a working directory that does not exist,
+        /// and the arguments), or a working directory CreateProcess refuses (one of 260 characters or more),
+        /// throws <see cref="ArgumentException"/>; a working directory that does not exist,
         /// <see cref="System.IO.DirectoryNotFoundException"/>.
         /// </summary>
         public SystemProcess Start(string fileName, string? arguments = null, string? workingDirectory = null, bool createNoWindow = true)
@@ -88,6 +89,10 @@ namespace ToolBelt.Windows
                     workingDirectory, ref startup, out PROCESS_INFORMATION info))
             {
                 int err = Marshal.GetLastWin32Error();
+                // An existing directory past MAX_PATH came back as a Win32Exception naming only the file.
+                if (err == ERROR_DIRECTORY && workingDirectory != null)
+                    throw new ArgumentException($"CreateProcess cannot start a process in '{workingDirectory}' (a working directory must be shorter than {MaxPath} characters).",
+                        nameof(workingDirectory), new Win32Exception(err));
                 throw new Win32Exception(err, "CreateProcess failed for '" + fileName + "': " + new Win32Exception(err).Message);
             }
             try
@@ -351,6 +356,7 @@ namespace ToolBelt.Windows
         private static extern bool CloseHandle(IntPtr hObject);
 
         private const uint CREATE_SUSPENDED = 0x4, CREATE_NO_WINDOW = 0x08000000;
+        private const int ERROR_DIRECTORY = 267, MaxPath = 260;
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         private struct STARTUPINFO

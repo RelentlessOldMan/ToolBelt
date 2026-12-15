@@ -103,7 +103,20 @@ namespace ToolBelt.Windows
             // The volume that holds the path: its drive root, or the mount folder of a volume mounted inside another.
             var mount = new StringBuilder(1024);
             if (!GetVolumePathNameW(full, mount, mount.Capacity))
-                throw new Win32Exception(Marshal.GetLastWin32Error(), $"Could not find the volume of {full}.");
+            {
+                int err = Marshal.GetLastWin32Error();
+                // A well-formed volume name with no volume behind it threw a bare Win32Exception, where a missing drive
+                // letter throws DriveNotFoundException.
+                if (volumeName)
+                {
+                    if (full.Length < VolumeNameLength || full[VolumeNameLength - 1] != '}' || (full.Length > VolumeNameLength && full[VolumeNameLength] != '\\')
+                        || !Guid.TryParseExact(full.Substring(10, 38), "B", out _))
+                        throw new ArgumentException(@"A volume name is \\?\Volume{GUID}\.", nameof(path));
+                    if (!Directory.Exists(full.Substring(0, VolumeNameLength) + "\\"))
+                        throw new DriveNotFoundException($"There is no volume {full.Substring(0, VolumeNameLength)}.");
+                }
+                throw new Win32Exception(err, $"Could not find the volume of {full}.");
+            }
             string root = mount.ToString();
             // A mapped network drive (Z:\) reached the device query and failed with an unrelated Win32 error.
             if ((root.StartsWith(@"\\", StringComparison.Ordinal) && !root.StartsWith(@"\\?\", StringComparison.Ordinal))
@@ -219,6 +232,7 @@ namespace ToolBelt.Windows
         private const uint IOCTL_STORAGE_QUERY_PROPERTY = 0x002D1400, FILE_SHARE_READ = 1, FILE_SHARE_WRITE = 2, OPEN_EXISTING = 3;
         private const int StorageDeviceProperty = 0, StorageDeviceSeekPenaltyProperty = 7;
         private const uint DRIVE_NO_ROOT_DIR = 1, DRIVE_REMOTE = 4;
+        private const int VolumeNameLength = 48;                                  // \\?\Volume{xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx}
 
         private static bool IsDriveLetter(char c) => (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
 

@@ -39,6 +39,9 @@ namespace ToolBelt.Windows
         public EventLogWriter(string source)
         {
             CheckName(source, nameof(source));
+            // Any length was accepted, and its events written: such a source can never be registered (so never has message
+            // text), and events whose provider names ran to thousands of characters broke readers of the whole log.
+            if (source.Length > MaxKeyNameLength) throw new ArgumentException($"A source name is at most {MaxKeyNameLength} characters.", nameof(source));
             Source = source;
             _handle = RegisterEventSourceW(null, source);
             if (_handle == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), $"Could not open event source '{source}'.");
