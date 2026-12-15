@@ -144,7 +144,10 @@ namespace ToolBelt.Visualization
             int lo = Math.Max(-323, (int)Math.Floor(Math.Log10(min) + 1e-9));
             int hi = Math.Min(308, (int)Math.Ceiling(Math.Log10(max) - 1e-9));
             // Log10 of a subnormal is off by far more than the slack (Log10(1e-320) = −320.0000049), which added a decade
-            // below the data: checked against the decades themselves.
+            // below the data, and the slack itself moved data a hair past a decade onto it (0.9999999999 gave a first tick
+            // of 1, above the data): checked against the decades themselves, outward and then inward.
+            while (lo > -323 && Decimal(1, lo) > min) lo--;
+            while (hi < 308 && Decimal(1, hi) < max) hi++;
             if (lo < hi && Decimal(1, lo + 1) <= min) lo++;
             if (hi > lo && Decimal(1, hi - 1) >= max) hi--;
             if (hi == lo) { if (hi < 308) hi++; else lo--; }

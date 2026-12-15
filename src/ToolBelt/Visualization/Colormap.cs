@@ -66,6 +66,9 @@ namespace ToolBelt.Visualization
         private Rgba MapExact(double fraction, Ratio exact)
         {
             double s = StartPosition, e = EndPosition;
+            // A NaN of either sign is the first stop: a positive one read as an underflowed fraction and took the color past
+            // a hard edge at 0.
+            if (double.IsNaN(fraction)) return _stops[0].Color;
             // The stops' own colors: with every stop at one position, Map(e) gave the first stop's color for 1.
             if (s == e) return !(fraction > 0) ? _stops[0].Color : fraction >= 1 ? _stops[_stops.Length - 1].Color : Map(s);
             // A fraction that underflowed to 0 or rounded up to 1 is still inside: past a hard edge at either end it takes
@@ -148,7 +151,20 @@ namespace ToolBelt.Visualization
             {
                 double t = a + (b - a) * g, half = Math.Floor(t) + 0.5;
                 int v;
-                if (Math.Abs(t - half) <= 1e-9 + Math.Abs(b - a) * gError && p1 > p0)
+                // Where g's error spans a quarter level or more (a segment a few ulps wide), t is no guide to the nearest
+                // half: the channel is the exact a + (b − a)·g, rounded. A 29-ulp segment gave 0x61 for 0x64.
+                if (Math.Abs(b - a) * gError >= 0.25 && p1 > p0)
+                {
+                    Dy d = Dy.Of(_mx).Sub(Dy.Of(_mn));
+                    Dy den = Dy.Of(p1).Sub(Dy.Of(p0)).Mul(d);
+                    Dy num = Dy.Of(a).Mul(den)
+                        .Add(Dy.Of(b - a).Mul(Dy.Of(_v).Sub(Dy.Of(_mn)).Mul(Dy.Of(e).Sub(Dy.Of(s))).Sub(Dy.Of(p0).Sub(Dy.Of(s)).Mul(d))));
+                    BigInteger nm = num.M, dm = den.M;
+                    if (num.E >= den.E) nm <<= num.E - den.E; else dm <<= den.E - num.E;
+                    // dm > 0; a half rounds up, away from zero, as the channel is not negative there.
+                    v = nm.Sign <= 0 ? 0 : (int)BigInteger.Min(BigInteger.Divide(2 * nm + dm, 2 * dm), 255);
+                }
+                else if (Math.Abs(t - half) <= 1e-9 + Math.Abs(b - a) * gError && p1 > p0)
                 {
                     Dy d = Dy.Of(_mx).Sub(Dy.Of(_mn));
                     Dy diff = Dy.Of(a).Sub(Dy.Of(half)).Mul(Dy.Of(p1).Sub(Dy.Of(p0))).Mul(d)
