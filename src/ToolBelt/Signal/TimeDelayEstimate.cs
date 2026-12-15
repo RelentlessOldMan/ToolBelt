@@ -23,7 +23,7 @@ namespace ToolBelt.Signal
             return lag;
         }
 
-        /// <summary>The lag and the correlation value at that lag. Lags tied at the peak go to the one nearest zero.</summary>
+        /// <summary>The lag and the correlation value at that lag. Lags tied at the peak go to the one nearest zero, and a tie between −k and +k to −k.</summary>
         public static (int Lag, double Value) CrossCorrelationPeak(double[] reference, double[] delayed)
         {
             if (reference is null) throw new ArgumentNullException(nameof(reference));

@@ -52,6 +52,7 @@ namespace ToolBelt.Signal
             // is normal, and its third element came out 0 for ε.
             bool anyProduct = true;
             bool checkedPeaks = false;
+            long[]? digits = null;                                          // ExactSum's accumulator, made once
             for (int k = 0; k < result.Length; k++)
             {
                 double r = result[k];
@@ -62,7 +63,7 @@ namespace ToolBelt.Signal
                     // r is finite, so every term is (a non-finite one makes it ∞ or NaN), and only the sum of their magnitudes
                     // can have overflowed, which is cancellation too.
                     if (magnitude[k] > 1024 * Math.Abs(r))
-                        result[k] = ExactSum(a, b, k, Math.Max(0, k - (b.Count - 1)), Math.Min(a.Count - 1, k));
+                        result[k] = ExactSum(a, b, k, Math.Max(0, k - (b.Count - 1)), Math.Min(a.Count - 1, k), ref digits);
                     continue;
                 }
                 if (!checkedPeaks)
@@ -103,26 +104,74 @@ namespace ToolBelt.Signal
                 // 1.4974706337910956e-308). A sum that rounded but did not cancel and stays normal keeps its few ulps.
                 double back = ScaleB(sum, ea + eb);
                 result[k] = lost || inexact && (Math.Abs(sum) < 0.5 * peak || Math.Abs(back) < 2.2250738585072014E-308)
-                    ? ExactSum(a, b, k, from, to) : back;
+                    ? ExactSum(a, b, k, from, to, ref digits) : back;
             }
             return result;
         }
 
-        // sum a[i]·b[k − i] over i = from..to, exactly, rounded once.
-        private static double ExactSum(IReadOnlyList<double> a, IReadOnlyList<double> b, int k, int from, int to)
+        // sum a[i]·b[k − i] over i = from..to, exactly, rounded once. Summed in a fixed-point accumulator of 32-bit digits
+        // spanning every product's bits (2^-2148 to 2^2048), each product added as three pieces: summed as BigIntegers, a
+        // high-pass kernel over a signal with a DC offset (nearly every element cancelling) took 5.2 s for 20,000 × 1,000,
+        // against 0.23 s without the offset.
+        private static double ExactSum(IReadOnlyList<double> a, IReadOnlyList<double> b, int k, int from, int to, ref long[]? digits)
         {
-            var terms = new (BigInteger Mantissa, int Exponent)[to - from + 1];
-            int e0 = int.MaxValue;
+            if (digits is null) digits = new long[AccumulatorDigits];
+            else Array.Clear(digits, 0, AccumulatorDigits);
+            int pending = 0;
             for (int i = from; i <= to; i++)
             {
                 var (ma, xa) = Decompose(a[i]);
                 var (mb, xb) = Decompose(b[k - i]);
-                terms[i - from] = (new BigInteger(ma) * mb, xa + xb);
-                if (ma != 0 && mb != 0) e0 = Math.Min(e0, xa + xb);
+                if (ma == 0 || mb == 0) continue;
+                bool negative = (ma < 0) != (mb < 0);
+                long ua = Math.Abs(ma), ub = Math.Abs(mb);
+                long ah = ua >> 26, al = ua & 0x3FFFFFF, bh = ub >> 26, bl = ub & 0x3FFFFFF; // each under 2^27
+                int bit = xa + xb + 2148;
+                AddAt(digits, ah * bh, bit + 52, negative);
+                AddAt(digits, ah * bl + al * bh, bit + 26, negative);
+                AddAt(digits, al * bl, bit, negative);
+                // A digit takes under 2^34 a product; carried before it could pass 2^63.
+                if (++pending == 1 << 24) { Carry(digits); pending = 0; }
             }
-            BigInteger sum = BigInteger.Zero;
-            foreach (var t in terms) if (!t.Mantissa.IsZero) sum += t.Mantissa << (t.Exponent - e0);
-            return ToDouble(sum, e0);
+            Carry(digits);
+            bool negativeSum = digits[AccumulatorDigits - 1] < 0;
+            if (negativeSum)
+            {
+                for (int i = 0; i < AccumulatorDigits; i++) digits[i] = -digits[i];
+                Carry(digits);
+            }
+            int low = 0, high = AccumulatorDigits - 1;
+            while (low < AccumulatorDigits && digits[low] == 0) low++;
+            if (low == AccumulatorDigits) return 0;
+            while (digits[high] == 0) high--;
+            var bytes = new byte[4 * (high - low + 1) + 1];
+            for (int i = low; i <= high; i++)
+                for (int j = 0; j < 4; j++) bytes[4 * (i - low) + j] = (byte)((digits[i] >> (8 * j)) & 0xFF);
+            var value = new BigInteger(bytes);
+            return ToDouble(negativeSum ? -value : value, -2148 + 32 * low);
+        }
+
+        private const int AccumulatorDigits = 136;                          // 4352 bits: products reach 2^4196 above 2^-2148
+
+        // Adds (or takes away) v < 2^55 at the given bit of the accumulator.
+        private static void AddAt(long[] digits, long v, int bit, bool negative)
+        {
+            int i = bit >> 5, shift = bit & 31;
+            long low = (v & (0xFFFFFFFFL >> shift)) << shift, rest = v >> (32 - shift);
+            long mid = rest & 0xFFFFFFFFL, top = rest >> 32;
+            if (negative) { digits[i] -= low; digits[i + 1] -= mid; digits[i + 2] -= top; }
+            else { digits[i] += low; digits[i + 1] += mid; digits[i + 2] += top; }
+        }
+
+        // Leaves every digit but the last in [0, 2^32), the last holding the sign.
+        private static void Carry(long[] digits)
+        {
+            for (int i = 0; i < digits.Length - 1; i++)
+            {
+                long c = digits[i] >> 32;
+                digits[i] -= c << 32;
+                digits[i + 1] += c;
+            }
         }
 
         // x as an integer mantissa times a power of two (zero has mantissa 0).

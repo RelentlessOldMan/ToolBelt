@@ -882,6 +882,7 @@ tests/
       WindowTests.cs
       ZeroCrossingTests.cs
       SignalReview358Tests.cs (round 358: lengths past .NET Framework's array limit, and unchecked filter lengths past Array.MaxLength)
+      SignalReview359Tests.cs (round 359: the subnormal view in CycleMeasurements, and exact fallbacks in Convolution, ToRate and BinFrequencies made cheap)
     Objects/
       ActivatorUtilsTests.cs
       AttributeCacheTests.cs

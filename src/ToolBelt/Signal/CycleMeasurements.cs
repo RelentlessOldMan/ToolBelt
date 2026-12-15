@@ -107,6 +107,17 @@ namespace ToolBelt.Signal
     /// </summary>
     public static class CycleMeasurements
     {
+        // samples[i] · 2^600, read on demand.
+        private sealed class ScaledUp : IReadOnlyList<double>
+        {
+            private readonly IReadOnlyList<double> _source;
+            public ScaledUp(IReadOnlyList<double> source) { _source = source; }
+            public int Count => _source.Count;
+            public double this[int index] => _source[index] * Up;
+            public IEnumerator<double> GetEnumerator() { for (int i = 0; i < _source.Count; i++) yield return this[i]; }
+            System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+        }
+
         /// <param name="samples">The capture.</param>
         /// <param name="sampleRate">Samples per second.</param>
         /// <param name="level">Crossing level (default: midpoint of the minimum and maximum).</param>
@@ -133,9 +144,9 @@ namespace ToolBelt.Signal
             double unscale = 1;
             if (Math.Max(-min, max) < Tiny && !(level is double l && !(Math.Abs(l) < Tiny)))
             {
-                var up = new double[samples.Count];
-                for (int i = 0; i < up.Length; i++) up[i] = samples[i] * Up;
-                samples = up;
+                // A view, not a copy: a copy needed an array as long as the capture, and a longer one threw
+                // OutOfMemoryException though nothing else needs an array.
+                samples = new ScaledUp(samples);
                 min *= Up;
                 max *= Up;
                 if (level is double l2) level = l2 * Up;

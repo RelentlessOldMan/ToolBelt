@@ -8,7 +8,7 @@ namespace ToolBelt.Signal
     /// Locates the points where a signal crosses zero, returning fractional sample indices via linear
     /// interpolation between the straddling samples. The shared primitive underneath period, frequency and
     /// pulse-timing measurements. A run of exact zeros counts once, at its middle, and only when the signal changes sign
-    /// across it (touching zero and turning back is no crossing); a run at either end of the record counts once.
+    /// across it (touching zero and turning back is no crossing); a run at either end of the record counts once. A record of zeros alone has no crossing.
     /// Non-finite samples are dropouts: no crossing is reported next to them.
     /// </summary>
     public static class ZeroCrossing

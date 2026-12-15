@@ -54,6 +54,7 @@ namespace ToolBelt.Signal
             double q = x * y / n;
             if (double.IsInfinity(q)) q = x * (y / n);
             if (double.IsInfinity(q) || double.IsNaN(q) || !(x > 0) || !(y > 0)) return q;
+            if (ProvablyNearest(x, y, n, q)) return q;
             for (int i = 0; i < 64; i++)
             {
                 double up = Next(q, 1);
@@ -66,6 +67,33 @@ namespace ToolBelt.Signal
                 break;
             }
             return q;
+        }
+
+        // Whether x·y/n is within less than half the gap to q's nearer neighbour of q, decided in doubles: x·y and n·q are each
+        // split exactly into a double and its error (Dekker), so their difference is known to a few parts in 2^52 of an ulp.
+        // Only a quotient near a midpoint, or outside the range where the splits are exact, goes on to the exact comparison
+        // (done every time, the bin axis took more than twice as long as the FFT it labels).
+        private static bool ProvablyNearest(double x, double y, long n, double q)
+        {
+            const double Lo = 3.054936363499605E-151, Hi = 3.273390607896142E+150; // 2^-500, 2^500
+            if (!(x >= Lo && x <= Hi && y >= Lo && y <= Hi && q >= Lo && q <= Hi && n < (1L << 53))) return false;
+            double m = n;
+            TwoProduct(x, y, out double p, out double pe);
+            TwoProduct(m, q, out double s, out double se);
+            double residual = (p - s) + (pe - se);                          // p − s is exact: q is within a few ulps of x·y/n
+            double gap = Math.Min(Next(q, 1) - q, q - Next(q, -1));
+            return Math.Abs(residual) < 0.5 * m * gap * (1 - 1.0 / (1L << 40));
+        }
+
+        // x·y = p + e exactly, for x·y and its halves well inside the normal range.
+        private static void TwoProduct(double x, double y, out double p, out double e)
+        {
+            const double Split = 134217729.0;                               // 2^27 + 1
+            p = x * y;
+            double t = Split * x, xh = t - (t - x), xl = x - xh;
+            t = Split * y;
+            double yh = t - (t - y), yl = y - yh;
+            e = ((xh * yh - p) + xh * yl + xl * yh) + xl * yl;
         }
 
         private static double Next(double q, int step) => BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(q) + step);
