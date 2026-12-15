@@ -153,7 +153,8 @@ namespace ToolBelt.Windows
 
         /// <summary>
         /// Decodes a CF_HDROP payload (a DROPFILES header, then NUL-separated paths ending in an empty one) to its paths.
-        /// Throws <see cref="InvalidOperationException"/> when the header points outside the block or a name runs off its end.
+        /// Throws <see cref="InvalidOperationException"/> when the header points outside the block, or the block ends before
+        /// the empty name that closes the list (inside a name or between two).
         /// </summary>
         public static string[] DecodeDropFiles(byte[] block)
         {
@@ -166,7 +167,8 @@ namespace ToolBelt.Windows
             if (start < 20 || start > block.Length) throw new InvalidOperationException("Clipboard file list has an invalid offset.");
             var files = new System.Collections.Generic.List<string>();
             int unit = wide ? 2 : 1, pos = (int)start;
-            while (pos < block.Length)
+            // Until the empty name: a block that ended between two names was returned as a complete (shorter) list.
+            while (true)
             {
                 int end = pos;
                 while (end + unit <= block.Length && (wide ? block[end] | block[end + 1] : block[end]) != 0) end += unit;

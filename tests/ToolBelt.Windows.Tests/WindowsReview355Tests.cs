@@ -25,8 +25,8 @@ namespace ToolBelt.Windows.Tests
                 byte[] cut = whole.Take(length).ToArray();
                 Check.Throws<InvalidOperationException>(() => ClipboardUtils.DecodeDropFiles(cut), $"length {length}");
             }
-            // Once the name's NUL is in, only the list's empty terminator is missing: both names are whole.
-            Same(new[] { "C:\\a.txt", "C:\\long-name.txt" }, ClipboardUtils.DecodeDropFiles(whole.Take(secondEnd + 2).ToArray()));
+            // Once the name's NUL is in, only the list's empty terminator is missing; since round 356 that is truncated too.
+            Check.Throws<InvalidOperationException>(() => ClipboardUtils.DecodeDropFiles(whole.Take(secondEnd + 2).ToArray()));
 
             // The ANSI form the same way.
             byte[] ansi = Block(Encoding.ASCII.GetBytes("C:\\a.txt\0C:\\b.txt\0\0"), wide: false);

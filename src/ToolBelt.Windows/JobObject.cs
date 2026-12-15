@@ -141,13 +141,18 @@ namespace ToolBelt.Windows
 
         /// <summary>
         /// Assigns a process by native handle (must have the required access rights). A zero or invalid handle throws
-        /// <see cref="ArgumentException"/>.
+        /// <see cref="ArgumentException"/>, as does -1 (INVALID_HANDLE_VALUE, which is also the current-process
+        /// pseudo-handle); to assign the calling process, pass <c>Process.GetCurrentProcess()</c>.
         /// </summary>
         public void AssignProcess(IntPtr processHandle)
         {
             ThrowIfDisposed();
             // A zero handle failed as a Win32Exception (invalid handle), as if the job had refused a process.
             if (processHandle == IntPtr.Zero) throw new ArgumentException("A process handle is required.", nameof(processHandle));
+            // -1 is what a failed handle-returning call gives back, and as the current-process pseudo-handle it succeeded:
+            // the caller joined its own kill-on-close job and was terminated when the job was disposed.
+            if (processHandle == new IntPtr(-1))
+                throw new ArgumentException("-1 is INVALID_HANDLE_VALUE (the current-process pseudo-handle), not a process handle.", nameof(processHandle));
             if (!AssignProcessToJobObject(_handle, processHandle))
             {
                 int err = Marshal.GetLastWin32Error();

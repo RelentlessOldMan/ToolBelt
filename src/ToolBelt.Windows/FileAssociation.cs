@@ -11,9 +11,10 @@ namespace ToolBelt.Windows
     /// Read-only — it reports the current association without changing it. A method returns null only when
     /// the shell yields no value; note that for <i>unregistered</i> extensions Windows commonly supplies a
     /// fallback (the "Open With" chooser for the executable) rather than failing, so a non-null result does not
-    /// by itself prove a real association. The extension may be given with or without a leading dot; trailing spaces and
-    /// dots are ignored, as Windows ignores them in file names (".txt " and "txt." are .txt), and one that is nothing
-    /// else (" ", ".", "..") throws <see cref="ArgumentException"/>.
+    /// by itself prove a real association. The extension may be given with or without a leading dot. It is read as the
+    /// extension of a file named "a" followed by it: trailing spaces and dots are ignored, as Windows ignores them in file
+    /// names (".txt " and "txt." are .txt), as are leading spaces and then leading dots (" .txt" and "..txt" are .txt, as
+    /// for a .txt and a..txt); one that is nothing else (" ", ".", "..") throws <see cref="ArgumentException"/>.
     /// </summary>
     public static class FileAssociation
     {
@@ -50,7 +51,8 @@ namespace ToolBelt.Windows
                 throw new ArgumentException("Extension must not contain path separators or other characters invalid in a file name.", nameof(extension));
             // ".txt " and ".txt." were answered as unknown types, though a file named a.txt. is a .txt file to Windows.
             string trimmed = extension.TrimEnd(' ', '.');
-            string name = trimmed.Length > 0 && trimmed[0] == '.' ? trimmed.Substring(1) : trimmed;
+            // "..txt" and " .txt" were answered as unknown types, though a..txt and "a .txt" are .txt files.
+            string name = trimmed.TrimStart(' ').TrimStart('.');
             if (name.Length == 0)
                 throw new ArgumentException("Extension must name a type: it is blank, or only dots.", nameof(extension));
             string assoc = "." + name;
