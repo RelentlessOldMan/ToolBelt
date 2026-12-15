@@ -25,8 +25,8 @@ namespace ToolBelt.Visualization
             // Each finite on its own, but Right or Bottom overflowed to ∞ (1e308 + 1e308) and every mapping with it.
             if (double.IsInfinity(left + width)) throw new ArgumentOutOfRangeException(nameof(width), width, "Left + Width must be finite.");
             if (double.IsInfinity(top + height)) throw new ArgumentOutOfRangeException(nameof(height), height, "Top + Height must be finite.");
-            CheckRange(xMin, xMax, logX, nameof(xMin));
-            CheckRange(yMin, yMax, logY, nameof(yMin));
+            CheckRange(xMin, xMax, logX, nameof(xMin), nameof(xMax));
+            CheckRange(yMin, yMax, logY, nameof(yMin), nameof(yMax));
             Left = left;
             Top = top;
             Width = width;
@@ -237,12 +237,17 @@ namespace ToolBelt.Visualization
             return negative ? -v : v;
         }
 
-        private static void CheckRange(double min, double max, bool log, string name)
+        // Names the limit at fault: a NaN or infinite max, or a max ≤ 0 on a log axis, was reported as the min.
+        private static void CheckRange(double min, double max, bool log, string minName, string maxName)
         {
-            if (double.IsNaN(min) || double.IsNaN(max) || double.IsInfinity(min) || double.IsInfinity(max))
-                throw new ArgumentOutOfRangeException(name, "Data range must be finite.");
-            if (log && (!(min > 0) || !(max > 0)))
-                throw new ArgumentOutOfRangeException(name, "A logarithmic range must be strictly positive.");
+            if (double.IsNaN(min) || double.IsInfinity(min))
+                throw new ArgumentOutOfRangeException(minName, "Data range must be finite.");
+            if (double.IsNaN(max) || double.IsInfinity(max))
+                throw new ArgumentOutOfRangeException(maxName, "Data range must be finite.");
+            if (log && !(min > 0))
+                throw new ArgumentOutOfRangeException(minName, "A logarithmic range must be strictly positive.");
+            if (log && !(max > 0))
+                throw new ArgumentOutOfRangeException(maxName, "A logarithmic range must be strictly positive.");
         }
     }
 }

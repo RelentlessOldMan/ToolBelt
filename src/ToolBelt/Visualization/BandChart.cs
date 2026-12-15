@@ -72,8 +72,10 @@ namespace ToolBelt.Visualization
             }
             OpenPastLimit(ref minV, ref maxV, options.Min.HasValue, options.Max.HasValue);
             double range = maxV - minV;
-            double MapX(int i) => n > 1 ? left + (double)i / (n - 1) * (right - left) : (left + right) / 2;
-            double MapY(double v) => range > 0 ? bottom - Fraction(v, minV, maxV) * (bottom - top) : (top + bottom) / 2;
+            // A flat axis centres in floating point, rounded half away from zero below as every other point is: (left +
+            // right) / 2 in ints truncated a 12..87 plot's centre 49.5 to 49, a pixel off LinePlot's and ErrorBarChart's.
+            double MapX(int i) => n > 1 ? left + (double)i / (n - 1) * (right - left) : (left + right) / 2.0;
+            double MapY(double v) => range > 0 ? bottom - Fraction(v, minV, maxV) * (bottom - top) : (top + bottom) / 2.0;
 
             // Fill a vertical span at every pixel column, clipped to the plot area (values outside an explicit Min/Max
             // threw from SetPixel), with the curves interpolated between neighbouring samples: one column per sample

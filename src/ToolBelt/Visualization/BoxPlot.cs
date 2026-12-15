@@ -254,7 +254,9 @@ namespace ToolBelt.Visualization
             double MapY(double v)
             {
                 bool halved = halve || double.IsInfinity(v - minV);
-                if (!halved && !(range > 0)) return (top + bottom) / 2;
+                // In floating point, rounded half away from zero where it is drawn: in ints a 12..87 plot's centre 49.5
+                // was truncated to row 49, a pixel above where LinePlot and ErrorBarChart put a flat value.
+                if (!halved && !(range > 0)) return (top + bottom) / 2.0;
                 double t = halved ? (0.5 * v - 0.5 * minV) / (0.5 * maxV - 0.5 * minV) : (v - minV) / range;
                 return bottom - Math.Max(-1e6, Math.Min(1e6, t)) * plotHeight;
             }
@@ -269,7 +271,9 @@ namespace ToolBelt.Visualization
             for (int i = 0; i < stats.Length; i++)
             {
                 var s = stats[i];
-                int cx = left + (int)Math.Round((i + 0.5) * slot);
+                // Halves away from zero, as the rows are: to even, a 73-px plot's centre 36.5 went to 36, a column left of
+                // LinePlot's centre.
+                int cx = left + (int)Math.Round((i + 0.5) * slot, MidpointRounding.AwayFromZero);
                 double q1y = MapY(s.Q1), q3y = MapY(s.Q3), medY = MapY(s.Median);
                 double loY = MapY(s.LowerWhisker), hiY = MapY(s.UpperWhisker);
 

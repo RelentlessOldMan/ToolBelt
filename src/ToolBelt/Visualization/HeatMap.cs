@@ -79,7 +79,8 @@ namespace ToolBelt.Visualization
                         // Through the stop range: Min and Max went to positions 0 and 1, so a map with stops at
                         // −1 … 1 showed only its upper half.
                         : double.IsInfinity(v) ? colormap.MapFraction(v > 0 ? 1 : 0) // ±∞ takes the end colour
-                        : colormap.MapFraction(Fraction(v));
+                        // The exact ratio: (v − min) / (max − min) as a double put some halves on the wrong side.
+                        : max > min ? colormap.MapBetween(v, min, max) : colormap.MapFraction(Fraction(v));
                     image.DrawRectangle(c * cell, r * cell, cell, cell, color, filled: true);
                 }
             return image;

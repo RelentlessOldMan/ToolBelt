@@ -212,6 +212,8 @@ namespace ToolBelt.Visualization
             // Hexagons, clipped geometrically to the plot area (no clipPath ids, so many charts can share a page). Cells
             // straddling an edge are drawn partially — dropping them would hide data at the extremes of the range.
             sb.Append("<g stroke=\"none\">\n");
+            // A linear count scale takes the exact ratio: (count − 1) / (max − 1) as a double put some halves on the wrong side.
+            Rgba Fill(int count, double t) => o.LogScale || maxCount == 1 ? o.Colormap.MapFraction(t) : o.Colormap.MapBetween(count - 1, 0, maxCount - 1);
             foreach (var c in cells)
             {
                 double t = o.LogScale ? Math.Log(c.Count) / Math.Max(Math.Log(maxCount), 1e-12) : (maxCount == 1 ? 1 : (c.Count - 1) / (double)(maxCount - 1));
@@ -224,7 +226,7 @@ namespace ToolBelt.Visualization
                 }
                 var clipped = ClipToRect(hex, frame.Left, frame.Top, frame.Right, frame.Bottom);
                 if (clipped.Count < 3) continue;
-                sb.Append("<path d=\"").Append(PathBuilder.FromPoints(clipped, closed: true)).Append("\" ").Append(SvgUtils.FillAttributes(o.Colormap.MapFraction(t)))
+                sb.Append("<path d=\"").Append(PathBuilder.FromPoints(clipped, closed: true)).Append("\" ").Append(SvgUtils.FillAttributes(Fill(c.Count, t)))
                   .Append("><title>").Append(c.Count.ToString(CultureInfo.InvariantCulture)).Append("</title></path>\n");
             }
             sb.Append("</g>\n");

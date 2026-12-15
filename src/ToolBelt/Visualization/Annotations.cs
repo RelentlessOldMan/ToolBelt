@@ -333,10 +333,12 @@ namespace ToolBelt.Visualization
             return true;
         }
 
-        // Squeezed to maxWidth when its estimate is wider (no limit when maxWidth ≤ 0: no room at all to fit it to).
+        // Squeezed to maxWidth when its estimate is wider, and to 1 px when there is no room at all: FitWidth reads a room
+        // of 0 or less as no limit, so an arrow's tail on the plot's edge or a line's label on a plot 6 px wide ran the
+        // whole label off the chart.
         private static void Text(StringBuilder sb, double x, double y, string text, Rgba color, string anchor, double fontSize, double maxWidth)
             => sb.Append("<text x=\"").Append(SvgUtils.Number(x)).Append("\" y=\"").Append(SvgUtils.Number(y))
-                 .Append("\" text-anchor=\"").Append(anchor).Append('"').Append(SvgUtils.FitWidth(text, fontSize, maxWidth))
+                 .Append("\" text-anchor=\"").Append(anchor).Append('"').Append(SvgUtils.FitWidth(text, fontSize, Math.Max(1, maxWidth)))
                  .Append(' ').Append(SvgUtils.FillAttributes(color)).Append('>')
                  .Append(SvgUtils.EscapeText(text)).Append("</text>\n");
 

@@ -38,8 +38,31 @@ namespace ToolBelt.Visualization
         /// <summary>
         /// Maps a fraction of the stop range to a color: 0 is the first stop and 1 the last, whatever their positions
         /// (clamped; NaN takes the first). For the presets, whose stops span [0, 1], it is the same as <see cref="Map"/>.
+        /// Each channel is the exact interpolation at <paramref name="fraction"/>, rounded half away from zero.
         /// </summary>
-        public Rgba MapFraction(double fraction)
+        public Rgba MapFraction(double fraction) => MapExact(fraction, new Ratio(fraction, 0, 1));
+
+        /// <summary>
+        /// Maps <paramref name="value"/> to the color at its fraction (value − min) / (max − min) of the stop range, as
+        /// <see cref="MapFraction"/> does, but with each channel rounded on the exact fraction: as a double, 1/510 is a
+        /// hair off, so 1 on a 0 … 510 grayscale gave 0 where the exact 127.5/255 of 255 rounds to 1. Clamped; NaN takes the
+        /// first stop and ±∞ the end colors. <paramref name="min"/> and <paramref name="max"/> must be finite, with min
+        /// below max.
+        /// </summary>
+        public Rgba MapBetween(double value, double min, double max)
+        {
+            if (double.IsNaN(min) || double.IsInfinity(min)) throw new ArgumentOutOfRangeException(nameof(min), min, "Min must be finite.");
+            if (double.IsNaN(max) || double.IsInfinity(max)) throw new ArgumentOutOfRangeException(nameof(max), max, "Max must be finite.");
+            if (!(max > min)) throw new ArgumentException("Max must be above min.", nameof(max));
+            if (double.IsNaN(value) || value <= min) return _stops[0].Color;
+            if (value >= max) return _stops[_stops.Length - 1].Color;
+            double span = max - min; // halved past the double range (±1e308)
+            double fraction = double.IsInfinity(span) ? (value / 2 - min / 2) / (max / 2 - min / 2) : (value - min) / span;
+            return MapExact(fraction, new Ratio(value, min, max));
+        }
+
+        // The segment is found on the double fraction; the channels are rounded on the exact one.
+        private Rgba MapExact(double fraction, Ratio exact)
         {
             double s = StartPosition, e = EndPosition;
             // The stops' own colors: with every stop at one position, Map(e) gave the first stop's color for 1.
@@ -55,7 +78,8 @@ namespace ToolBelt.Visualization
                 double p = _stops[i].Position;
                 double f = i == _stops.Length - 1 ? 1
                     : double.IsInfinity(span) ? (p / 2 - s / 2) / (e / 2 - s / 2) : (p - s) / span;
-                if (fraction <= f) return Lerp(_stops[i - 1].Color, _stops[i].Color, (fraction - prev) / (f - prev));
+                if (fraction <= f)
+                    return Lerp(_stops[i - 1], _stops[i], (fraction - prev) / (f - prev), exact, s, e);
                 prev = f;
             }
             return _stops[_stops.Length - 1].Color;
@@ -65,8 +89,9 @@ namespace ToolBelt.Visualization
         public Rgba Map(double t)
         {
             if (double.IsNaN(t)) t = _stops[0].Position;
-            if (t <= _stops[0].Position) return _stops[0].Color;
-            if (t >= _stops[_stops.Length - 1].Position) return _stops[_stops.Length - 1].Color;
+            double s = StartPosition, e = EndPosition;
+            if (t <= s) return _stops[0].Color;
+            if (t >= e) return _stops[_stops.Length - 1].Color;
 
             for (int i = 1; i < _stops.Length; i++)
             {
@@ -78,38 +103,68 @@ namespace ToolBelt.Visualization
                     double f = double.IsInfinity(span) // stops ±1e308 apart: ∞/∞ was NaN, a transparent black
                         ? (t / 2 - a.Position / 2) / (b.Position / 2 - a.Position / 2)
                         : (t - a.Position) / span;
-                    return Lerp(a.Color, b.Color, f);
+                    return Lerp(a, b, f, new Ratio(t, s, e), s, e);
                 }
             }
             return _stops[_stops.Length - 1].Color;
         }
 
-        private static Rgba Lerp(Rgba a, Rgba b, double f)
-            => new Rgba(Channel(a.R, b.R, f), Channel(a.G, b.G, f), Channel(a.B, b.B, f), Channel(a.A, b.A, f));
-
-        private static byte Channel(byte a, byte b, double f)
+        private static Rgba Lerp((double Position, Rgba Color) a, (double Position, Rgba Color) b, double g, Ratio exact, double s, double e)
         {
-            // Halves up, as the chart layers round: to even, the midpoint of 0..1 gave 0 and of 1..2 gave 2.
-            double t = a + (b - a) * f;
-            int v = (int)Math.Round(t, MidpointRounding.AwayFromZero);
-            // The product and sum round before Math.Round does: 0 + 255·0.00196078431372549 came to exactly 0.5 and gave
-            // 1, though the exact value is under a half. Rounding is monotone and half − a is exact, so the sum can land on
-            // a half but never cross one: only then is the side settled exactly, on f's binary expansion.
-            double half = Math.Floor(t) + 0.5;
-            if (t == half)
+            Rgba ca = a.Color, cb = b.Color;
+            double p0 = a.Position, p1 = b.Position;
+            return new Rgba(exact.Channel(ca.R, cb.R, g, s, e, p0, p1), exact.Channel(ca.G, cb.G, g, s, e, p0, p1),
+                exact.Channel(ca.B, cb.B, g, s, e, p0, p1), exact.Channel(ca.A, cb.A, g, s, e, p0, p1));
+        }
+
+        // The exact fraction (v − mn) / (mx − mn) of the stop range s … e that a color is for: MapFraction's is the
+        // fraction itself, Map's (t − s) / (e − s), MapBetween's the data's. Channels round half away from zero, as the
+        // chart layers round. A channel the doubles put within 1e-9 of a half (their error is about 1e-13) is settled on
+        // the sign of the exact a + (b − a)·g − half, where g, the fraction's place in the segment p0 … p1, is
+        // ((v − mn)(e − s)/(mx − mn) − (p0 − s))/(p1 − p0); cleared of its positive denominators,
+        // (a − half)(p1 − p0)(mx − mn) + (b − a)((v − mn)(e − s) − (p0 − s)(mx − mn)). Before, only a sum that landed on a
+        // half was settled, and on g as a double: 0.000815… in Hot's first segment (3/8 wide) gave red 1 where the exact
+        // 0.4999… gives 0.
+        private readonly struct Ratio
+        {
+            private readonly double _v, _mn, _mx;
+            public Ratio(double v, double mn, double mx) { _v = v; _mn = mn; _mx = mx; }
+
+            public byte Channel(byte a, byte b, double g, double s, double e, double p0, double p1)
             {
-                long bits = BitConverter.DoubleToInt64Bits(f);
-                int biased = (int)((bits >> 52) & 0x7FF), e = Math.Max(1, biased) - 1075;
-                var m = new BigInteger((bits & 0xFFFFFFFFFFFFFL) | (biased == 0 ? 0 : 1L << 52));
-                if (bits < 0) m = -m;
-                // 2·(a + (b − a)·m·2^e) − 2·half, scaled by 2^−e (e < 0 for any |f| below 2^52).
-                BigInteger diff = e < 0
-                    ? (new BigInteger(2 * a) - new BigInteger(2 * half) << -e) + 2 * (b - a) * m
-                    : new BigInteger(2 * a) - new BigInteger(2 * half) + (2 * (b - a) * m << e);
-                int s = diff.Sign == 0 ? (half > 0 ? 1 : -1) : diff.Sign; // an exact half goes away from zero
-                v = (int)(s > 0 ? half + 0.5 : half - 0.5);
+                double t = a + (b - a) * g, half = Math.Floor(t) + 0.5;
+                int v;
+                if (Math.Abs(t - half) <= 1e-9 && p1 > p0)
+                {
+                    Dy d = Dy.Of(_mx).Sub(Dy.Of(_mn));
+                    Dy diff = Dy.Of(a).Sub(Dy.Of(half)).Mul(Dy.Of(p1).Sub(Dy.Of(p0))).Mul(d)
+                        .Add(Dy.Of(b - a).Mul(Dy.Of(_v).Sub(Dy.Of(_mn)).Mul(Dy.Of(e).Sub(Dy.Of(s))).Sub(Dy.Of(p0).Sub(Dy.Of(s)).Mul(d))));
+                    int sign = diff.M.Sign == 0 ? (half > 0 ? 1 : -1) : diff.M.Sign; // an exact half goes away from zero
+                    v = (int)(sign > 0 ? half + 0.5 : half - 0.5);
+                }
+                else v = (int)Math.Round(t, MidpointRounding.AwayFromZero);
+                return (byte)(v < 0 ? 0 : v > 255 ? 255 : v);
             }
-            return (byte)(v < 0 ? 0 : v > 255 ? 255 : v);
+        }
+
+        // A double as the exact M·2^E, with exact sums and products.
+        private readonly struct Dy
+        {
+            public readonly BigInteger M;
+            public readonly int E;
+            private Dy(BigInteger m, int e) { M = m; E = e; }
+
+            public static Dy Of(double x)
+            {
+                long bits = BitConverter.DoubleToInt64Bits(x);
+                int biased = (int)((bits >> 52) & 0x7FF);
+                var m = new BigInteger((bits & 0xFFFFFFFFFFFFFL) | (biased == 0 ? 0 : 1L << 52));
+                return new Dy(bits < 0 ? -m : m, Math.Max(1, biased) - 1075);
+            }
+
+            public Dy Mul(Dy o) => new Dy(M * o.M, E + o.E);
+            public Dy Sub(Dy o) => Add(new Dy(-o.M, o.E));
+            public Dy Add(Dy o) => E >= o.E ? new Dy((M << (E - o.E)) + o.M, o.E) : new Dy(M + (o.M << (o.E - E)), E);
         }
 
         public static readonly Colormap Grayscale = new Colormap(

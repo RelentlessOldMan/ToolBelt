@@ -546,7 +546,7 @@ src/
       HexBin.cs             exact hexagonal binning in pixel space + SVG (log colour, count scale, edge cells clipped)
       ScatterMatrix.cs      pairs plot: histograms on the diagonal, group colours + legend, Pearson r per panel (equal lengths)
       TimingDiagram.cs      logic-analyser view: digital lanes, labelled buses, unknown hatching, cursors, SI time axis (labels keep four digits, exponent form below 1 ps or from 1e15 s; an explicit window needs Start < End; a period or sample interval must be resolvable at its start time)
-      Colormap.cs           value->color (Grayscale/Hot/Cool/Viridis + custom stops; MapFraction spans any stop range; 0 and 1 are the first and last stops)
+      Colormap.cs           value->color (Grayscale/Hot/Cool/Viridis + custom stops; MapFraction spans any stop range; 0 and 1 are the first and last stops; MapBetween(value, min, max) rounds each channel on the exact data ratio)
       Colorbar.cs           render a colormap as a gradient legend strip (vertical/horizontal)
       HeatMap.cs            render a 2-D grid via a colormap (cell size, range, NaN color)
       Histogram.cs          bin 1-D data (exposed; decimal edges exact, rounded once) and render the counts as bars (at most one bin per pixel column; explicit min = max counts only that value)
@@ -1227,6 +1227,7 @@ tests/
       ChartsReview344Tests.cs (twenty-fourth pass: panel errors name "panels", huge font sizes, r labels at exact midpoints, log-axis annotation ranges, bars on 0)
       ChartsReview345Tests.cs (twenty-fifth pass: panels line up past the tick caps, flat-data scale label, undrawable log callouts, axis titles squeezed, huge margins)
       ChartsReview346Tests.cs (twenty-sixth pass: ScatterMatrix names fitted, BoxPlot equal values, half-drawable arrows, flat-axis centre)
+      ChartsReview347Tests.cs (twenty-seventh pass: labels squeezed with no room, exact colormap channels, PlotFrame ParamName, flat centres)
       DocsVizReviewRegressionTests.cs  (2026-10-05 review regressions: Documents and Visualization)
     Resilience/
       RetryTests.cs

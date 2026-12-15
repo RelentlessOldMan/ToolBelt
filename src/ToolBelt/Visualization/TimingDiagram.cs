@@ -314,11 +314,15 @@ namespace ToolBelt.Visualization
                 sb.Append("<line x1=\"").Append(SvgUtils.Number(x)).Append("\" y1=\"").Append(SvgUtils.Number(top - 6)).Append("\" x2=\"").Append(SvgUtils.Number(x))
                   .Append("\" y2=\"").Append(SvgUtils.Number(axisY)).Append("\" stroke=\"").Append(SvgUtils.Color(m.Color)).Append("\" stroke-dasharray=\"4 3\"/>\n")
                   .Append("<text x=\"");
-                // A label near the right edge ran past the canvas: it ends at the cursor instead when that fits.
+                // A label near the right edge ran past the canvas: it ends at the cursor instead when that fits. Wider than
+                // both sides, it is squeezed into the roomier one: it was never fitted, and ran up to 200 px off the canvas.
                 double lw = SvgUtils.EstimateTextWidth(m.Label, 11);
-                bool flip = x + 3 + lw > o.Width - 2 && x - 3 - lw >= 2;
+                double roomRight = o.Width - 2 - (x + 3), roomLeft = x - 3 - 2;
+                bool flip = lw > roomRight && (lw <= roomLeft || roomLeft > roomRight);
                 sb.Append(SvgUtils.Number(flip ? x - 3 : x + 3)).Append("\" y=\"").Append(SvgUtils.Number(top - 8)).Append("\" fill=\"")
-                  .Append(SvgUtils.Color(m.Color)).Append(flip ? "\" text-anchor=\"end\">" : "\">").Append(SvgUtils.EscapeText(m.Label)).Append("</text>\n");
+                  .Append(SvgUtils.Color(m.Color)).Append(flip ? "\" text-anchor=\"end\"" : "\"")
+                  .Append(SvgUtils.FitWidth(m.Label, 11, Math.Max(1, flip ? roomLeft : roomRight))).Append('>')
+                  .Append(SvgUtils.EscapeText(m.Label)).Append("</text>\n");
             }
             sb.Append("</svg>\n");
             return sb.ToString();
