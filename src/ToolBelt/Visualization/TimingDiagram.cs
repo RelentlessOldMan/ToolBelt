@@ -283,14 +283,23 @@ namespace ToolBelt.Visualization
 
             // A label that would run past the canvas ends (or starts) at its tick instead of centring on it: the right
             // margin is 16 px, so the last label at t1 was clipped once wider than about 32 px.
-            string Anchor(double x, double lw) => x + lw / 2 > o.Width - 2 ? "end" : x - lw / 2 < 2 ? "start" : "middle";
-
-            (string Anchor, double Start, double End) Span(double v, string label)
+            // A label too wide for that side is squeezed into the roomier side: a custom FormatTime's 300-character label
+            // ended at the first tick and ran 3,000 px off the left of the canvas.
+            (string Anchor, double Width) Place(double x, double lw)
             {
-                double x = X(v), lw = SvgUtils.EstimateTextWidth(label, 11);
-                string anchor = Anchor(x, lw);
+                double roomLeft = Math.Max(1, x - 2), roomRight = Math.Max(1, o.Width - 2 - x);
+                string anchor = x + lw / 2 > o.Width - 2 ? "end" : x - lw / 2 < 2 ? "start" : "middle";
+                if (anchor == "end" && lw > roomLeft || anchor == "start" && lw > roomRight)
+                    return roomLeft > roomRight ? ("end", Math.Min(lw, roomLeft)) : ("start", Math.Min(lw, roomRight));
+                return (anchor, lw);
+            }
+
+            (string Anchor, double Start, double End, double Width) Span(double v, string label)
+            {
+                double x = X(v);
+                var (anchor, lw) = Place(x, SvgUtils.EstimateTextWidth(label, 11));
                 double start = anchor == "end" ? x - lw : anchor == "start" ? x : x - lw / 2;
-                return (anchor, start, start + lw);
+                return (anchor, start, start + lw, lw);
             }
 
             // Labels 4 px apart at least: the 90 px a tick was given is narrower than epoch-second labels ("4175100000 s"
@@ -317,6 +326,17 @@ namespace ToolBelt.Visualization
                 ticks = AxisTicks.Linear(t0, t1, maxTicks: maxTicks, loose: false);
                 tickLabels = Labels(ticks);
             }
+            // A 1-2-5 step under a small cap can leave one tick: [0.004, 0.0942] on 327 px took 3, so a step of 50 ms, where
+            // 20 ms gives four labels that fit. Then the next step down is taken if its labels fit. (A step changes at most
+            // 2.5-fold, so the count passes 1 within a few times the cap.)
+            for (int m = maxTicks + 1; ticks.Count < 2 && m <= Math.Min(10000, 4 * maxTicks + 8); m++)
+            {
+                TickSet denser = AxisTicks.Linear(t0, t1, maxTicks: m, loose: false);
+                if (denser.Count < 2) continue;
+                List<string> denserLabels = Labels(denser);
+                if (!Collide(denser, denserLabels)) { ticks = denser; tickLabels = denserLabels; }
+                break;
+            }
             sb.Append("<g stroke=\"#eeeeee\">\n");
             foreach (double v in ticks.Values)
                 sb.Append("<line x1=\"").Append(SvgUtils.Number(X(v))).Append("\" y1=\"").Append(SvgUtils.Number(top - 4)).Append("\" x2=\"").Append(SvgUtils.Number(X(v)))
@@ -335,7 +355,8 @@ namespace ToolBelt.Visualization
                 if (span.Start < drawnEnd + 4) continue;
                 drawnEnd = span.End;
                 sb.Append("<text x=\"").Append(SvgUtils.Number(X(v))).Append("\" y=\"")
-                  .Append(SvgUtils.Number(axisY + 16)).Append("\" text-anchor=\"").Append(span.Anchor).Append("\">").Append(SvgUtils.EscapeText(tickLabels[ti])).Append("</text>\n");
+                  .Append(SvgUtils.Number(axisY + 16)).Append("\" text-anchor=\"").Append(span.Anchor).Append('"')
+                  .Append(SvgUtils.FitWidth(tickLabels[ti], 11, span.Width)).Append('>').Append(SvgUtils.EscapeText(tickLabels[ti])).Append("</text>\n");
             }
 
             for (int s = 0; s < signals.Count; s++)

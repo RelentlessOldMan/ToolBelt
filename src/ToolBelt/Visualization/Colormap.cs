@@ -61,14 +61,17 @@ namespace ToolBelt.Visualization
             return MapExact(fraction, new Ratio(value, min, max));
         }
 
-        // The segment is found on the double fraction; the channels are rounded on the exact one.
+        // The segment is found on the double fraction, and on the exact one where the double is within its error of a stop;
+        // the channels are rounded on the exact one.
         private Rgba MapExact(double fraction, Ratio exact)
         {
             double s = StartPosition, e = EndPosition;
             // The stops' own colors: with every stop at one position, Map(e) gave the first stop's color for 1.
-            if (!(fraction > 0)) return _stops[0].Color;
-            if (fraction >= 1) return _stops[_stops.Length - 1].Color;
-            if (s == e) return Map(s);
+            if (s == e) return !(fraction > 0) ? _stops[0].Color : fraction >= 1 ? _stops[_stops.Length - 1].Color : Map(s);
+            // A fraction that underflowed to 0 or rounded up to 1 is still inside: past a hard edge at either end it takes
+            // the inner color.
+            if (!(fraction > 0)) { if (exact.Compare(s, s, e) <= 0) return _stops[0].Color; fraction = double.Epsilon; }
+            if (fraction >= 1) { if (exact.Compare(e, s, e) >= 0) return _stops[_stops.Length - 1].Color; fraction = 1 - 1.0 / (1L << 53); }
             // In fraction space, the stops moved to [0, 1]: through s + fraction·span the fraction took the positions'
             // resolution, so stops at 1e16 and 1e16 + 16 gave 9 colours for 1001 fractions, and on a ±MaxValue span a
             // midpoint came out a hair low and rounded the wrong way.
@@ -80,7 +83,9 @@ namespace ToolBelt.Visualization
                     : double.IsInfinity(span) ? (p / 2 - s / 2) / (e / 2 - s / 2) : (p - s) / span;
                 // fraction, f and prev are each a few ulps of 1 off, and g magnifies that by 1 / (f − prev): in a 1e-7 wide
                 // segment a channel 3e-9 above a half came out 2.5e-7 below it and rounded down.
-                if (fraction <= f)
+                // Within its error of the stop, the side is the exact fraction's: 27.750000000000004 on -30 … 54 is a hair past
+                // a hard edge at 0.6875, but the double fraction is 0.6875 and took the color before it.
+                if (Math.Abs(fraction - f) <= 1e-14 && i < _stops.Length - 1 ? exact.Compare(p, s, e) <= 0 : fraction <= f)
                     return Lerp(_stops[i - 1], _stops[i], (fraction - prev) / (f - prev), 1e-14 / (f - prev), exact, s, e);
                 prev = f;
             }
@@ -131,6 +136,13 @@ namespace ToolBelt.Visualization
         {
             private readonly double _v, _mn, _mx;
             public Ratio(double v, double mn, double mx) { _v = v; _mn = mn; _mx = mx; }
+
+            // The sign of the exact fraction's position s + (v − mn)(e − s)/(mx − mn) less p.
+            public int Compare(double p, double s, double e)
+            {
+                Dy diff = Dy.Of(_v).Sub(Dy.Of(_mn)).Mul(Dy.Of(e).Sub(Dy.Of(s))).Sub(Dy.Of(p).Sub(Dy.Of(s)).Mul(Dy.Of(_mx).Sub(Dy.Of(_mn))));
+                return diff.M.Sign;
+            }
 
             public byte Channel(byte a, byte b, double g, double gError, double s, double e, double p0, double p1)
             {
