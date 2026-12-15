@@ -71,8 +71,10 @@ namespace ToolBelt.Visualization
             double logRaw = double.IsInfinity(raw) ? Math.Log10(max / 2 - min / 2) + Math.Log10(2.0 / (maxTicks - 1)) : Math.Log10(raw);
             // A tight axis counts only the ticks inside the range, so a step below span / (maxTicks − 1) can fit: starting
             // at that magnitude, Linear(0.03, 0.13, 2, false) took step 0.1 (one tick) over 0.05 (0.05 and 0.1). A decade
-            // lower reaches span / (maxTicks + 1), below which no step fits.
-            int exponent0 = (int)Math.Floor(logRaw) - (loose ? 0 : 1);
+            // lower reaches span / (maxTicks + 1), below which no step fits. A loose axis starts there too: at two ticks a
+            // step below the span can already reach the largest magnitude, so Linear(−0.5, 0.5, 2) started at 1 and gave
+            // −1, 0, 1 where 0.5 gives −0.5, 0, 0.5 (as ±0.49 did).
+            int exponent0 = (int)Math.Floor(logRaw) - 1;
             double step = 0;
             int digit = 1, exponent = exponent0;
             // Walk 1, 2, 5, 10, 20, 50 … × magnitude until the ticks fit. Once the step reaches the largest magnitude

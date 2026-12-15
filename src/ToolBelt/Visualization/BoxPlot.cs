@@ -110,7 +110,10 @@ namespace ToolBelt.Visualization
                 bool outlier;
                 if (i > 0 && v == sorted[i - 1]) outlier = lastOutlier;
                 else if (exact && double.IsInfinity(v)) outlier = true;          // the exact fences are finite
-                else if (exact && !(Math.Abs(v - lowerFence) > margin && Math.Abs(v - upperFence) > margin))
+                // An overflowed k·IQR is compared exactly too: its fences are ±∞ where the exact ones can be finite (IQR
+                // 1.2e308 at k = 1.5 kept 1.78e308, past the exact 1.70e308, inside). A finite reach can overflow only a
+                // fence whose exact value is past double.MaxValue, which no finite value crosses.
+                else if (exact && !(Math.Abs(v - lowerFence) > margin && Math.Abs(v - upperFence) > margin && !double.IsInfinity(reach)))
                 {
                     BigInteger vx = Exact(v) * Unit * 4;
                     outlier = vx < lowX || vx > highX;
