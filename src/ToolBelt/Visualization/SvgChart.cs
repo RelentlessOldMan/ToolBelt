@@ -244,7 +244,7 @@ namespace ToolBelt.Visualization
             bottom = Math.Max(bottom, o.MinMarginBottom);
             double pw = o.Width - left - right, ph = o.Height - top - bottom;
             if (pw < 20 || ph < 20)
-                throw new ArgumentException("The chart is too small for its labels; increase Width/Height or reduce FontSize.", "options");
+                throw new ArgumentException(TooSmallMessage, "options");
 
             var frame = new PlotFrame(left, top, pw, ph, xMin, xMax, yMin, yMax, o.XAxis == AxisKind.Log, o.YAxis == AxisKind.Log);
             return new ChartLayout
@@ -301,6 +301,9 @@ namespace ToolBelt.Visualization
         }
 
         internal static bool KnownAxis(AxisKind k) => k >= AxisKind.Linear && k <= AxisKind.Time;
+
+        // MultiPanel sets each panel's size from its own options, so it tells this failure apart and names those.
+        internal const string TooSmallMessage = "The chart is too small for its labels; increase Width/Height or reduce FontSize.";
 
         private static bool Finite(double? v) => v is not double d || !double.IsNaN(d) && !double.IsInfinity(d);
 

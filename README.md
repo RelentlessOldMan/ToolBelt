@@ -1228,6 +1228,7 @@ tests/
       ChartsReview345Tests.cs (twenty-fifth pass: panels line up past the tick caps, flat-data scale label, undrawable log callouts, axis titles squeezed, huge margins)
       ChartsReview346Tests.cs (twenty-sixth pass: ScatterMatrix names fitted, BoxPlot equal values, half-drawable arrows, flat-axis centre)
       ChartsReview347Tests.cs (twenty-seventh pass: labels squeezed with no room, exact colormap channels, PlotFrame ParamName, flat centres)
+      ChartsReview348Tests.cs (twenty-eighth pass: exact box centres, narrow colormap segments, TimingDiagram tick thinning, MultiPanel too-small message)
       DocsVizReviewRegressionTests.cs  (2026-10-05 review regressions: Documents and Visualization)
     Resilience/
       RetryTests.cs

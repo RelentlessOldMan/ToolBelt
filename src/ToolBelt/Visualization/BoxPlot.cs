@@ -272,8 +272,9 @@ namespace ToolBelt.Visualization
             {
                 var s = stats[i];
                 // Halves away from zero, as the rows are: to even, a 73-px plot's centre 36.5 went to 36, a column left of
-                // LinePlot's centre.
-                int cx = left + (int)Math.Round((i + 0.5) * slot, MidpointRounding.AwayFromZero);
+                // LinePlot's centre. In integers, the exact (2i + 1)·plotWidth / 2n: as a double, 3.5 · (61 / 7) came to a
+                // hair under 30.5 and rounded down.
+                int cx = left + (int)(((2L * i + 1) * plotWidth + datasets.Count) / (2L * datasets.Count));
                 double q1y = MapY(s.Q1), q3y = MapY(s.Q3), medY = MapY(s.Median);
                 double loY = MapY(s.LowerWhisker), hiY = MapY(s.UpperWhisker);
 

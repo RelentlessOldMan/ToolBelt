@@ -245,38 +245,77 @@ namespace ToolBelt.Visualization
                 sb.Append("<text x=\"").Append(SvgUtils.Number(left)).Append("\" y=\"22\" font-size=\"14\" font-weight=\"bold\"")
                   .Append(SvgUtils.FitWidth(o.Title, 14, o.Width - left - 4, bold: true)).Append('>').Append(SvgUtils.EscapeText(o.Title)).Append("</text>\n"); // a long title ran off the right
 
-            // Capped at AxisTicks' 10,000: a Width past about 900,000 failed naming "maxTicks".
-            TickSet ticks = AxisTicks.Linear(t0, t1, maxTicks: Math.Min(10000, Math.Max(2, (int)(plotW / 90))), loose: false);
-            var tickLabels = ticks.Values.Select(v => fmt(v) ?? "").ToList(); // a null label failed as "text"
-            if (o.FormatTime is null)
+            List<string> Labels(TickSet ticks)
             {
-                // Far from zero (e.g. epoch timestamps) neighbouring ticks rounded to the same label; then label the
-                // first tick in full and the rest as offsets from it.
-                bool clash = false;
-                for (int i = 1; i < tickLabels.Count; i++) clash |= tickLabels[i] == tickLabels[i - 1];
-                if (clash)
+                var tickLabels = ticks.Values.Select(v => fmt(v) ?? "").ToList(); // a null label failed as "text"
+                if (o.FormatTime is null)
                 {
-                    for (int i = 1; i < tickLabels.Count; i++)
-                        tickLabels[i] = "+" + FormatSeconds(ticks.Values[i] - ticks.Values[0]);
-                    // The offsets round to three decimals too: a window two ulps wide read "+0.002 ps" twice beside
-                    // "+4.441e-16 s". Then they are the exact differences of the ticks' decimals (their labels), in seconds:
-                    // ticks an ulp or two apart are not whole steps apart as doubles.
-                    bool still = false;
-                    for (int i = 2; i < tickLabels.Count; i++) still |= tickLabels[i] == tickLabels[i - 1];
-                    // Exact, not decimal: its 28 places rounded labels near 1e-17 that differ near 1e-31 together, and every
-                    // offset read "+0 s".
-                    if (still)
+                    // Far from zero (e.g. epoch timestamps) neighbouring ticks rounded to the same label; then label the
+                    // first tick in full and the rest as offsets from it.
+                    bool clash = false;
+                    for (int i = 1; i < tickLabels.Count; i++) clash |= tickLabels[i] == tickLabels[i - 1];
+                    if (clash)
                     {
-                        bool parsed = TryExact(ticks.Labels[0], out BigInteger mFirst, out int eFirst);
                         for (int i = 1; i < tickLabels.Count; i++)
+                            tickLabels[i] = "+" + FormatSeconds(ticks.Values[i] - ticks.Values[0]);
+                        // The offsets round to three decimals too: a window two ulps wide read "+0.002 ps" twice beside
+                        // "+4.441e-16 s". Then they are the exact differences of the ticks' decimals (their labels), in seconds:
+                        // ticks an ulp or two apart are not whole steps apart as doubles.
+                        bool still = false;
+                        for (int i = 2; i < tickLabels.Count; i++) still |= tickLabels[i] == tickLabels[i - 1];
+                        // Exact, not decimal: its 28 places rounded labels near 1e-17 that differ near 1e-31 together, and every
+                        // offset read "+0 s".
+                        if (still)
                         {
-                            double d = parsed && TryExact(ticks.Labels[i], out BigInteger mTick, out int eTick)
-                                ? ExactDifference(mTick, eTick, mFirst, eFirst)
-                                : Math.Round((ticks.Values[i] - ticks.Values[0]) / ticks.Step) * ticks.Step;
-                            tickLabels[i] = "+" + d.ToString("G15", CultureInfo.InvariantCulture) + " s";
+                            bool parsed = TryExact(ticks.Labels[0], out BigInteger mFirst, out int eFirst);
+                            for (int i = 1; i < tickLabels.Count; i++)
+                            {
+                                double d = parsed && TryExact(ticks.Labels[i], out BigInteger mTick, out int eTick)
+                                    ? ExactDifference(mTick, eTick, mFirst, eFirst)
+                                    : Math.Round((ticks.Values[i] - ticks.Values[0]) / ticks.Step) * ticks.Step;
+                                tickLabels[i] = "+" + d.ToString("G15", CultureInfo.InvariantCulture) + " s";
+                            }
                         }
                     }
                 }
+                return tickLabels;
+            }
+
+            // A label that would run past the canvas ends (or starts) at its tick instead of centring on it: the right
+            // margin is 16 px, so the last label at t1 was clipped once wider than about 32 px.
+            string Anchor(double x, double lw) => x + lw / 2 > o.Width - 2 ? "end" : x - lw / 2 < 2 ? "start" : "middle";
+
+            (string Anchor, double Start, double End) Span(double v, string label)
+            {
+                double x = X(v), lw = SvgUtils.EstimateTextWidth(label, 11);
+                string anchor = Anchor(x, lw);
+                double start = anchor == "end" ? x - lw : anchor == "start" ? x : x - lw / 2;
+                return (anchor, start, start + lw);
+            }
+
+            // Labels 4 px apart at least: the 90 px a tick was given is narrower than epoch-second labels ("4175100000 s"
+            // is 70 px), and the last one, anchored at its end, ran back over its neighbour. Then fewer ticks are asked for.
+            bool Collide(TickSet ticks, List<string> labels)
+            {
+                double prevEnd = double.NegativeInfinity;
+                for (int k = 0; k < ticks.Count; k++)
+                {
+                    var span = Span(ticks.Values[k], labels[k]);
+                    if (span.Start < prevEnd + 4) return true;
+                    prevEnd = span.End;
+                }
+                return false;
+            }
+
+            // Capped at AxisTicks' 10,000: a Width past about 900,000 failed naming "maxTicks".
+            int maxTicks = Math.Min(10000, Math.Max(2, (int)(plotW / 90)));
+            TickSet ticks = AxisTicks.Linear(t0, t1, maxTicks: maxTicks, loose: false);
+            List<string> tickLabels = Labels(ticks);
+            while (maxTicks > 2 && ticks.Count > 2 && Collide(ticks, tickLabels))
+            {
+                maxTicks = Math.Min(maxTicks, ticks.Count) - 1;
+                ticks = AxisTicks.Linear(t0, t1, maxTicks: maxTicks, loose: false);
+                tickLabels = Labels(ticks);
             }
             sb.Append("<g stroke=\"#eeeeee\">\n");
             foreach (double v in ticks.Values)
@@ -284,16 +323,19 @@ namespace ToolBelt.Visualization
                   .Append("\" y2=\"").Append(SvgUtils.Number(axisY)).Append("\"/>\n");
             sb.Append("</g>\n<line x1=\"").Append(SvgUtils.Number(left)).Append("\" y1=\"").Append(SvgUtils.Number(axisY)).Append("\" x2=\"").Append(SvgUtils.Number(left + plotW))
               .Append("\" y2=\"").Append(SvgUtils.Number(axisY)).Append("\" stroke=\"#444\"/>\n");
+            // Down to two ticks the labels can still collide on a narrow plot: then a label that would overlap the one
+            // before it is left off (its tick stays).
+            double drawnEnd = double.NegativeInfinity;
             for (int ti = 0; ti < ticks.Count; ti++)
             {
                 double v = ticks.Values[ti];
-                // A label that would run past the canvas ends (or starts) at its tick instead of centring on it: the right
-                // margin is 16 px, so the last label at t1 was clipped once wider than about 32 px.
-                double lw = SvgUtils.EstimateTextWidth(tickLabels[ti], 11);
-                string tickAnchor = X(v) + lw / 2 > o.Width - 2 ? "end" : X(v) - lw / 2 < 2 ? "start" : "middle";
+                var span = Span(v, tickLabels[ti]);
                 sb.Append("<line x1=\"").Append(SvgUtils.Number(X(v))).Append("\" y1=\"").Append(SvgUtils.Number(axisY)).Append("\" x2=\"").Append(SvgUtils.Number(X(v)))
-                  .Append("\" y2=\"").Append(SvgUtils.Number(axisY + 4)).Append("\" stroke=\"#444\"/>\n<text x=\"").Append(SvgUtils.Number(X(v))).Append("\" y=\"")
-                  .Append(SvgUtils.Number(axisY + 16)).Append("\" text-anchor=\"").Append(tickAnchor).Append("\">").Append(SvgUtils.EscapeText(tickLabels[ti])).Append("</text>\n");
+                  .Append("\" y2=\"").Append(SvgUtils.Number(axisY + 4)).Append("\" stroke=\"#444\"/>\n");
+                if (span.Start < drawnEnd + 4) continue;
+                drawnEnd = span.End;
+                sb.Append("<text x=\"").Append(SvgUtils.Number(X(v))).Append("\" y=\"")
+                  .Append(SvgUtils.Number(axisY + 16)).Append("\" text-anchor=\"").Append(span.Anchor).Append("\">").Append(SvgUtils.EscapeText(tickLabels[ti])).Append("</text>\n");
             }
 
             for (int s = 0; s < signals.Count; s++)

@@ -162,7 +162,11 @@ namespace ToolBelt.Visualization
             try { return layout(); }
             catch (ArgumentException ex) when (ex.ParamName == "series" || ex.ParamName == "options")
             {
-                string message = $"Panel {i}: {BareMessage(ex)}";
+                // Every panel takes the figure's PanelWidth and PanelHeight, so "increase Width/Height" pointed at a size the
+                // figure overwrites.
+                string message = BareMessage(ex) == SvgChart.TooSmallMessage
+                    ? $"Panel {i}: the panel is too small for its labels; increase PanelWidth/PanelHeight or reduce the panel's FontSize."
+                    : $"Panel {i}: {BareMessage(ex)}";
                 if (ex is ArgumentOutOfRangeException) throw new ArgumentOutOfRangeException("panels", message);
                 throw new ArgumentException(message, "panels", ex);
             }
