@@ -1317,6 +1317,7 @@ tests/
     WindowsReview354Tests.cs (twenty-fifth pass: overlong event writer sources, trailing dots and spaces in extensions, missing volume names, overlong working directories)
     WindowsReview355Tests.cs (twenty-sixth pass: cut-off drop-file names, invalid job handles, the working-directory limit, drives that are not letters)
     WindowsReview356Tests.cs (twenty-seventh pass: the -1 process handle, drop-file lists cut between names, leading dots and spaces in extensions)
+    WindowsReview357Tests.cs (twenty-eighth pass: an extension's type is what follows its last dot)
     FlakeRootCauseTests.cs  (round 46: JobObject.Start keeps grandchildren in the job, refuses over the limit before running)
     DriveAndVolumeInfoTests.cs
     MonitorInfoTests.cs
