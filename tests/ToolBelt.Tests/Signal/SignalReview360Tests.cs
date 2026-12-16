@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using ToolBelt.Signal;
 using ToolBelt.Tests.Framework;
 
@@ -40,6 +41,8 @@ namespace ToolBelt.Tests.Signal
         // A zero-sum kernel over a constant cancels on every element to a sum the doubles' first-order error bound cannot
         // settle; with the errors' own errors kept it settles them, at 2.4 to 2.7 times a kernel over noise against 4.1
         // for the accumulator alone (and 6.3 to 6.5 when every element tried the looser bound first and then the accumulator).
+        // Round 364 put the method on arrays, which made the kernel over noise 5 times as fast, so the yardstick is now a
+        // plain direct convolution written here: the zero-sum kernel took 15 to 16 times it before round 364 and 6.3 after.
         public void Convolve_ZeroSumKernelOverConstant_IsFast()
         {
             var rng = new Random(3608);
@@ -58,7 +61,7 @@ namespace ToolBelt.Tests.Signal
             {
                 var dc = new double[random.Length];
                 for (int i = 0; i < dc.Length; i++) dc[i] = level;
-                for (int i = 0; i < 2; i++) { Convolution.Convolve(random, kernel); Convolution.Convolve(dc, kernel); }
+                for (int i = 0; i < 2; i++) { DirectConvolve(dc, kernel); Convolution.Convolve(dc, kernel); }
                 string seen = "";
                 bool fast = false;
                 for (int attempt = 0; attempt < 3 && !fast; attempt++)
@@ -67,7 +70,7 @@ namespace ToolBelt.Tests.Signal
                     for (int i = 0; i < 3; i++)
                     {
                         var watch = Stopwatch.StartNew();
-                        Convolution.Convolve(random, kernel);
+                        DirectConvolve(dc, kernel);
                         plain = Math.Min(plain, watch.Elapsed.TotalMilliseconds);
                         watch.Restart();
                         Convolution.Convolve(dc, kernel);
@@ -78,6 +81,15 @@ namespace ToolBelt.Tests.Signal
                 }
                 Check.True(fast, "level " + level + ", cancelling/plain:" + seen);
             }
+        }
+
+        // The direct convolution with no rescue.
+        private static double[] DirectConvolve(double[] a, double[] b)
+        {
+            var r = new double[a.Length + b.Length - 1];
+            for (int i = 0; i < a.Length; i++)
+                for (int j = 0; j < b.Length; j++) r[i + j] += a[i] * b[j];
+            return r;
         }
 
         // Elements exactly 0, or of tiny products, went through a re-sum of scaled inputs (two Math.Pow calls a term): [1, −1]
@@ -448,7 +460,15 @@ namespace ToolBelt.Tests.Signal
         // Each between the new code's ratio and the old one's (measured: cancelling 1.2 against 18, zero elements 2.1 against
         // 4.7, tiny products 4.3 against 38, zero-mean blocks 2.2 against 27, Wrap 1.8 against 34, Code on the grid 4.2
         // against 25, Quantize 6.5 against 28, odd-length bins 14 against 167, extreme rates 12 against 369).
-        private const double ZeroSumBound = 3.4, CancelBound = 5, ZeroBound = 3.3, TinyBound = 12, DecimateBound = 8, WrapBound = 8, EdgeBound = 10, CentreBound = 13, BinBound = 50;
+        // Without fused multiply-add (the netstandard2.0 build) the exact pass splits every product by hand: on .NET
+        // Framework 4.8 a zero-sum kernel took 13 times the direct convolution after round 364 (24 to 32 before), and
+        // round 364's arrays made [1, 1, 1, 1] four times as fast there, so [1, −1, 1, −1] reads 6 times it (2.5 before, at
+        // 23 ms against 15 now).
+        private static readonly double ZeroSumBound = OnFramework ? 18 : 10, ZeroBound = OnFramework ? 8 : 3.3;
+
+        private static bool OnFramework => RuntimeInformation.FrameworkDescription.StartsWith(".NET Framework", StringComparison.Ordinal);
+
+        private const double CancelBound = 5, TinyBound = 12, DecimateBound = 8, WrapBound = 8, EdgeBound = 10, CentreBound = 13, BinBound = 50;
 
         private static bool Same(double x, double y) => BitConverter.DoubleToInt64Bits(x) == BitConverter.DoubleToInt64Bits(y) || (x == 0 && y == 0);
 

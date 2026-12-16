@@ -148,7 +148,9 @@ namespace ToolBelt.Signal
             mean = q;
             if (q == 0)
             {
-                if (!(s == 0 && c == 0 && bound == 0)) return false;        // bound is 0 only when d is
+                // every error 0, so d is: the bound alone underflowed to 0 for a subnormal error ([−ε, −1e20, 1, −1, 1e20]
+                // gave +0, its −ε kept only in d)
+                if (!(s == 0 && c == 0 && size == 0)) return false;
                 mean = s;                                                   // exactly 0, signed as the sum is
                 return true;
             }

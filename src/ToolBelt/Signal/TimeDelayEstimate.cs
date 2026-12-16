@@ -23,7 +23,7 @@ namespace ToolBelt.Signal
             return lag;
         }
 
-        /// <summary>The lag and the correlation value at that lag. Lags tied at the peak go to the one nearest zero, and a tie between −k and +k to −k.</summary>
+        /// <summary>The lag and the correlation value at that lag. Lags tied at the peak go to the one nearest zero, and a tie between −k and +k to −k. The value is the exact correlation at the lag, rounded once.</summary>
         public static (int Lag, double Value) CrossCorrelationPeak(double[] reference, double[] delayed)
         {
             if (reference is null) throw new ArgumentNullException(nameof(reference));
@@ -177,10 +177,12 @@ namespace ToolBelt.Signal
             if (!any) return (lag, value, false);
             // The scaled sums lost the products far below the scales' product: [1e200, 1e-200] against [-1e200, 1e-200] peaks
             // at lag 1 with 1e200·1e-200 = 1, which scaled by 1/(sa·sb) was 1e-400, and 0 came back. A sum whose rounding bound
-            // is not small beside it is redone exactly.
+            // is not small beside it is redone exactly. The value is the exact correlation rounded once: a plain sum within
+            // 1e-12 of it stood, an ulp or two off one time in twenty, so the lag's sum is redone compensated and kept when
+            // that is certain.
             (int, double, bool) Finish(int k, (double Sum, double Bound) s)
             {
-                if (s.Bound <= Math.Abs(s.Sum) * 1e-12) return (k, s.Sum, raw);
+                if (s.Bound <= Math.Abs(s.Sum) * 1e-12 && TryRounded(reference, delayed, sa, sb, k, raw, out double rounded)) return (k, rounded, raw);
                 var r = Decompose(reference);
                 var d = Decompose(delayed);
                 int e = MinExponent(r) + MinExponent(d);
@@ -238,6 +240,44 @@ namespace ToolBelt.Signal
             }
             double n = to - from;
             return (sum, 2.3e-16 * (n + 4) * abs + 4 * (n + 1) * double.Epsilon);
+        }
+
+        // sum_l delayed[l + k]·reference[l] on the scaled samples, rounded once, when that is certain in doubles (each product
+        // split exactly into a double and its error, the products added with their errors kept, the errors summed plainly
+        // with a bound on their rounding). Products outside 2^-900 to 2^1000, where the splits are not exact, fail, as does
+        // a scaled sum below 2^-1000 unless raw (its grid is not the result's).
+        private static bool TryRounded(double[] reference, double[] delayed, double sa, double sb, int k, bool raw, out double result)
+        {
+            result = 0;
+            double s = 0, c = 0, size = 0;
+            int from = Math.Max(0, -k), to = Math.Min(reference.Length, delayed.Length - k);
+            for (int l = from; l < to; l++)
+            {
+                double x = reference[l] / sa, y = delayed[l + k] / sb;
+                if (x == 0 || y == 0) continue;
+                double p = x * y, ap = Math.Abs(p);
+                if (!(ap >= 1.1830521861667747E-271 && ap <= 1.0715086071862673E+301)) return false;   // 2^-900, 2^1000
+                const double Split = 134217729.0;                           // 2^27 + 1
+                double t = Split * x, xh = t - (t - x), xl = x - xh;
+                t = Split * y;
+                double yh = t - (t - y), yl = y - yh;
+                if (double.IsInfinity(xh) || double.IsInfinity(yh) || double.IsNaN(xh) || double.IsNaN(yh)) return false;
+                double pe = ((xh * yh - p) + xh * yl + xl * yh) + xl * yl;  // x·y = p + pe exactly
+                double sum = s + p, v = sum - s, se = (s - (sum - v)) + (p - v);   // s + p = sum + se exactly
+                s = sum;
+                c += se + pe;
+                size += Math.Abs(se) + Math.Abs(pe);
+            }
+            if (double.IsInfinity(s) || double.IsNaN(s) || double.IsInfinity(c) || double.IsNaN(c)) return false;
+            // c took two roundings a term, each under 2^-53 of the errors' total magnitude
+            double w = s + c, u = w - s, d = (s - (w - u)) + (c - u);       // s + c = w + d exactly
+            double bound = size * (2.0 * (to - from) + 2) * 1.1102230246251565e-16;
+            if (w == 0 || double.IsInfinity(w) || !(raw || Math.Abs(w) >= 9.3326361850321888E-302)) return false;   // 2^-1000
+            long bits = BitConverter.DoubleToInt64Bits(w);
+            double gap = Math.Min(Math.Abs(BitConverter.Int64BitsToDouble(bits + 1) - w), Math.Abs(w - BitConverter.Int64BitsToDouble(bits - 1)));
+            if (!(Math.Abs(d) + bound < 0.5 * gap * (1 - 1.0 / (1 << 20)))) return false;
+            result = w;
+            return true;
         }
 
         // Each sample as an integer mantissa times a power of two (zero has mantissa 0).

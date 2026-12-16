@@ -53,30 +53,52 @@ namespace ToolBelt.Signal
             double[] centre = fit.Row(half, new double[windowSize]), edge = new double[windowSize];
             var result = new double[n];
 
-            // The window is centred on i, shifted inward at the ends so it always has windowSize points.
+            // The window is centred on i, shifted inward at the ends so it always has windowSize points. Only a sample whose
+            // weighted value can fall below 2^-1022 is rounded on the subnormal grid (sums landing there are exact), so the
+            // window's samples under that bound are counted as it slides and the rest skip ScaledUp: silence and a constant
+            // 1e-300 each went to it for the peak and a second sum, costing two or three times as much.
+            double weight = double.MaxValue;
+            foreach (double c in centre) if (c != 0) weight = Math.Min(weight, Math.Abs(c));
+            double small = MinNormal / weight;
+            int smallCount = 0;
+            for (int k = 0; k < windowSize; k++) if (IsSmall(data[k], small)) smallCount++;
             for (int i = half; i < n - half; i++)
             {
                 int start = i - half;
+                if (start > 0)
+                {
+                    if (IsSmall(data[start - 1], small)) smallCount--;
+                    if (IsSmall(data[start + windowSize - 1], small)) smallCount++;
+                }
                 double sum = 0;
                 for (int k = 0; k < windowSize; k++) sum += centre[k] * data[start + k];
                 if (double.IsInfinity(sum) || double.IsNaN(sum)) sum = Rescaled(centre, data, start, sum);
-                else if (Math.Abs(sum) < Tiny) sum = ScaledUp(centre, data, start, sum);
+                else if (Math.Abs(sum) < Tiny && smallCount > 0) sum = ScaledUp(centre, data, start, sum);
                 result[i] = sum;
             }
             Edges(fit, data, 0, 0, half, result, edge);
             Edges(fit, data, n - windowSize, half + 1, windowSize, result, edge);
-            // A window of −0 alone gave +0 (w·−0 sums to +0 for a negative weight), though order w − 1 returns the −0.
+            // A window of −0 alone gave +0 (w·−0 sums to +0 for a negative weight), though order w − 1 returns the −0. The
+            // samples other than −0 are counted from the last zero output's window, slid or (a window or more on) recounted:
+            // a scan of the whole window per zero output made silence cost twice as much.
+            int at = -1, others = 0;
             for (int i = 0; i < n; i++)
             {
                 if (result[i] != 0) continue;
                 int start = Math.Min(Math.Max(i - half, 0), n - windowSize);
-                bool negativeZeros = true;
-                for (int k = 0; k < windowSize && negativeZeros; k++)
+                if (at < 0 || start - at >= windowSize)
                 {
-                    double x = data[start + k];
-                    negativeZeros = x == 0 && 1 / x < 0;
+                    others = 0;
+                    for (int k = 0; k < windowSize; k++) if (!IsNegativeZero(data[start + k])) others++;
                 }
-                if (negativeZeros) result[i] = -0.0;
+                else
+                    for (int k = at; k < start; k++)
+                    {
+                        if (!IsNegativeZero(data[k])) others--;
+                        if (!IsNegativeZero(data[k + windowSize])) others++;
+                    }
+                at = start;
+                if (others == 0) result[i] = -0.0;
             }
             return result;
         }
@@ -231,6 +253,12 @@ namespace ToolBelt.Signal
             for (int k = 0; k < c.Length; k++) s += c[k] * (data[start + k] * Up);
             return s * Down;
         }
+
+        private const double MinNormal = 2.2250738585072014E-308;             // 2^-1022
+
+        private static bool IsSmall(double x, double small) => x != 0 && Math.Abs(x) < small;
+
+        private static bool IsNegativeZero(double x) => BitConverter.DoubleToInt64Bits(x) == long.MinValue;
 
         private static double Hypot(double x, double y)
         {

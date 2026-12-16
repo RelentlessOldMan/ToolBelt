@@ -9,7 +9,8 @@ namespace ToolBelt.Signal
     /// implementations — correct and simple; an FFT-based fast path would be graded against exactly these. An element whose
     /// terms cancel (its magnitude under 2^-10 of the sum of their magnitudes), or whose plain sum lands below 2^-970 or
     /// overflows, is summed exactly and rounded once; any other carries only a plain sum's rounding, within about n·2^-42 of
-    /// it relatively for an overlap of n terms.
+    /// it relatively for an overlap of n terms. Rounding once costs time: a difference or high-pass kernel over a smooth
+    /// signal cancels at every element and takes several times as long as over noise.
     /// </summary>
     public static class Convolution
     {
@@ -28,16 +29,30 @@ namespace ToolBelt.Signal
             if (a is null) throw new ArgumentNullException(nameof(a));
             if (b is null) throw new ArgumentNullException(nameof(b));
             if (a.Count == 0 || b.Count == 0) return Array.Empty<double>();
+            ResultLength(a, b);                                             // before a copy is allocated
+            // Worked on arrays: through IReadOnlyList, the exact pass a high-pass kernel takes on a smooth signal (every
+            // element cancelling) cost twice the plain pass, so [1, −1] over a sine took 2.5 times as long as [1, 1].
+            return Convolve(a as double[] ?? ToArray(a), b as double[] ?? ToArray(b));
+        }
 
+        private static double[] ToArray(IReadOnlyList<double> x)
+        {
+            var copy = new double[x.Count];
+            for (int i = 0; i < copy.Length; i++) copy[i] = x[i];
+            return copy;
+        }
+
+        private static double[] Convolve(double[] a, double[] b)
+        {
             // Every element under 2^-971, so every one is summed below: the plain pass first worked in subnormal products,
             // a fraction of the speed (inputs near 1e-160 took 8 times as long as near 1 even once the sums were fast).
             double peakA = FinitePeak(a), peakB = FinitePeak(b);
-            if (peakA > 0 && peakB > 0 && peakA * peakB * Math.Min(a.Count, b.Count) < TinyResult / 4 && AllFinite(a) && AllFinite(b))
+            if (peakA > 0 && peakB > 0 && peakA * peakB * Math.Min(a.Length, b.Length) < TinyResult / 4 && AllFinite(a) && AllFinite(b))
             {
                 var tiny = new double[ResultLength(a, b)];
                 long[]? scratch = null;
                 for (int k = 0; k < tiny.Length; k++)
-                    tiny[k] = Exact(a, b, k, Math.Max(0, k - (b.Count - 1)), Math.Min(a.Count - 1, k), ref scratch);
+                    tiny[k] = Exact(a, b, k, Math.Max(0, k - (b.Length - 1)), Math.Min(a.Length - 1, k), ref scratch);
                 return tiny;
             }
 
@@ -45,10 +60,10 @@ namespace ToolBelt.Signal
             // From −0, which adds nothing: from +0, a sum of −0 products ([−0] ∗ [1]) gave +0.
             for (int k = 0; k < result.Length; k++) result[k] = -0.0;
             var magnitude = new double[result.Length];                     // the sum of each element's |terms|
-            for (int i = 0; i < a.Count; i++)
+            for (int i = 0; i < a.Length; i++)
             {
                 double ai = a[i];
-                for (int j = 0; j < b.Count; j++)
+                for (int j = 0; j < b.Length; j++)
                 {
                     double p = ai * b[j];
                     result[i + j] += p;
@@ -71,13 +86,14 @@ namespace ToolBelt.Signal
             {
                 double r = result[k];
                 bool nonFinite = double.IsInfinity(r) || double.IsNaN(r);
-                int from = Math.Max(0, k - (b.Count - 1)), to = Math.Min(a.Count - 1, k);
+                int from = Math.Max(0, k - (b.Length - 1)), to = Math.Min(a.Length - 1, k);
                 if (!nonFinite && Math.Abs(r) >= TinyResult)
                 {
                     // Terms that cancel leave their rounding as the answer: [2^60, 1, −2^60] ∗ [1, 200, 1] gave 256 for 200.
                     // r is finite, so every term is, and only the sum of their magnitudes can have overflowed, which is
-                    // cancellation too.
-                    if (magnitude[k] > 1024 * Math.Abs(r)) result[k] = Exact(a, b, k, from, to, ref digits);
+                    // cancellation too. The magnitude is scaled down, not r up: 1024·|r| overflowed from 2^1014, and ∞ > ∞
+                    // is false, so such an element kept its plain sum.
+                    if (magnitude[k] / 1024 > Math.Abs(r)) result[k] = Exact(a, b, k, from, to, ref digits);
                     continue;
                 }
                 if (!checkedPeaks)
@@ -96,7 +112,7 @@ namespace ToolBelt.Signal
         // Products under 2^-900 were all left to the exact sum (inputs near 1e-160 took 12 times as long as near 1): they are
         // worked 2^600 up then (exact), rounded to the grid that 2^-1074 is there, so the scaling back is exact too. A
         // subnormal result has so few bits that a plain sum with an error bound nearly always settles it.
-        private static double Exact(IReadOnlyList<double> a, IReadOnlyList<double> b, int k, int from, int to, ref long[]? digits)
+        private static double Exact(double[] a, double[] b, int k, int from, int to, ref long[]? digits)
         {
             if (TrySum(a, b, k, from, to, 1, out double sum, out bool tiny)) return sum;
             if (tiny && (TrySubnormal(a, b, k, from, to, out sum) || TrySum(a, b, k, from, to, Up, out sum, out _))) return sum * Down;
@@ -107,7 +123,7 @@ namespace ToolBelt.Signal
         // once scaled back): rounded to the multiples of 2^-474 (2^-1074 there), kept when it is further than the bound from
         // a midpoint between them. Each product and each addition is rounded by under 2^-53 of the products' total
         // magnitude, or by under 2^-1074 for a subnormal product.
-        private static bool TrySubnormal(IReadOnlyList<double> a, IReadOnlyList<double> b, int k, int from, int to, out double result)
+        private static bool TrySubnormal(double[] a, double[] b, int k, int from, int to, out double result)
         {
             result = 0;
             double s = 0, size = 0;
@@ -140,7 +156,7 @@ namespace ToolBelt.Signal
         // at all. Products outside 2^-900 to 2^1000, where the splits are not exact, are left to the exact sum (tiny says one
         // was under 2^-900). Each a[i] is taken times scale, a power of two that leaves it exact, and the result is rounded
         // to the multiples of scale·2^-1074 (where the subnormal grid lies once scaled back).
-        private static bool TrySum(IReadOnlyList<double> a, IReadOnlyList<double> b, int k, int from, int to, double scale, out double result, out bool tiny)
+        private static bool TrySum(double[] a, double[] b, int k, int from, int to, double scale, out double result, out bool tiny)
         {
             result = 0;
             tiny = false;
@@ -161,27 +177,38 @@ namespace ToolBelt.Signal
                     tiny = Math.Abs(p) < 1.1830521861667747E-271;
                     return false;
                 }
+#if NET
+                double pe = Math.FusedMultiplyAdd(x, y, -p);
+#else
                 const double Split = 134217729.0;                           // 2^27 + 1
                 double t = Split * x, xh = t - (t - x), xl = x - xh;
                 t = Split * y;
                 double yh = t - (t - y), yl = y - yh;
                 double pe = ((xh * yh - p) + xh * yl + xl * yh) + xl * yl;
+#endif
                 double sum = s + p, v = sum - s, se = (s - (sum - v)) + (p - v);
                 s = sum;
-                double c1 = c + se, v1 = c1 - c, e1 = (c - (c1 - v1)) + (se - v1);
-                c = c1 + pe;
-                double v2 = c - c1, e2 = (c1 - (c - v2)) + (pe - v2);
+                double q = se + pe, v1 = q - se, e1 = (se - (q - v1)) + (pe - v1);   // the two errors paired first, so c
+                double c1 = c + q, v2 = c1 - c, e2 = (c - (c1 - v2)) + (q - v2);      // takes one addition a term
+                c = c1;
                 e += e1 + e2;
                 size += Math.Abs(e1) + Math.Abs(e2);
             }
             if (double.IsInfinity(s) || double.IsNaN(s) || double.IsInfinity(c) || double.IsNaN(c) || double.IsInfinity(e) || double.IsNaN(e)) return false;
+            // Every product and addition exact (a difference kernel on a smooth signal, by Sterbenz): s is the sum. The
+            // checks below cost twice the loop, so [1, −1] over a sine took 2.5 times as long as over noise.
+            if (c == 0 && size == 0 && s != 0 && scale == 1)
+            {
+                result = s;
+                return true;
+            }
             // The sum is exactly s + c + (the e's); e took two roundings a term, each under 2^-53 of the e's total magnitude
             // (with room for any of them subnormal), and rest one more. When every e is 0, e is exactly 0.
             int n = to - from + 1;
             double w0 = s + c, u0 = w0 - s, d0 = (s - (w0 - u0)) + (c - u0);
             double rest = d0 + e;
             double bound = size == 0 ? 0                                    // no e at all: rest = d0 exactly
-                : size * (2 * n + 2) * 2.2204460492503131e-16 + Math.Abs(rest) * 2.2204460492503131e-16 + n * 4.9406564584124654E-323;
+                : WithSubnormals(size * (2 * n + 2) * 2.2204460492503131e-16 + Math.Abs(rest) * 2.2204460492503131e-16, n);
             double w = w0 + rest, u = w - w0, d = (w0 - (w - u)) + (rest - u);
             if (w == 0)
             {
@@ -192,7 +219,7 @@ namespace ToolBelt.Signal
             if (double.IsInfinity(w)) return false;
             long bits = BitConverter.DoubleToInt64Bits(w);
             double gap = Math.Min(Math.Abs(BitConverter.Int64BitsToDouble(bits + 1) - w), Math.Abs(w - BitConverter.Int64BitsToDouble(bits - 1)));
-            double quantum = scale * double.Epsilon;
+            double quantum = scale == 1 ? double.Epsilon : scale * double.Epsilon;
             if (gap < quantum)
             {
                 // w/quantum is exact and under 2^53 here; w − r is exact (both on w's grid, and under quantum apart)
@@ -207,12 +234,18 @@ namespace ToolBelt.Signal
             return true;
         }
 
+        // bound + n·10·2^-1074, room for n subnormal roundings, worked without a subnormal operand where it can be: each one
+        // costs a microcode assist on Intel, and the term alone made [1, −1] over a sine (every element to TrySum) take 6
+        // times as long as over noise. Past 2^-1000 the term is under 2^-38 of the bound (n < 2^31), so a relative 2^-30 covers it.
+        private static double WithSubnormals(double bound, int n)
+            => bound >= 9.3326361850321888E-302 ? bound * (1 + 9.3132257461547852E-10) : bound + n * 4.9406564584124654E-323;   // 2^-1000, 2^-30
+
         // sum a[i]·b[k − i] over i = from..to, exactly, rounded once. Summed in a fixed-point accumulator of 32-bit digits
         // spanning every product's bits (2^-2148 to 2^2048), each product added as three pieces; only the digits the
         // products touch are carried, read and cleared, and the result is rounded from them directly. Building a BigInteger
         // from all 136 digits for each element made [1, −1] over a smooth signal (every element cancelling) 13 times as slow
         // as [1, 1] over it.
-        private static double ExactSum(IReadOnlyList<double> a, IReadOnlyList<double> b, int k, int from, int to, ref long[]? digits)
+        private static double ExactSum(double[] a, double[] b, int k, int from, int to, ref long[]? digits)
         {
             if (digits is null) digits = new long[AccumulatorDigits];      // all zero between calls
             int lo = AccumulatorDigits, hi = -1, pending = 0;
@@ -321,10 +354,10 @@ namespace ToolBelt.Signal
             return (int)length;
         }
 
-        private static double FinitePeak(IReadOnlyList<double> x)
+        private static double FinitePeak(double[] x)
         {
             double peak = 0;
-            for (int i = 0; i < x.Count; i++)
+            for (int i = 0; i < x.Length; i++)
             {
                 double v = Math.Abs(x[i]);
                 if (v > peak && !double.IsInfinity(v)) peak = v;           // NaN fails v > peak
@@ -332,14 +365,14 @@ namespace ToolBelt.Signal
             return peak;
         }
 
-        private static bool AllFinite(IReadOnlyList<double> x)
+        private static bool AllFinite(double[] x)
         {
-            for (int i = 0; i < x.Count; i++)
+            for (int i = 0; i < x.Length; i++)
                 if (double.IsInfinity(x[i]) || double.IsNaN(x[i])) return false;
             return true;
         }
 
-        private static bool HasNonFinite(IReadOnlyList<double> a, IReadOnlyList<double> b, int k, int from, int to)
+        private static bool HasNonFinite(double[] a, double[] b, int k, int from, int to)
         {
             for (int i = from; i <= to; i++)
             {

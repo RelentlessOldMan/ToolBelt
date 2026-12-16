@@ -84,7 +84,8 @@ namespace ToolBelt.Signal
         }
 
         /// <summary>
-        /// Instantaneous frequency in Hz: the unwrapped-phase derivative scaled by the sample rate.
+        /// Instantaneous frequency in Hz: the unwrapped-phase derivative scaled by the sample rate, each
+        /// (phase[i + 1] − phase[i])·sampleRate/2π of the unwrapped phases worked exactly and rounded once.
         /// Returns one fewer value than the input (a first difference).
         /// </summary>
         public static double[] InstantaneousFrequency(double[] samples, double sampleRate)
@@ -93,16 +94,156 @@ namespace ToolBelt.Signal
             var phase = PhaseUnwrap.Unwrap(InstantaneousPhase(samples));
             if (phase.Length < 2) return Array.Empty<double>();
             var freq = new double[phase.Length - 1];
-            // At a tiny rate, sampleRate / 2π rounded to the subnormal grid first lost the rate's digits (at 3ε every
-            // frequency came out 0 for 0.75ε): below 2^-900 the scale is taken 2^600 up and brought back by one multiplication.
-            bool tiny = sampleRate < 1.1830521861667747E-271;
-            double scale = (tiny ? sampleRate * 4.149515568880993E+180 : sampleRate) / (2.0 * Math.PI);
-            for (int i = 0; i < freq.Length; i++)
-            {
-                double f = (phase[i + 1] - phase[i]) * scale;
-                freq[i] = tiny ? f * 2.409919865102884E-181 : f;
-            }
+            // Each is (phase[i + 1] − phase[i])·sampleRate/2π rounded once. Rounded in three steps (2π, rate/2π, the product),
+            // 26 of 63 frequencies were an ulp off, and at a rate below 2^-900 a frequency was rounded to 53 bits and then
+            // again onto the subnormal grid. The difference and rate are taken to [1, 2) by powers of two and multiplied by
+            // a double-double 1/2π; a result too near a rounding boundary to tell is worked exactly.
+            int er = Exponent(sampleRate);
+            double r = Scale(sampleRate, er);
+            for (int i = 0; i < freq.Length; i++) freq[i] = Frequency(phase[i], phase[i + 1], r, er, sampleRate);
             return freq;
+        }
+
+        private const double InverseTwoPiHigh = 0.15915494309189535, InverseTwoPiLow = -9.839338337591243e-18;   // 1/2π
+
+        // (b − a)·rate/2π rounded once; r is the rate times 2^-er, in [1, 2).
+        private static double Frequency(double a, double b, double r, int er, double rate)
+        {
+            double dh = b - a, v = dh - b, dl = (b - (dh - v)) + (-a - v);  // b − a = dh + dl exactly
+            if (dh == 0) return dh * rate;                                  // exactly 0, signed as the difference is
+            if (double.IsInfinity(dh)) return Exact(a, b, rate);
+            int ed = Exponent(dh), e = ed + er;
+            double x = Scale(dh, ed), xl = Scale(dl, ed);                   // xl may lose bits below ε: charged in the bound
+            TwoProduct(x, r, out double p1, out double e1);
+            double t = e1 + xl * r;
+            TwoProduct(p1, InverseTwoPiHigh, out double p2, out double e2);
+            double lo = e2 + (p1 * InverseTwoPiLow + t * InverseTwoPiHigh);
+            double yh = p2 + lo, yl = lo - (yh - p2);                       // |p2| ≥ |lo|: yh + yl = p2 + lo exactly
+            // the terms dropped and rounded are under 2^-100 of the product, and xl's lost bits under 4ε
+            double bound = Math.Abs(yh) * 7.8886090522101181E-31 + 4 * double.Epsilon;
+            int top = Exponent(yh) + e;                                     // the result's exponent, or one under it
+            if (top >= 1023) return Exact(a, b, rate);
+            if (top >= -1022)
+            {
+                long bits = BitConverter.DoubleToInt64Bits(yh);
+                double gap = Math.Min(Math.Abs(BitConverter.Int64BitsToDouble(bits + 1) - yh), Math.Abs(yh - BitConverter.Int64BitsToDouble(bits - 1)));
+                if (!(Math.Abs(yl) + bound < 0.5 * gap * (1 - 1.0 / (1 << 20)))) return Exact(a, b, rate);
+                return Scale(yh, -e);                                       // a normal result: exact
+            }
+            // A subnormal result is rounded on its own grid, ε·2^-e here, so once.
+            double sign = yh < 0 ? -1 : 1;
+            if (top < -1077) return sign * 0.0;                             // under ε/2
+            double q = PowerOfTwo(-1074 - e), u = Math.Abs(yh) / q, k = Math.Floor(u);   // u < 2^52, exact
+            double rem = (u - k) + sign * yl / q;
+            if (!(Math.Abs(rem - 0.5) > bound / q + 1.0 / (1L << 50))) return Exact(a, b, rate);
+            if (rem > 0.5) k++;
+            return sign * k * double.Epsilon;                               // k ≤ 2^52: exact
+        }
+
+        // (b − a)·rate/2π exactly, against 2π to 1200 bits, rounded once.
+        private static double Exact(double a, double b, double rate)
+        {
+            var (ma, ea) = Decompose(a);
+            var (mb, eb) = Decompose(b);
+            var (mr, ex) = Decompose(rate);
+            int e0 = Math.Min(ea, eb);
+            BigInteger d = (new BigInteger(mb) << (eb - e0)) - (new BigInteger(ma) << (ea - e0));
+            if (d.IsZero) return 0;
+            BigInteger num = BigInteger.Abs(d) * mr;
+            // at least 66 bits of quotient, the rest kept as a sticky bit
+            int shift = Math.Max(0, 66 + BitLength(TwoPiScaled) - BitLength(num));
+            BigInteger quotient = BigInteger.DivRem(num << shift, TwoPiScaled, out BigInteger remainder);
+            quotient = (quotient << 1) | (remainder.IsZero ? BigInteger.Zero : BigInteger.One);
+            double f = ToDouble(quotient, e0 + ex + TwoPiBits - shift - 1);
+            return d.Sign < 0 ? -f : f;
+        }
+
+        // The exponent of x's leading bit, for finite nonzero x.
+        private static int Exponent(double x)
+        {
+            int exp = (int)((BitConverter.DoubleToInt64Bits(x) >> 52) & 0x7FF);
+            if (exp != 0) return exp - 1023;
+            return (int)((BitConverter.DoubleToInt64Bits(x * 18446744073709551616.0) >> 52) & 0x7FF) - 1023 - 64;   // 2^64
+        }
+
+        // x·2^-e in two exact steps (bits below ε lost when the result is subnormal).
+        private static double Scale(double x, int e) => x * PowerOfTwo(-(e / 2)) * PowerOfTwo(-(e - e / 2));
+
+        // 2^e for e in −1022 .. 1023.
+        private static double PowerOfTwo(int e) => BitConverter.Int64BitsToDouble((long)(e + 1023) << 52);
+
+        // x·y = p + e exactly, for x·y and its halves well inside the normal range.
+        private static void TwoProduct(double x, double y, out double p, out double e)
+        {
+            const double Split = 134217729.0;                               // 2^27 + 1
+            p = x * y;
+            double t = Split * x, xh = t - (t - x), xl = x - xh;
+            t = Split * y;
+            double yh = t - (t - y), yl = y - yh;
+            e = ((xh * yh - p) + xh * yl + xl * yh) + xl * yl;
+        }
+
+        // A finite x as an integer mantissa times a power of two (zero has mantissa 0).
+        private static (long Mantissa, int Exponent) Decompose(double x)
+        {
+            long bits = BitConverter.DoubleToInt64Bits(x);
+            int exp = (int)((bits >> 52) & 0x7FF);
+            long man = bits & 0xFFFFFFFFFFFFFL;
+            if (exp == 0) exp = 1; else man |= 1L << 52;
+            return (bits < 0 ? -man : man, exp - 1075);
+        }
+
+        private static int BitLength(BigInteger m)
+        {
+            byte[] bytes = BigInteger.Abs(m).ToByteArray();
+            int bits = (bytes.Length - 1) * 8;
+            for (int t = bytes[bytes.Length - 1]; t != 0; t >>= 1) bits++;
+            return bits;
+        }
+
+        // m·2^e rounded once to the nearest double (ties to even), subnormals included; m ≥ 0.
+        private static double ToDouble(BigInteger m, int e)
+        {
+            if (m.IsZero) return 0;
+            int top = BitLength(m) + e - 1;                                 // the exponent of the leading bit
+            if (top > 1023) return double.PositiveInfinity;
+            int ulp = Math.Max(top - 52, -1074), shift = ulp - e;
+            BigInteger q;
+            if (shift <= 0) q = m << -shift;
+            else
+            {
+                q = m >> shift;
+                BigInteger rem = m - (q << shift), half = BigInteger.One << (shift - 1);
+                if (rem > half || (rem == half && !q.IsEven)) q++;
+            }
+            return (double)q * Math.Pow(2, ulp);                            // q ≤ 2^53: exact, or ∞ past the range
+        }
+
+        // round(2π·2^1200), from Machin's formula π = 16·atan(1/5) − 4·atan(1/239) in fixed point with 70 guard bits
+        // (PhaseUnwrap's, copied: drop-in files share no private code).
+        private const int TwoPiBits = 1200;
+
+        private static readonly BigInteger TwoPiScaled = ComputeTwoPi();
+
+        private static BigInteger ComputeTwoPi()
+        {
+            const int Guard = 70;
+            BigInteger one = BigInteger.One << (TwoPiBits + Guard);
+            BigInteger pi = 16 * ArctanInverse(5, one) - 4 * ArctanInverse(239, one);
+            return (2 * pi + (BigInteger.One << (Guard - 1))) >> Guard;
+        }
+
+        // atan(1/x) in units of 1/one: the alternating series Σ (−1)^n / ((2n + 1)·x^(2n+1)).
+        private static BigInteger ArctanInverse(int x, BigInteger one)
+        {
+            BigInteger power = one / x, sum = power, x2 = (BigInteger)x * x;
+            for (int n = 1; !power.IsZero; n++)
+            {
+                power /= x2;
+                BigInteger term = power / (2 * n + 1);
+                sum = n % 2 == 0 ? sum + term : sum - term;
+            }
+            return sum;
         }
     }
 }

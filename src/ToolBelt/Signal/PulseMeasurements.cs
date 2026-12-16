@@ -77,7 +77,8 @@ namespace ToolBelt.Signal
         /// <summary>
         /// Rise time from <paramref name="lowPct"/> to <paramref name="highPct"/> of the amplitude (10%–90% by default), in
         /// seconds, on the first rising edge that crosses both references: from the last low-reference crossing before its
-        /// high-reference crossing. A record that starts partway up an edge is measured on the next full one.
+        /// high-reference crossing. A record that starts partway up an edge is measured on the next full one. The time between
+        /// the two interpolated crossings is exact, rounded once.
         /// </summary>
         public static double RiseTime(double[] samples, double sampleRate, double lowPct = 0.1, double highPct = 0.9)
         {
@@ -115,7 +116,7 @@ namespace ToolBelt.Signal
                 // Each search stops where the last one began: back to index 0 every time, many partial edges took O(n²).
                 // By segment index, not the floor of the crossing time: 999 + (1 − 2e-14) rounds to 1000.
                 int j1 = FindLastCrossing(samples, startRef, j2, rising, searched);
-                if (j1 >= 0) return Between(samples, j1, startRef, j2, endRef) / sampleRate;
+                if (j1 >= 0) return Between(samples, j1, startRef, j2, endRef, sampleRate);
                 searched = j2 + 1;
                 j2 = FindCrossing(samples, endRef, rising, reach: true, searched);
             }
@@ -124,7 +125,7 @@ namespace ToolBelt.Signal
 
         /// <summary>
         /// Positive pulse width in seconds: the time from the first 50%-rising crossing to the next
-        /// 50%-falling crossing.
+        /// 50%-falling crossing, between the interpolated crossings exactly and rounded once.
         /// </summary>
         public static double PulseWidth(double[] samples, double sampleRate)
         {
@@ -138,7 +139,7 @@ namespace ToolBelt.Signal
             // next integer (999 + (1 − 2e-14) is 1000), so a runt there measured 599.5 samples for 4e-14.
             int j2 = FindCrossing(samples, mid, rising: false, reach: false, j1 + 1);
             if (j2 < 0) throw new InvalidOperationException("No falling mid-level crossing after the pulse.");
-            return Between(samples, j1, mid, j2, mid) / sampleRate;
+            return Between(samples, j1, mid, j2, mid, sampleRate);
         }
 
         /// <summary>The fraction of the record spent above the mid state level, in [0, 1].</summary>
@@ -169,10 +170,29 @@ namespace ToolBelt.Signal
             return -1;
         }
 
-        // Samples from segment i's crossing of `from` to segment j's crossing of `to`: the whole segments and the fractions
-        // apart, so the fractions are not rounded to the precision of a large index first.
-        private static double Between(double[] s, int i, Level from, int j, Level to)
-            => (j - i) + (to.Fraction(s[j], s[j + 1]) - from.Fraction(s[i], s[i + 1]));
+        // Seconds from segment i's crossing of `from` to segment j's crossing of `to`: (j − i + f_to − f_from)/rate worked out
+        // exactly and rounded once. Each fraction rounded, then their difference, the sum with j − i and the quotient by the
+        // rate, so a width was an ulp off one time in twenty.
+        private static double Between(double[] s, int i, Level from, int j, Level to, double sampleRate)
+        {
+            var (nt, dt) = to.Fraction(s[j], s[j + 1]);
+            var (nf, df) = from.Fraction(s[i], s[i + 1]);
+            var (mr, er) = Decompose(sampleRate);
+            BigInteger num = ((j - i) * dt + nt) * df - nf * dt;
+            return Quotient(num, dt * df * mr, -er);
+        }
+
+        // num/den·2^e (den > 0) rounded once: the bits past 66 are folded into a sticky last bit.
+        private static double Quotient(BigInteger num, BigInteger den, int e)
+        {
+            if (num.IsZero) return 0;
+            BigInteger n = BigInteger.Abs(num);
+            int k = Math.Max(0, BitLength(den) - BitLength(n)) + 66;
+            BigInteger q = BigInteger.DivRem(n << k, den, out BigInteger rem);
+            if (!rem.IsZero) q |= BigInteger.One;
+            double r = ToDouble(q, e - k);
+            return num.Sign < 0 ? -r : r;
+        }
 
         private static bool Crosses(double a, double b, Level level, bool rising, bool reach)
         {
@@ -210,19 +230,16 @@ namespace ToolBelt.Signal
             // The sign of x − level, exactly: a level that is not a double lies strictly between _below and the next double.
             public int Side(double x) => _exact ? (x > _r ? 1 : x < _r ? -1 : 0) : x > _below ? 1 : -1;
 
-            // (level − a)/(b − a), clamped to [0, 1], rounded once: the bits past 66 are folded into a sticky last bit.
-            public double Fraction(double a, double b)
+            // (level − a)/(b − a), clamped to [0, 1], exactly as a numerator and a positive denominator.
+            public (BigInteger Num, BigInteger Den) Fraction(double a, double b)
             {
                 int shift = -1074 - _e;
                 BigInteger ea = Exact(a) << shift, num = _n - ea, den = (Exact(b) << shift) - ea;
-                if (den.IsZero) return 0;
+                if (den.IsZero) return (BigInteger.Zero, BigInteger.One);
                 if (den.Sign < 0) { num = -num; den = -den; }
-                if (num.Sign <= 0) return 0;
-                if (num >= den) return 1;
-                int k = BitLength(den) - BitLength(num) + 66;
-                BigInteger q = BigInteger.DivRem(num << k, den, out BigInteger rem);
-                if (!rem.IsZero) q |= BigInteger.One;
-                return ToDouble(q, -k);
+                if (num.Sign <= 0) return (BigInteger.Zero, BigInteger.One);
+                if (num >= den) return (BigInteger.One, BigInteger.One);
+                return (num, den);
             }
         }
 

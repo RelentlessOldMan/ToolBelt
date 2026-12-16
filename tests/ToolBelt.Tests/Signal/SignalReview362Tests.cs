@@ -108,7 +108,10 @@ namespace ToolBelt.Tests.Signal
                 for (int i = 0; i < got.Length; i++)
                 {
                     double want = reference[i] * Math.Pow(2, -600);
-                    if (!Same(got[i], want)) throw new CheckFailedException($"rate {rate:R} [{i}]: {got[i]:R} for {want:R}");
+                    // scaled back onto the subnormal grid the reference is rounded a second time, so it may be a step (ε) off
+                    // the frequency rounded once (round 364; SignalReview364Tests grades these against the exact value)
+                    bool step = Math.Abs(want) < 2.2250738585072014e-308 && Math.Abs(got[i] - want) == double.Epsilon;
+                    if (!Same(got[i], want) && !step) throw new CheckFailedException($"rate {rate:R} [{i}]: {got[i]:R} for {want:R}");
                 }
             }
             Check.True(Hilbert.InstantaneousFrequency(x, 1000 * double.Epsilon)[5] != 0, "1000ε");
