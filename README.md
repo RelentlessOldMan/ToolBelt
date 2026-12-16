@@ -890,6 +890,7 @@ tests/
       SignalReview364Tests.cs (round 364: crossings, pulse times, instantaneous frequencies and the correlation peak rounded once, Convolve's cancellation check near 2^1014, the means' sign of zero, SavitzkyGolay on silence, Convolve with difference kernels)
       SignalReview365Tests.cs (round 365: WelchPsd's and Multitaper's quiet bins beside loud ones, Convolve's results at powers of two, Wrap near odd multiples of π, Decimate on subnormal blocks)
       SignalReview366Tests.cs (round 366: Unwrap's huge jumps, WelchPsd's zero-weight samples, Spectrum.Power rounded once, SavitzkyGolay and Convolve on subnormal operands)
+      SignalReview367Tests.cs (round 367: CrossCorrelationPeak's near-ties past the budget, exact ties, the comparison's rounding and long ties)
     Objects/
       ActivatorUtilsTests.cs
       AttributeCacheTests.cs
