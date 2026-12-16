@@ -51,9 +51,13 @@ namespace ToolBelt.Signal
         // to the even one.
         private static double ProductQuotient(double x, double y, long n)
         {
+            // A y under 2^-1021 (with x ≤ n) gives a result on the 2^-1074 grid: worked in integers, never touching the slow
+            // subnormal arithmetic (a rate of 3e-308 took 4.5 times as long as 48 kHz through the estimate).
+            if (y > 0 && y < 4.4501477170144028E-308 && x >= 0 && x <= n && x == Math.Floor(x) && n < 2147483648L) return SubnormalQuotient((long)x, y, n);
             double q = x * y / n;
             if (double.IsInfinity(q)) q = x * (y / n);
             if (double.IsInfinity(q) || double.IsNaN(q) || !(x > 0) || !(y > 0)) return q;
+            if (q < 4.4501477170144028E-308 && x == Math.Floor(x) && x < 2147483648.0 && n < 2147483648L) return SubnormalQuotient((long)x, y, n);
             if (TryNearest(x, y, n, out double near)) return near;
             for (int i = 0; i < 64; i++)
             {
@@ -75,15 +79,22 @@ namespace ToolBelt.Signal
         // in 2^52 of an ulp, and q is kept when that is under half the gap to its nearer neighbour. Scaled back, it is the
         // nearest to x·y/n when it stays normal. Only a quotient near a midpoint goes on to the exact comparison (done every
         // time, the bin axis took more than twice as long as the FFT it labels; tried only on the estimate, a quarter of the
-        // bins of a length not a power of two, and every bin at a rate outside 2^±500, still took it).
+        // bins of a length not a power of two, and every bin at a rate outside 2^±500, still took it). A subnormal factor
+        // is scaled up by 2^600 first (exact): refused, every bin at a subnormal rate took the exact comparison, 20 times
+        // as long as at 48 kHz.
         private static bool TryNearest(double x, double y, long n, out double result)
         {
             result = 0;
             const double MinNormal = 2.2250738585072014E-308;
-            if (!(x >= MinNormal && y >= MinNormal && n < (1L << 53))) return false;
-            int ex = Exponent(x), ey = Exponent(y);
-            x *= PowerOfTwo(-ex);
-            y *= PowerOfTwo(-ey);
+            if (!(x > 0 && y > 0 && n < (1L << 53))) return false;
+            int ex = 0, ey = 0;
+            if (x < MinNormal) { x *= PowerOfTwo(600); ex = -600; }
+            if (y < MinNormal) { y *= PowerOfTwo(600); ey = -600; }
+            int fx = Exponent(x), fy = Exponent(y);
+            x *= PowerOfTwo(-fx);
+            y *= PowerOfTwo(-fy);
+            ex += fx;
+            ey += fy;
             double m = n;
             TwoProduct(x, y, out double p, out double pe);
             double q = p / m;
@@ -101,6 +112,34 @@ namespace ToolBelt.Signal
                 q = Next(q, residual > 0 ? 1 : -1);
             }
             return false;
+        }
+
+        // k·y/n (k, n under 2^31, y > 0) rounded once, for a result under 2^-1021 (y under it and k ≤ n, or from an
+        // estimate a few ulps off), so a whole number of 2^-1074 up to 2^53: with y = M·2^E, that number is k·M·2^(E + 1074)/n, under 2^84, divided
+        // in 128-bit integers. TryNearest finds only normal results, so every bin at a subnormal rate went to the exact
+        // comparison.
+        private static double SubnormalQuotient(long k, double y, long n)
+        {
+            var (m, e) = Split(y);
+            Multiply((ulong)k, (ulong)m, out ulong high, out ulong low);
+            int shift = e + 1074;                                           // ≥ 0; the product stays under 2^84 shifted
+            if (shift >= 64) { high = low << (shift - 64); low = 0; }
+            else if (shift > 0) { high = (high << shift) | (low >> (64 - shift)); low <<= shift; }
+            ulong d = (ulong)n, top = (high << 32) | (low >> 32);           // high < 2^20, so top < 2^52
+            ulong current = ((top % d) << 32) | (low & 0xFFFFFFFF);         // top % d < n < 2^31
+            ulong quotient = ((top / d) << 32) | (current / d), rem = current % d;
+            if (2 * rem > d || (2 * rem == d && (quotient & 1) != 0)) quotient++;
+            return BitConverter.Int64BitsToDouble((long)quotient);          // quotient·2^-1074 for quotient ≤ 2^53
+        }
+
+        // x·y as a 128-bit integer.
+        private static void Multiply(ulong x, ulong y, out ulong high, out ulong low)
+        {
+            ulong x0 = x & 0xFFFFFFFF, x1 = x >> 32, y0 = y & 0xFFFFFFFF, y1 = y >> 32;
+            ulong p00 = x0 * y0, p01 = x0 * y1, p10 = x1 * y0, p11 = x1 * y1;
+            ulong middle = (p00 >> 32) + (p01 & 0xFFFFFFFF) + (p10 & 0xFFFFFFFF);
+            low = (middle << 32) | (p00 & 0xFFFFFFFF);
+            high = p11 + (p01 >> 32) + (p10 >> 32) + (middle >> 32);
         }
 
         // The exponent of a normal x > 0 (x in [2^e, 2^(e+1))).
@@ -165,10 +204,29 @@ namespace ToolBelt.Signal
             // f·N/fs rounded twice (the product, then the quotient), so a frequency just off a midpoint went to the far bin
             // (3099.659649122807 Hz, N 2850, 8020 Hz gave 1102 for 1101): the bin is corrected against the exact midpoints
             // f·2N = (2b ± 1)·fs.
-            while (b < max && CompareProducts(frequency, 2L * fftLength, sampleRate, 2L * b + 1) >= 0) b++;
-            while (b > 0 && CompareProducts(frequency, 2L * fftLength, sampleRate, 2L * b - 1) < 0) b--;
+            while (b < max && CompareMidpoint(frequency, 2L * fftLength, sampleRate, 2L * b + 1) >= 0) b++;
+            while (b > 0 && CompareMidpoint(frequency, 2L * fftLength, sampleRate, 2L * b - 1) < 0) b--;
             return b;
         }
+
+        // The sign of x·a − y·b (a, b ≥ 0 and under 2^34), in doubles where both products split exactly into a double and
+        // its error (Dekker): rounding is monotonic, so products that round apart are in that order, and products that round
+        // alike are ordered by their errors. Taken exactly every time, two BigInteger comparisons made NearestBin 700 times
+        // as long as rounding f·N/fs.
+        private static int CompareMidpoint(double x, long a, double y, long b)
+        {
+            if (InSplitRange(x) && InSplitRange(y))
+            {
+                TwoProduct(x, a, out double p1, out double e1);
+                TwoProduct(y, b, out double p2, out double e2);
+                if (p1 != p2) return p1 > p2 ? 1 : -1;
+                return e1 == e2 ? 0 : e1 > e2 ? 1 : -1;
+            }
+            return CompareProducts(x, a, y, b);
+        }
+
+        // 0, or a magnitude in [2^-900, 2^900]: its products with integers under 2^34 split exactly.
+        private static bool InSplitRange(double x) => x == 0 || (Math.Abs(x) >= 1.1830521861667747E-271 && Math.Abs(x) <= 8.452712498170644E+270);
 
         private static void ValidateArgs(int fftLength, double sampleRate)
         {

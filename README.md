@@ -884,6 +884,7 @@ tests/
       SignalReview358Tests.cs (round 358: lengths past .NET Framework's array limit, and unchecked filter lengths past Array.MaxLength)
       SignalReview359Tests.cs (round 359: the subnormal view in CycleMeasurements, and exact fallbacks in Convolution, ToRate and BinFrequencies made cheap)
       SignalReview360Tests.cs (round 360: provable double fast paths ahead of the exact ones in Convolution, Decimate, Wrap, Quantizer and BinFrequencies)
+      SignalReview361Tests.cs (round 361: exact Decimate means and Window gains, Hampel scaling, fast paths for Quantizer outside 2^±400, NearestBin, subnormal BinFrequencies and Wrap past 2^40)
     Objects/
       ActivatorUtilsTests.cs
       AttributeCacheTests.cs

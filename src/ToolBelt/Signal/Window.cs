@@ -107,14 +107,14 @@ namespace ToolBelt.Signal
             // sum that overflows divides each entry first.
             RequireFinite(window);
             double sum = Sum(window, 1);
-            if (!double.IsInfinity(sum)) return sum / window.Length;
+            if (!double.IsNaN(sum)) return sum / window.Length;
             // The exact mean, rounded once: each entry divided by n rounded on its own ([M, M, −M, −M⁻, 0] gave 4.99e291
             // for 3.99e291), and scaled by 2^-k first a small entry was rounded away ([M, M, −M, −M, 3ε] gave 0 for ε).
-            return ExactMean(window);
+            return ExactMean(window, window.Length, 0);
         }
 
-        // The mean of finite values, exactly, rounded once.
-        private static double ExactMean(double[] values)
+        // The sum of finite values divided by divisor, times 2^shift, exactly, rounded once.
+        private static double ExactMean(double[] values, int divisor, int shift)
         {
             int e0 = int.MaxValue;
             foreach (double v in values) if (v != 0) e0 = Math.Min(e0, Decompose(v).Exponent);
@@ -127,9 +127,9 @@ namespace ToolBelt.Signal
             }
             if (sum.IsZero) return 0;
             // 64 bits past the sum's, with what the division drops folded into a sticky last bit, so ToDouble rounds once.
-            BigInteger q = BigInteger.DivRem(BigInteger.Abs(sum) << 96, values.Length, out BigInteger rem);
+            BigInteger q = BigInteger.DivRem(BigInteger.Abs(sum) << 96, divisor, out BigInteger rem);
             if (!rem.IsZero) q |= BigInteger.One;
-            double r = ToDouble(q, e0 - 96);
+            double r = ToDouble(q, e0 - 96 + shift);
             return sum.Sign < 0 ? -r : r;
         }
 
@@ -165,19 +165,23 @@ namespace ToolBelt.Signal
         }
 
         // Σ v·scale, compensated (Neumaier): a plain sum lost a cancelling window's result ([1, 1, −(1 − 2^-53) ×2, 0]
-        // summed to 2^-53 for 2^-52, so the gain was half and the bandwidth 4× off). An overflowing sum gives ∞, not the
-        // NaN the compensation would make of it.
+        // summed to 2^-53 for 2^-52, so the gain was half and the bandwidth 4× off). The compensation's own sum rounds too
+        // (within about n·2^-106 of Σ|v|), so the result is kept only above n·2^-40 of Σ|v|, where that is under 2^-13 of
+        // its ulp; below, or when the sum overflows, NaN asks for the exact sum: [2^200, 2^100, 1, −2^100, −2^200] summed
+        // to 0, so its gain was 0 and its bandwidth threw.
         private static double Sum(double[] window, double scale)
         {
-            double s = 0, c = 0;
+            double s = 0, c = 0, magnitude = 0;
             foreach (var v in window)
             {
                 double x = v * scale, t = s + x;
-                if (double.IsInfinity(t)) return t;
+                if (double.IsInfinity(t)) return double.NaN;
                 c += Math.Abs(s) >= Math.Abs(x) ? (s - t) + x : (x - t) + s;
                 s = t;
+                magnitude += Math.Abs(x);
             }
-            return s + c;
+            double r = s + c;
+            return Math.Abs(r) > window.Length * 9.094947017729282E-13 * magnitude ? r : double.NaN;   // 2^-40
         }
 
         private static double SumOfSquares(double[] window, double scale)
@@ -208,6 +212,7 @@ namespace ToolBelt.Signal
             if (max == 0) throw new ArgumentException("The window is all zeros.", nameof(window));
             double scale = max > 3.1217485503159922e144 ? Math.Pow(2, -600) : max < 3.2033329522929615e-145 ? Math.Pow(2, 600) : 1;   // 2^±480
             double sum = Sum(window, scale), sumSq = SumOfSquares(window, scale);
+            if (double.IsNaN(sum)) sum = ExactMean(window, 1, scale == 1 ? 0 : scale > 1 ? 600 : -600);
             if (sum == 0) throw new ArgumentException("The window sums to zero.", nameof(window));
             // A cancelling window's sum can be tiny, and its square underflowed: [2^-30, −2^-30, 2^-540] gave ∞ for 6.7e307.
             // The sum is taken as m·2^e with m in [1, 2) (exact), and 2^-2e applied last: the bandwidth is at least 1, so only

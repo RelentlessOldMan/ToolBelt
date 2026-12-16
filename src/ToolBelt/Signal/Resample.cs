@@ -126,48 +126,24 @@ namespace ToolBelt.Signal
             var result = new double[outLen];
             for (int i = 0; i < outLen; i++)
             {
-                double sum = 0, magnitude = 0;
                 bool finite = true;
-                for (int j = 0; j < factor; j++)
+                for (int j = 0; j < factor && finite; j++)
                 {
                     double x = samples[i * factor + j];
-                    sum += x;
-                    magnitude += Math.Abs(x);
-                    finite &= !double.IsInfinity(x) && !double.IsNaN(x);
+                    finite = !double.IsInfinity(x) && !double.IsNaN(x);
                 }
-                // The sum overflowed for representable samples; ∞ then plus a −∞ sample is NaN, so NaN is retried too. Finite
-                // samples are averaged exactly, rounded once: the retry scaled by 2^-32 lost the low bits of a small member
-                // ([M, M, −M, −M, 1e-310] by 5 was 5e-4 off). Summing x/factor had rounded every term, so three
-                // double.MaxValue samples gave ∞. With an infinite sample, the scaled sum gives its ∞ or NaN.
-                if (double.IsInfinity(sum) || double.IsNaN(sum))
-                {
-                    if (finite) { result[i] = Mean(samples, i * factor, factor); continue; }
-                    sum = 0;
-                    for (int j = 0; j < factor; j++) sum += samples[i * factor + j] * Down32;
-                    result[i] = sum / factor * Up32;
-                }
-                // Members that cancel left the small ones' sum to rounding ([1e16, 1e16, 1, −1e16, −1e16] by 5 gave 0 for
-                // 0.2, though the same block near the top of the range took the exact path and gave 0.2): a block whose sum
-                // is below 2^-20 of its magnitude is averaged exactly too.
-                else if (Math.Abs(sum) < magnitude * 9.5367431640625e-07) result[i] = Mean(samples, i * factor, factor);
-                else
-                {
-                    // The sum and the division each rounded, so constant blocks drifted by an ulp ([0.1 ×3] by 3 gave
-                    // 0.10000000000000002, half of random constant blocks did). The second pass adds back what the mean
-                    // missed: for a constant block every difference is the same few ulps, summed exactly, so it is exact.
-                    // Near the range's ends a difference can overflow; it is then taken scaled by 2^-32, which rounds as the
-                    // unscaled one does, so the block's mean does not change with its scale.
-                    double mean = sum / factor, rest = 0;
-                    for (int j = 0; j < factor; j++) rest += samples[i * factor + j] - mean;
-                    double corrected = mean + rest / factor;
-                    if (double.IsInfinity(corrected) || double.IsNaN(corrected))
-                    {
-                        rest = 0;
-                        for (int j = 0; j < factor; j++) rest += samples[i * factor + j] * Down32 - mean * Down32;
-                        corrected = mean + rest / factor * Up32;
-                    }
-                    result[i] = double.IsInfinity(corrected) || double.IsNaN(corrected) ? mean : corrected;
-                }
+                // A finite block is averaged exactly, rounded once (settled in doubles when that is certain). A plain sum
+                // with a correction pass was a few ulps off on ordinary blocks ([1, 0.1, 0, 0, −1] by 5 gave
+                // 0.020000000000000018) and up to 2^20 off where members cancelled to just above the 2^-20 of their
+                // magnitude that sent a block exact, so the same block gave different means at different scales (overflow
+                // sent it exact too). Before that: a sum that overflowed was retried scaled by 2^-32, which lost a small
+                // member's low bits; x/factor summed rounded every term (three double.MaxValue samples gave ∞); members
+                // that cancelled left the small ones' sum to rounding ([1e16, 1e16, 1, −1e16, −1e16] by 5 gave 0 for 0.2).
+                if (finite) { result[i] = Mean(samples, i * factor, factor); continue; }
+                // With an infinite or NaN sample, the scaled sum gives its ∞ or NaN.
+                double sum = 0;
+                for (int j = 0; j < factor; j++) sum += samples[i * factor + j] * Down32;
+                result[i] = sum / factor * Up32;
             }
             return result;
         }
@@ -230,20 +206,29 @@ namespace ToolBelt.Signal
         }
 
         // The mean of samples[start .. start + count) rounded once: settled in doubles when that is certain, otherwise exactly.
-        private static double Mean(double[] samples, int start, int count) =>
-            TryMean(samples, start, count, out double mean) ? mean : ExactMean(samples, start, count);
+        private static double Mean(double[] samples, int start, int count)
+        {
+            if (TryMean(samples, start, count, 1, out double mean)) return mean;
+            // A mean below 2^-900 is settled at 2^600 times the samples (exact), when it scales back to a normal double
+            // exactly: every block of tiny samples went exact, 14 times as long as samples near 1.
+            if (Math.Abs(mean) < 1.1830521861667747E-271 && TryMean(samples, start, count, Up, out mean) && Math.Abs(mean) >= 1.7210290925524478E-127)
+                return mean * Down;                                         // 2^-422 times 2^600 is 2^-1022 back
+            return ExactMean(samples, start, count);
+        }
 
         // The sum is taken with every addition's error kept (TwoSum) and the errors summed with a bound on their rounding;
         // then q = sum / count is checked by splitting q·count exactly into a double and its error (Dekker): q is kept when
         // the sum minus q·count is further than the bounds from half of count's gap around q (q's neighbours are tried
         // next). Only a mean near a midpoint, or outside 2^-900 to 2^990, is left to the exact sum.
-        private static bool TryMean(double[] samples, int start, int count, out double mean)
+        // The samples are taken times scale, a power of two that leaves them exact. mean is left at the first q tried when
+        // it is not settled, for the caller to see its size.
+        private static bool TryMean(double[] samples, int start, int count, double scale, out double mean)
         {
             mean = 0;
             double s = 0, c = 0, size = 0;
             for (int j = 0; j < count; j++)
             {
-                double x = samples[start + j], sum = s + x, v = sum - s, e = (s - (sum - v)) + (x - v);
+                double x = samples[start + j] * scale, sum = s + x, v = sum - s, e = (s - (sum - v)) + (x - v);
                 s = sum;
                 c += e;
                 size += Math.Abs(e);
@@ -251,21 +236,23 @@ namespace ToolBelt.Signal
             if (double.IsInfinity(s) || double.IsNaN(s)) return false;
             double bound = size * count * 4.4408920985006262e-16;            // count roundings of c, each under 2^-53 of size
             double m = count, q = (s + c) / m;
-            if (q == 0) { if (s == 0 && c == 0 && bound == 0) return true; return false; }   // exactly 0
+            mean = q;
+            if (q == 0) return s == 0 && c == 0 && bound == 0;              // exactly 0
+            const double Split = 134217729.0;                               // 2^27 + 1
+            double t = Split * m, mh = t - (t - m), ml = m - mh, limit = 1.0463951242053392E+298 / m;   // 2^990 / count
             for (int step = 0; step < 4; step++)
             {
                 double aq = Math.Abs(q);
-                if (!(aq >= 1.1830521861667747E-271 && aq <= 1.0463951242053392E+298 / m)) return false; // 2^-900, 2^990
-                const double Split = 134217729.0;                           // 2^27 + 1
-                double p = q * m, t = Split * q, qh = t - (t - q), ql = q - qh;
-                t = Split * m;
-                double mh = t - (t - m), ml = m - mh;
+                if (!(aq >= 1.1830521861667747E-271 && aq <= limit)) return false;   // 2^-900
+                t = Split * q;
+                double p = q * m, qh = t - (t - q), ql = q - qh;
                 double pe = ((qh * mh - p) + qh * ml + ql * mh) + ql * ml;  // q·count = p + pe exactly
                 double h = s - p, v = h - s, he = (s - (h - v)) + (-p - v); // s − p = h + he exactly
                 double rest = (he - pe) + c, residual = h + rest;
                 double error = bound + (Math.Abs(he) + Math.Abs(pe) + Math.Abs(c) + Math.Abs(h)) * 4.4408920985006262e-16;
                 long bits = BitConverter.DoubleToInt64Bits(q);
-                double gap = Math.Min(Math.Abs(BitConverter.Int64BitsToDouble(bits + 1) - q), Math.Abs(q - BitConverter.Int64BitsToDouble(bits - 1)));
+                double gap = Math.Abs(BitConverter.Int64BitsToDouble(bits + 1) - q);  // the gap away from 0
+                if ((bits & 0xFFFFFFFFFFFFFL) == 0) gap *= 0.5;             // at a power of two (normal here) the gap towards 0 is half
                 if (Math.Abs(residual) + error < 0.5 * m * gap * (1 - 1.0 / (1 << 20))) { mean = q; return true; }
                 // the sum lies past q's midpoint towards the residual's side (or too near it to tell)
                 q = BitConverter.Int64BitsToDouble(bits + ((residual > 0) == (q > 0) ? 1 : -1));

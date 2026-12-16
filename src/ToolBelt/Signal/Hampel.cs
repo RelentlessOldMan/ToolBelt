@@ -68,14 +68,26 @@ namespace ToolBelt.Signal
                     // ([−4, 2^-400/ε, −4, 4, −2]·ε kept an outlier), so a window holding any value near the subnormal range is
                     // scaled up too (its median or MAD can round there, even to 0), by as much as its largest value allows.
                     // Otherwise every nonzero deviation is at least 2^-1021, so a threshold rounded below 2^-1022 cannot matter.
+                    // The scale is always 2^600: kept below 2^1000/largest, a window holding values from 2^399 up beside tiny
+                    // ones was scaled too little or not at all ([2^1000, −2ε, −2ε, 0, 3ε, 0, 0, 2ε, −2^1000] kept the 3ε). Values
+                    // that overflow to ∞ stay above the rest, so with the median and MAD below 2^1021 the ranks, the MAD and the
+                    // decision for a sample that stays finite all hold; otherwise the window is worked at scale 1, where the
+                    // median, the MAD or the sample (at least 2^424, far past any threshold tiny values could move) is too large
+                    // for tiny values to matter.
                     window.Scale = 1;
                     double largest = Largest(window, count);
-                    double up = largest > 0 && largest < Huge && (largest < Tiny || SmallestNonzero(window, count) < Near) ? UpFor(largest) : 1;
+                    double up = largest > 0 && (largest < Tiny || SmallestNonzero(window, count) < Near) ? Up : 1;
                     window.Scale = up;
 
-                    int mid = count / 2;
-                    double median = count % 2 != 0 ? window[mid] : Midpoint(window[mid - 1], window[mid]);
+                    double median = Median(window, count);
                     double mad = Mad(window, count, median);
+                    if (up != 1 && !(Math.Abs(median) <= Limit && mad <= Limit
+                        && (!double.IsInfinity(samples[i] * up) || double.IsInfinity(samples[i]))))
+                    {
+                        window.Scale = up = 1;
+                        median = Median(window, count);
+                        mad = Mad(window, count, median);
+                    }
                     // When the window is essentially constant, sigma collapses to 0 and the threshold with
                     // it — so any point that differs from the median is (correctly) flagged as an outlier.
                     // A NaN whose median is NaN too (a window of −∞ and +∞) is left as it is, and not counted: CountOutliers
@@ -104,15 +116,14 @@ namespace ToolBelt.Signal
             return lo < count ? Math.Min(smallest, sorted[lo]) : smallest;
         }
 
-        // 2^k with k = min(600, 999 − floor(log2 largest)), so the largest value stays below 2^1000 (largest < 2^999).
-        private static double UpFor(double largest)
-        {
-            int e = (int)((BitConverter.DoubleToInt64Bits(largest) >> 52) & 0x7FF) - 1023;   // subnormal: −1023, so k = 600
-            int k = Math.Min(600, 999 - e);
-            return BitConverter.Int64BitsToDouble((long)(k + 1023) << 52);
-        }
+        private const double Up = 4.149515568880993e180;                   // 2^600
+        private const double Limit = 2.247116418577895e307;                // 2^1021
 
-        private static readonly double Huge = Math.Pow(2, 999);
+        private static double Median(RankWindow sorted, int count)
+        {
+            int mid = count / 2;
+            return count % 2 != 0 ? sorted[mid] : Midpoint(sorted[mid - 1], sorted[mid]);
+        }
 
         // The largest finite |value| in the window (0 if none). The infinities sit at the ends.
         private static double Largest(RankWindow sorted, int count)

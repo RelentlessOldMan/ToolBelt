@@ -177,9 +177,10 @@ namespace ToolBelt.Signal
             if (Math.Abs(angle) <= Math.PI) return angle == -Math.PI ? Math.PI : angle;
             // angle % (2·Math.PI) reduced modulo the rounded 2π, 2.4e-16 short, and the shortfall grew with every turn: 0.39
             // rad off at 1e16, unrelated at 1e17 (Math.Sin reduces exactly). The angle is reduced exactly against 2π to
-            // 1,200 bits, enough for any double, and rounded once. Below 2^40 it is reduced in doubles first, and kept when that
-            // is provably the same answer: exactly, every angle past π took 50 to 85 times as long as one within it.
-            if (TryReduce(angle, out double reduced)) return reduced;
+            // 1,200 bits, enough for any double, and rounded once. It is reduced in doubles first (below 2^40 against 2π in
+            // three parts, above it against a window of 1/(2π)'s bits), and kept when that is provably the same answer:
+            // exactly, every angle past π took 50 to 85 times as long as one within it, and past 2^40 18 times as long.
+            if (TryReduce(angle, out double reduced) || TryReduceLarge(angle, out reduced)) return reduced;
             long bits = BitConverter.DoubleToInt64Bits(angle);
             int exp = (int)((bits >> 52) & 0x7FF);                         // |angle| > π, so normal
             BigInteger mantissa = (bits & 0xFFFFFFFFFFFFFL) | (1L << 52);
@@ -222,6 +223,91 @@ namespace ToolBelt.Signal
             reduced = angle < 0 ? -w : w;
             return true;
         }
+
+        // angle − n·2π as TryReduce, for any |angle| > π (Payne and Hanek): with |angle| = m·2^e, the fraction of a turn
+        // is m·2^e/(2π) modulo 1, so the bits of 1/(2π) at 2^-1 .. 2^-e only make whole turns, and the 192 below them,
+        // times m modulo 2^192, give the fraction within m·2^-192 < 2^-139 (bits past them, and 1/(2π)'s own error past
+        // 2^-1200, add less). Taken to the nearest whole turn (a fraction in [−1/2, 1/2]), its leading 106 bits are scaled
+        // by 2π in doubles with an error bound, and kept under the same test as TryReduce. No angle's remainder is within
+        // 2^-62 of 0, so the 192 bits always hold more than 106 past the leading one.
+        private static bool TryReduceLarge(double angle, out double reduced)
+        {
+            reduced = 0;
+            long bits = BitConverter.DoubleToInt64Bits(angle);
+            int e = (int)((bits >> 52) & 0x7FF) - 1075;                     // |angle| > π, so normal
+            ulong m = (ulong)(bits & 0xFFFFFFFFFFFFFL) | (1UL << 52);
+            Multiply(m, InverseBits(e + 129), out ulong h0, out ulong x0);
+            Multiply(m, InverseBits(e + 65), out ulong h1, out ulong l1);
+            // modulo 2^192: what carries past it is whole turns
+            ulong x1 = unchecked(h0 + l1), x2 = unchecked(h1 + m * InverseBits(e + 1) + (x1 < h0 ? 1UL : 0));
+            bool negative = x2 >> 63 != 0;                                  // a fraction past 1/2: 2^192 − 1 − x turns back
+            if (negative)
+            {
+                x0 = ~x0;                                                   // 2^-192 short, inside the bound's 2^-128
+                x1 = ~x1;
+                x2 = ~x2;
+            }
+            int lz = 0;
+            while (lz < 100 && x2 >> 63 == 0)
+            {
+                x2 = (x2 << 1) | (x1 >> 63);
+                x1 = (x1 << 1) | (x0 >> 63);
+                x0 <<= 1;
+                lz++;
+            }
+            if (lz == 100) return false;
+            // the fraction is x·2^(−192 − lz): its leading 53 bits and the next 53
+            double fh = (x2 >> 11) * PowerOfTwo(-53 - lz), fl = (((x2 & 0x7FF) << 42) | (x1 >> 22)) * PowerOfTwo(-106 - lz);
+            const double P1 = 6.283185307179586, P2 = 2.4492935982947064e-16, P3 = -5.989539619436679e-33;
+            TwoProduct(fh, P1, out double p, out double pe);
+            TwoProduct(fh, P2, out double q, out double qe);
+            double rest = pe + (q + (fl * P1 + (qe + fl * P2 + fh * P3)));
+            TwoSum(p, rest, out double w, out double d);
+            if (!(Math.Abs(w) < 3.1415926) || w == 0) return false;
+            // the fraction's truncation (under 2^-139 of a turn), the bits past fl and the roundings in rest
+            double bound = Math.Abs(w) * 1.262177448353619e-29 + 2.938735877055719e-39;     // 2^-96, 2^-128
+            long wb = BitConverter.DoubleToInt64Bits(w);
+            double gap = Math.Min(Math.Abs(BitConverter.Int64BitsToDouble(wb + 1) - w), Math.Abs(w - BitConverter.Int64BitsToDouble(wb - 1)));
+            if (!(Math.Abs(d) + bound < 0.5 * gap * (1 - 1.0 / (1 << 20)))) return false;
+            reduced = negative != (angle < 0) ? -w : w;
+            return true;
+        }
+
+        // The 64 bits of 1/(2π) from 2^-start down (bit 2^-i for i < 1 is 0).
+        private static ulong InverseBits(int start)
+        {
+            int i = start - 1;                                              // from 0 at 2^-1
+            if (i < 0) return i <= -64 ? 0 : InverseWord(0) >> -i;
+            int w = i >> 6, shift = i & 63;
+            ulong v = InverseWord(w) << shift;
+            return shift == 0 ? v : v | InverseWord(w + 1) >> (64 - shift);
+        }
+
+        private static ulong InverseWord(int w) => w < InverseTwoPi.Length ? InverseTwoPi[w] : 0;
+
+        // 1/(2π) to 1,280 bits in 64-bit words, the first holding 2^-1 .. 2^-64: 2^2480 / round(2π·2^1200), right past 2^-1200.
+        private static readonly ulong[] InverseTwoPi = ComputeInverseTwoPi();
+
+        private static ulong[] ComputeInverseTwoPi()
+        {
+            BigInteger v = (BigInteger.One << (TwoPiBits + 1280)) / ComputeTwoPi();   // TwoPiScaled is set after this field
+            var words = new ulong[20];
+            for (int w = 0; w < words.Length; w++) words[w] = (ulong)((v >> (1280 - 64 * (w + 1))) & ulong.MaxValue);
+            return words;
+        }
+
+        // x·y as a 128-bit integer.
+        private static void Multiply(ulong x, ulong y, out ulong high, out ulong low)
+        {
+            ulong x0 = x & 0xFFFFFFFF, x1 = x >> 32, y0 = y & 0xFFFFFFFF, y1 = y >> 32;
+            ulong p00 = x0 * y0, p01 = x0 * y1, p10 = x1 * y0, p11 = x1 * y1;
+            ulong middle = (p00 >> 32) + (p01 & 0xFFFFFFFF) + (p10 & 0xFFFFFFFF);
+            low = (middle << 32) | (p00 & 0xFFFFFFFF);
+            high = p11 + (p01 >> 32) + (p10 >> 32) + (middle >> 32);
+        }
+
+        // 2^e for e in −1022 .. 1023.
+        private static double PowerOfTwo(int e) => BitConverter.Int64BitsToDouble((long)(e + 1023) << 52);
 
         // x·y = p + e exactly, for x·y and its halves well inside the normal range.
         private static void TwoProduct(double x, double y, out double p, out double e)

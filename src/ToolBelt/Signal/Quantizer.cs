@@ -20,6 +20,12 @@ namespace ToolBelt.Signal
         private readonly double _scale;
         // min and max − min in units of 2^-1074, made once for the exact comparisons.
         private readonly BigInteger _exactMin, _exactRange;
+        // min and max times _fast, a power of two that brings the larger into [1, 2), for the checks in doubles (0 when
+        // the smaller is then outside 2^±400, where the splits are not exact). Unscaled, a range outside [2^-400, 2^400]
+        // (±1e125, ±1e-125) sent every value to BigIntegers, 9 to 33 times as long as over [−1, 1].
+        private readonly double _fast, _fastMin, _fastMax;
+        private readonly int _centerExponent;                               // a centre found in that frame is w·2^this
+        private readonly double _centerScale;                               // 2^_centerExponent, or 0 past the normal range
 
         /// <summary>Number of bits of resolution.</summary>
         public int Bits { get; }
@@ -49,6 +55,17 @@ namespace ToolBelt.Signal
             _step = step;
             _exactMin = Exact(min);
             _exactRange = Exact(max) - _exactMin;
+            long top = (BitConverter.DoubleToInt64Bits(Math.Max(Math.Abs(min), Math.Abs(max))) >> 52) & 0x7FF;
+            double fast = Math.Pow(2, 1023 - top);                         // the larger is normal: the range is at least 2^-500
+            double fastMin = min * fast, fastMax = max * fast;
+            if (Splittable(fastMin) && Splittable(fastMax) && fastMin / fast == min && fastMax / fast == max)
+            {
+                _fast = fast;
+                _centerExponent = -(bits + 1) - (_scale == 1 ? 0 : 600) - (1023 - (int)top);
+                if (_centerExponent >= -1022 && _centerExponent <= 1023) _centerScale = Math.Pow(2, _centerExponent);
+                _fastMin = fastMin;
+                _fastMax = fastMax;
+            }
         }
 
         /// <summary>The integer code (0 .. 2ᴺ−1) for <paramref name="value"/>, clamped to range (±∞ included). NaN has no code.</summary>
@@ -84,11 +101,13 @@ namespace ToolBelt.Signal
         // compared exactly.
         private int EdgeSign(double v, int edge)
         {
-            if (Splittable(_min) && Splittable(_max) && Math.Abs(v) < 8.452712498170644e+270)          // 2^900
+            // all in the frame scaled by _fast, when v scales exactly too (its sign is the same there)
+            double w = v * _fast;
+            if (_fast != 0 && w / _fast == v && Math.Abs(w) < 8.452712498170644e+270)          // 2^900
             {
-                TwoProduct(edge - (double)_levels, _min, out double p1, out double e1);
-                TwoProduct(-(double)edge, _max, out double p2, out double e2);
-                TwoSum(v * _levels, p1, out double s1, out double t1);
+                TwoProduct(edge - (double)_levels, _fastMin, out double p1, out double e1);
+                TwoProduct(-(double)edge, _fastMax, out double p2, out double e2);
+                TwoSum(w * _levels, p1, out double s1, out double t1);
                 TwoSum(s1, p2, out double s2, out double t2);
                 double rest = ((t1 + t2) + e1) + e2;
                 double bound = (Math.Abs(t1) + Math.Abs(t2) + Math.Abs(e1) + Math.Abs(e2)) * 8.881784197001252e-16; // 2^-50
@@ -152,10 +171,10 @@ namespace ToolBelt.Signal
         private bool TryCenter(int code, out double center)
         {
             center = 0;
-            if (!Splittable(_min) || !Splittable(_max)) return false;
+            if (_fast == 0) return false;
             double b = 2.0 * code + 1, a = 2.0 * _levels - b;
-            TwoProduct(a, _min, out double p1, out double e1);
-            TwoProduct(b, _max, out double p2, out double e2);
+            TwoProduct(a, _fastMin, out double p1, out double e1);
+            TwoProduct(b, _fastMax, out double p2, out double e2);
             TwoSum(p1, p2, out double s, out double t);
             double rest = (t + e1) + e2;
             double bound = (Math.Abs(t) + Math.Abs(e1) + Math.Abs(e2)) * 8.881784197001252e-16;   // 2^-50
@@ -168,8 +187,16 @@ namespace ToolBelt.Signal
             long bits = BitConverter.DoubleToInt64Bits(w);
             double gap = Math.Min(Math.Abs(BitConverter.Int64BitsToDouble(bits + 1) - w), Math.Abs(w - BitConverter.Int64BitsToDouble(bits - 1)));
             if (!(Math.Abs(d) + bound < 0.5 * gap * (1 - 1.0 / (1 << 20)))) return false;
-            center = w / (2.0 * _levels) / _scale;                         // powers of two
-            return Math.Abs(center) >= 2.2250738585072014e-308;
+            center = _centerScale != 0 ? w * _centerScale : TimesPowerOfTwo(w, _centerExponent);
+            return Math.Abs(center) >= 2.2250738585072014e-308 && !double.IsInfinity(center);
+        }
+
+        // x·2^n in steps all one way, so a normal finite result was never rounded on the way.
+        private static double TimesPowerOfTwo(double x, int n)
+        {
+            for (; n > 600; n -= 600) x *= 4.149515568880993e+180;          // 2^600
+            for (; n < -600; n += 600) x *= 2.409919865102884e-181;         // 2^-600
+            return x * Math.Pow(2, n);
         }
 
         // m·2^e (m ≥ 0) rounded once to the nearest double (ties to even), subnormals included.
