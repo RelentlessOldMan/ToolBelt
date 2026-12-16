@@ -10,7 +10,8 @@ namespace ToolBelt.Signal
     /// terms cancel (its magnitude under 2^-10 of the sum of their magnitudes), or whose plain sum lands below 2^-970 or
     /// overflows, is summed exactly and rounded once; any other carries only a plain sum's rounding, within about n·2^-42 of
     /// it relatively for an overlap of n terms. Rounding once costs time: a difference or high-pass kernel over a smooth
-    /// signal cancels at every element and takes several times as long as over noise.
+    /// signal cancels at every element and takes several times as long as over noise, as does a signal whose every element
+    /// lies below 2^-970 (6 times as long near 1e-300 as near 1e-290).
     /// </summary>
     public static class Convolution
     {
@@ -229,7 +230,13 @@ namespace ToolBelt.Signal
                 result = r;
                 return true;
             }
-            if (!(Math.Abs(d) + bound < 0.5 * gap * (1 - 1.0 / (1 << 20)))) return false;
+            // Each side against its own gap: at a power of two the gap away from 0 is twice the one towards it, and the
+            // smaller one alone sent every element of [-0.2, -0.1, 0, 0.1, 0.2] over a ramp of slope 1 exact. Past
+            // MaxValue the gap away is the one below (the sum rounds to ∞ there).
+            double away = Math.Abs(BitConverter.Int64BitsToDouble(bits + 1) - w), toward = Math.Abs(w - BitConverter.Int64BitsToDouble(bits - 1));
+            if (double.IsInfinity(away)) away = toward;
+            double outward = w > 0 ? d : -d, margin = 0.5 * (1 - 1.0 / (1 << 20));
+            if (!(outward + bound < margin * away && bound - outward < margin * toward)) return false;
             result = w;
             return true;
         }

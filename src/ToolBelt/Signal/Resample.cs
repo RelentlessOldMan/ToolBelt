@@ -208,21 +208,56 @@ namespace ToolBelt.Signal
         // The mean of samples[start .. start + count) rounded once: settled in doubles when that is certain, otherwise exactly.
         private static double Mean(double[] samples, int start, int count)
         {
-            if (TryMean(samples, start, count, 1, out double mean)) return mean;
+            // A block under 2^-900 skips the plain try, whose mean is under 2^-900 too and never kept: worked on subnormal
+            // samples, every step of it cost a microcode assist (as did scaling them up), and blocks near 1e-310 took 5
+            // times as long as near 1e-300. The peak takes only comparisons.
+            double mean = 0;
+            bool tiny = !(Peak(samples, start, count) >= 1.1830521861667747E-271);   // 2^-900
+            if (!tiny && TryMean(samples, start, count, 1, out mean)) return mean;
             // A mean exactly on a midpoint never clears TryMean's bound: by 2, a third of the blocks of random samples went
             // exact (11 times as long as by 3). Where every step is exact, the midpoint is decided in doubles.
             // A mean below 2^-900 is settled at 2^600 times the samples (exact), when it scales back to a normal double
             // exactly: every block of tiny samples went exact, 14 times as long as samples near 1.
-            if (Math.Abs(mean) >= 1.1830521861667747E-271)                  // 2^-900
+            if (!tiny && Math.Abs(mean) >= 1.1830521861667747E-271)         // 2^-900
             {
                 if (TryExactMidpoint(samples, start, count, 1, out double tie)) return tie;
             }
             else if (TryMean(samples, start, count, Up, out mean) || TryExactMidpoint(samples, start, count, Up, out mean))
-            {
-                if (Math.Abs(mean) >= 1.7210290925524478E-127) return mean * Down;   // 2^-422 times 2^-600 is 2^-1022
-            }
+                return ScaleDown(mean);                                     // on the subnormal grid: exact
             return ExactMean(samples, start, count);
         }
+
+        // The largest |sample| in the block, NaN not counted.
+        private static double Peak(double[] samples, int start, int count)
+        {
+            double peak = 0;
+            for (int j = 0; j < count; j++)
+            {
+                double a = Math.Abs(samples[start + j]);
+                if (a > peak) peak = a;
+            }
+            return peak;
+        }
+
+        // x·2^600, exactly: a subnormal x is taken from its integer mantissa, as multiplying one cost a microcode assist,
+        // 30 times a normal multiplication.
+        private static double ScaleUp(double x)
+        {
+            if (!(Math.Abs(x) < 2.2250738585072014e-308) || x == 0) return x * Up;   // NaN and ∞ too
+            long bits = BitConverter.DoubleToInt64Bits(x), mantissa = bits & 0xFFFFFFFFFFFFFL;
+            return (bits < 0 ? -mantissa : mantissa) * UpEpsilon;
+        }
+
+        // x·2^-600, exactly, for x a multiple of 2^-474: a subnormal result is built from its bits, as the multiplication
+        // cost an assist.
+        private static double ScaleDown(double x)
+        {
+            if (!(Math.Abs(x) < 1.7210290925524478E-127) || x == 0) return x * Down;   // 2^-422
+            long units = (long)(Math.Abs(x) / UpEpsilon);                   // exact, under 2^52
+            return BitConverter.Int64BitsToDouble(x < 0 ? units | long.MinValue : units);
+        }
+
+        private static readonly double UpEpsilon = Math.Pow(2, -474);     // 2^-1074 times 2^600
 
         // The sum is taken with every addition's error kept (TwoSum) and the errors summed with a bound on their rounding;
         // then q = sum / count is checked by splitting q·count exactly into a double and its error (Dekker): q is kept when
@@ -236,7 +271,7 @@ namespace ToolBelt.Signal
             double s = -0.0, c = 0, d = 0, size = 0;                         // from −0: a sum of −0 entries is −0 ([−0] gave +0)
             for (int j = 0; j < count; j++)
             {
-                double x = samples[start + j] * scale, sum = s + x, v = sum - s, e = (s - (sum - v)) + (x - v);
+                double x = scale == 1 ? samples[start + j] : ScaleUp(samples[start + j]), sum = s + x, v = sum - s, e = (s - (sum - v)) + (x - v);
                 s = sum;
                 double c1 = c + e, v1 = c1 - c, e1 = (c - (c1 - v1)) + (e - v1);
                 c = c1;
@@ -258,12 +293,21 @@ namespace ToolBelt.Signal
                 mean = s;                                                   // exactly 0, signed as the sum is
                 return true;
             }
+            // Scaled up, a mean under 2^-422 is subnormal once scaled back: it is rounded to the multiples of scale·2^-1074
+            // (2^-474 at 2^600), the grid there, which is even up to 2^-421. Such means were never kept, and every block of
+            // samples near 1e-310 went exact, 8 to 16 times as long as near 1e-300.
+            double quantum = 0;
+            if (scale != 1 && Math.Abs(q) < 1.7210290925524478E-127)
+            {
+                quantum = UpEpsilon;                                        // scale is 2^600 here
+                q = Math.Round(q / quantum) * quantum;                      // q/quantum is exact and under 2^52
+            }
             const double Split = 134217729.0;                               // 2^27 + 1
             double t = Split * m, mh = t - (t - m), ml = m - mh, limit = 1.0463951242053392E+298 / m;   // 2^990 / count
             for (int step = 0; step < 4; step++)
             {
                 double aq = Math.Abs(q);
-                if (!(aq >= 1.1830521861667747E-271 && aq <= limit)) return false;   // 2^-900
+                if (quantum == 0 && !(aq >= 1.1830521861667747E-271 && aq <= limit)) return false;   // 2^-900
                 t = Split * q;
                 double p = q * m, qh = t - (t - q), ql = q - qh;
                 double pe = ((qh * mh - p) + qh * ml + ql * mh) + ql * ml;  // q·count = p + pe exactly
@@ -275,9 +319,17 @@ namespace ToolBelt.Signal
                 long bits = BitConverter.DoubleToInt64Bits(q);
                 double gap = Math.Abs(BitConverter.Int64BitsToDouble(bits + 1) - q);  // the gap away from 0
                 if ((bits & 0xFFFFFFFFFFFFFL) == 0) gap *= 0.5;             // at a power of two (normal here) the gap towards 0 is half
-                if (Math.Abs(residual) + error < 0.5 * m * gap * (1 - 1.0 / (1 << 20))) { mean = q; return true; }
+                if (quantum != 0) gap = quantum;
+                if (Math.Abs(residual) + error < 0.5 * m * gap * (1 - 1.0 / (1 << 20)))
+                {
+                    if (q != 0) { mean = q; return true; }
+                    if (!(Math.Abs(residual) > error)) return false;        // 0 takes the sum's sign, so that must be certain
+                    mean = residual < 0 ? -0.0 : 0.0;
+                    return true;
+                }
                 // the sum lies past q's midpoint towards the residual's side (or too near it to tell)
-                q = BitConverter.Int64BitsToDouble(bits + ((residual > 0) == (q > 0) ? 1 : -1));
+                if (quantum != 0) q += residual > 0 ? quantum : -quantum;
+                else q = BitConverter.Int64BitsToDouble(bits + ((residual > 0) == (q > 0) ? 1 : -1));
             }
             return false;
         }
@@ -291,17 +343,31 @@ namespace ToolBelt.Signal
             double s = 0, c = 0;
             for (int j = 0; j < count; j++)
             {
-                double x = samples[start + j] * scale, sum = s + x, v = sum - s, e = (s - (sum - v)) + (x - v);
+                double x = scale == 1 ? samples[start + j] : ScaleUp(samples[start + j]), sum = s + x, v = sum - s, e = (s - (sum - v)) + (x - v);
                 s = sum;
                 if (!AddExact(ref c, e)) return false;
             }
             if (double.IsInfinity(s) || double.IsNaN(s)) return false;
             double m = count, q = (s + c) / m;
+            // On the subnormal grid as in TryMean (a subnormal mean on a midpoint went exact: by 2, half of the blocks of
+            // samples near 1e-310), its ties to the even multiple, and a 0 signed as the sum is.
+            double quantum = 0;
+            if (scale != 1 && Math.Abs(q) < 1.7210290925524478E-127)
+            {
+                quantum = UpEpsilon;                                        // scale is 2^600 here
+                q = Math.Round(q / quantum) * quantum;                      // q/quantum is exact and under 2^52
+            }
             const double Split = 134217729.0;                               // 2^27 + 1
             double t = Split * m, mh = t - (t - m), ml = m - mh, limit = 1.0463951242053392E+298 / m;   // 2^990 / count
             for (int step = 0; step < 4; step++)
             {
                 double aq = Math.Abs(q);
+                if (quantum != 0)
+                {
+                    if (!GridMidpoint(s, c, m, mh, ml, ref q, quantum, out bool settled)) return false;
+                    if (settled) { mean = q; return true; }
+                    continue;
+                }
                 if (!(aq >= 1.1830521861667747E-271 && aq <= limit)) return false;   // 2^-900
                 t = Split * q;
                 double p = q * m, qh = t - (t - q), ql = q - qh;
@@ -319,6 +385,35 @@ namespace ToolBelt.Signal
                 if (r == half) { mean = q; return true; }                   // the even neighbour
             }
             return false;
+        }
+
+        // One step of TryExactMidpoint on the grid of multiples of quantum: whether the residual was exact; settled when q
+        // (left as the answer, a 0 signed as the sum is) is the rounded mean, otherwise q is moved to the neighbour.
+        private static bool GridMidpoint(double s, double c, double m, double mh, double ml, ref double q, double quantum, out bool settled)
+        {
+            settled = false;
+            const double Split = 134217729.0;                               // 2^27 + 1
+            double t = Split * q, p = q * m, qh = t - (t - q), ql = q - qh;
+            double pe = ((qh * mh - p) + qh * ml + ql * mh) + ql * ml;      // q·count = p + pe exactly
+            double h = s - p, v = h - s, he = (s - (h - v)) + (-p - v);     // s − p = h + he exactly
+            double rest = he;
+            if (!AddExact(ref rest, -pe) || !AddExact(ref rest, c) || !AddExact(ref rest, h)) return false;
+            double half = 0.5 * m * quantum, r = Math.Abs(rest);            // exact
+            bool even = ((long)Math.Round(Math.Abs(q) / quantum) & 1) == 0;
+            if (r < half || (r == half && even))
+            {
+                if (q == 0) q = rest < 0 ? -0.0 : 0.0;                      // the sum is rest; exactly 0 is +0
+                settled = true;
+                return true;
+            }
+            bool wasNegative = q < 0;
+            q += rest > 0 ? quantum : -quantum;
+            if (r == half)                                                  // the even neighbour
+            {
+                if (q == 0) q = wasNegative ? -0.0 : 0.0;                   // the sum is ±half: on the side q came from
+                settled = true;
+            }
+            return true;
         }
 
         // a += b, and whether that was exact.

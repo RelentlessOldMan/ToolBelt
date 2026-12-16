@@ -71,10 +71,12 @@ namespace ToolBelt.Signal
                 var fft = Fft.Forward(seg);
                 for (int k = 0; k < bins; k++)
                 {
-                    double mag = Magnitude(fft[k]);
+                    // Squared at the bin's own exponent: squared at the segment's, a quiet bin beside a loud one underflowed
+                    // ([1e150, 1e-140, −1e150, 1e-140] gave 0 for 1e-280 at DC and Nyquist).
+                    double mag = Fraction(Magnitude(fft[k]), out int magExponent);
                     double scale = (k == 0 || (even && k == segmentLength / 2)) ? 1.0 : 2.0;
                     double term = scale * mag * mag;
-                    int e = 2 * exponent;
+                    int e = 2 * exponent + 2 * magExponent;
                     if (psd[k] == 0) { psd[k] = term; psdExponent[k] = e; }
                     else if (term == 0) { }
                     else if (e > psdExponent[k]) { psd[k] = ScaleB(psd[k], psdExponent[k] - e) + term; psdExponent[k] = e; }
@@ -108,6 +110,17 @@ namespace ToolBelt.Signal
                 return x * Math.Pow(2, Math.Max(e, -1075));                 // past 2^-1075 the result rounds to ±0 anyway
             }
             return x * Math.Pow(2, e);
+        }
+
+        // x = f·2^e with f in [0.5, 1), for finite nonzero x; otherwise x itself and e = 0.
+        private static double Fraction(double x, out int e)
+        {
+            e = 0;
+            if (x == 0 || double.IsInfinity(x) || double.IsNaN(x)) return x;
+            if (Math.Abs(x) < 2.2250738585072014e-308) { x *= 18446744073709551616.0; e = -64; }   // 2^64: subnormals
+            long bits = BitConverter.DoubleToInt64Bits(x);
+            e += (int)((bits >> 52) & 0x7FF) - 1022;
+            return BitConverter.Int64BitsToDouble((bits & ~(0x7FFL << 52)) | (1022L << 52));
         }
 
         // The power of two that brings a peak near 1; 0 for a peak that is 0 or not finite. Every finite peak is scaled: only

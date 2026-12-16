@@ -28,6 +28,7 @@ namespace ToolBelt.Signal
             int bins = n / 2 + 1;
             bool even = n % 2 == 0;
             var psd = new double[bins];
+            var psdExponent = new int[bins];
             var tapered = new double[n];
             double amplitude = Math.Sqrt(2.0 / (n + 1));
             // Scaled to a peak near 1 by a power of two (exact), as in WelchPsd: |X|² overflowed or underflowed for
@@ -42,16 +43,23 @@ namespace ToolBelt.Signal
                 var fft = Fft.Forward(tapered);
                 for (int b = 0; b < bins; b++)
                 {
-                    double mag = Magnitude(fft[b]);
+                    // Squared at the bin's own exponent, each bin keeping the exponent of its sum: squared at the record's,
+                    // a quiet bin beside a loud one underflowed to 0.
+                    double mag = Fraction(Magnitude(fft[b]), out int magExponent);
                     double scale = (b == 0 || (even && b == n / 2)) ? 1.0 : 2.0;
-                    psd[b] += scale * mag * mag;
+                    double term = scale * mag * mag;
+                    int e = 2 * magExponent;
+                    if (psd[b] == 0) { psd[b] = term; psdExponent[b] = e; }
+                    else if (term == 0) { }
+                    else if (e > psdExponent[b]) { psd[b] = ScaleB(psd[b], psdExponent[b] - e) + term; psdExponent[b] = e; }
+                    else psd[b] += ScaleB(term, e - psdExponent[b]);
                 }
             }
             // Each taper has unit energy (Σv² = 1), so the density normalisation is 1/fs per taper, averaged over K.
             // Divided in turn: fs·K overflowed to ∞ at a huge rate, making every density 0.
             int rateExponent = (int)Math.Floor(Math.Log(sampleRate, 2));
             double rateMantissa = ScaleB(sampleRate, -rateExponent);
-            for (int b = 0; b < bins; b++) psd[b] = ScaleB(psd[b] / tapers / rateMantissa, 2 * exponent - rateExponent);
+            for (int b = 0; b < bins; b++) psd[b] = ScaleB(psd[b] / tapers / rateMantissa, psdExponent[b] + 2 * exponent - rateExponent);
             return (FrequencyGrid.BinFrequencies(n, sampleRate), psd);
         }
 
@@ -71,6 +79,17 @@ namespace ToolBelt.Signal
                 return x * Math.Pow(2, Math.Max(e, -1075));                 // past 2^-1075 the result rounds to ±0 anyway
             }
             return x * Math.Pow(2, e);
+        }
+
+        // x = f·2^e with f in [0.5, 1), for finite nonzero x; otherwise x itself and e = 0.
+        private static double Fraction(double x, out int e)
+        {
+            e = 0;
+            if (x == 0 || double.IsInfinity(x) || double.IsNaN(x)) return x;
+            if (Math.Abs(x) < 2.2250738585072014e-308) { x *= 18446744073709551616.0; e = -64; }   // 2^64: subnormals
+            long bits = BitConverter.DoubleToInt64Bits(x);
+            e += (int)((bits >> 52) & 0x7FF) - 1022;
+            return BitConverter.Int64BitsToDouble((bits & ~(0x7FFL << 52)) | (1022L << 52));
         }
 
         // The power of two that brings a peak near 1; 0 for a peak that is 0 or not finite. Every finite peak is scaled: only

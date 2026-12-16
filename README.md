@@ -888,6 +888,7 @@ tests/
       SignalReview362Tests.cs (round 362: CoherentGain rounded once, ENBW of cancelling windows, InstantaneousFrequency at tiny rates, fast paths for NearestBin outside 2^±900, SpectralPeak, Decimate midpoints, Quantizer with a tiny end and Convolve of tiny inputs)
       SignalReview363Tests.cs (round 363: Amplitude of subnormal bins rounded once, Quantizer's subnormal centres, CycleMeasurements beside subnormal samples, SpectralPeak at MaxValue, signed zeros in Convolve, Decimate and CoherentGain, the mean's bound for long or cancelling windows)
       SignalReview364Tests.cs (round 364: crossings, pulse times, instantaneous frequencies and the correlation peak rounded once, Convolve's cancellation check near 2^1014, the means' sign of zero, SavitzkyGolay on silence, Convolve with difference kernels)
+      SignalReview365Tests.cs (round 365: WelchPsd's and Multitaper's quiet bins beside loud ones, Convolve's results at powers of two, Wrap near odd multiples of π, Decimate on subnormal blocks)
     Objects/
       ActivatorUtilsTests.cs
       AttributeCacheTests.cs

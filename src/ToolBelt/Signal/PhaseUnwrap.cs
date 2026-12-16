@@ -200,8 +200,8 @@ namespace ToolBelt.Signal
         // angle − n·2π (n the nearest whole number of turns, |angle| under 2^40) rounded to the nearest double, when that is
         // certain. 2π is carried as P1 + P2 + P3 (within 2^-161); n·P1 and n·P2 are split exactly into a double and its error
         // (Dekker), and |angle| − n·P1 is exact (the two are within a factor of 2). What is left is summed with an error
-        // bound, and the result kept only if it is further than that bound from a midpoint between doubles, and plainly under
-        // π in magnitude (so it is the remainder in (−π, π] the exact path gives).
+        // bound, and the result kept only if it is further than that bound from a midpoint between doubles, and plainly inside
+        // (−π, π) (so it is the remainder in (−π, π] the exact path gives).
         private static bool TryReduce(double angle, out double reduced)
         {
             reduced = 0;
@@ -218,11 +218,12 @@ namespace ToolBelt.Signal
             // Three roundings in rest (each under 2^-53 of the terms' magnitudes), n·P3's own, and 2π's tail past P3.
             double bound = (Math.Abs(e1) + Math.Abs(pe) + Math.Abs(qe) + Math.Abs(q3)) * 8.8817841970012523e-16 + n * 2.7369110631344083e-48; // 2^-50, 2^-158
             TwoSum(s, rest, out double w, out double d);
-            if (!(Math.Abs(w) < 3.1415926) || w == 0) return false;
+            if (w == 0) return false;
             long bits = BitConverter.DoubleToInt64Bits(w);
             double gap = Math.Min(Math.Abs(BitConverter.Int64BitsToDouble(bits + 1) - w), Math.Abs(w - BitConverter.Int64BitsToDouble(bits - 1)));
-            if (!(Math.Abs(d) + bound < 0.5 * gap * (1 - 1.0 / (1 << 20)))) return false;
+            if (!(Math.Abs(d) + bound < 0.5 * gap * (1 - 1.0 / (1 << 20))) || !Inside(w, Math.Abs(d) + bound)) return false;
             reduced = angle < 0 ? -w : w;
+            if (reduced == -Math.PI) reduced = Math.PI;
             return true;
         }
 
@@ -265,15 +266,23 @@ namespace ToolBelt.Signal
             TwoProduct(fh, P2, out double q, out double qe);
             double rest = pe + (q + (fl * P1 + (qe + fl * P2 + fh * P3)));
             TwoSum(p, rest, out double w, out double d);
-            if (!(Math.Abs(w) < 3.1415926) || w == 0) return false;
+            if (w == 0) return false;
             // the fraction's truncation (under 2^-139 of a turn), the bits past fl and the roundings in rest
             double bound = Math.Abs(w) * 1.262177448353619e-29 + 2.938735877055719e-39;     // 2^-96, 2^-128
             long wb = BitConverter.DoubleToInt64Bits(w);
             double gap = Math.Min(Math.Abs(BitConverter.Int64BitsToDouble(wb + 1) - w), Math.Abs(w - BitConverter.Int64BitsToDouble(wb - 1)));
-            if (!(Math.Abs(d) + bound < 0.5 * gap * (1 - 1.0 / (1 << 20)))) return false;
+            if (!(Math.Abs(d) + bound < 0.5 * gap * (1 - 1.0 / (1 << 20))) || !Inside(w, Math.Abs(d) + bound)) return false;
             reduced = negative != (angle < 0) ? -w : w;
+            if (reduced == -Math.PI) reduced = Math.PI;
             return true;
         }
+
+        // Whether a remainder within slack of w is plainly inside (−π, π), so it is the one the exact path gives (which
+        // takes a −Math.PI to Math.PI). Math.PI is π less 1.2246e-16, and Math.PI − |w| is exact near π. Only |w| under
+        // 3.1415926 was kept, and every odd multiple of π (a tone's phase at a quarter of the rate) went exact, 10 to 30
+        // times as long.
+        private static bool Inside(double w, double slack)
+            => slack < ((Math.PI - Math.Abs(w)) + 1.2246467991473532e-16) * (1 - 1.0 / (1 << 20));
 
         // The 64 bits of 1/(2π) from 2^-start down (bit 2^-i for i < 1 is 0).
         private static ulong InverseBits(int start)
