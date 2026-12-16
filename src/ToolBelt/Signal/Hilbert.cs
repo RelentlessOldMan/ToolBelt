@@ -93,8 +93,15 @@ namespace ToolBelt.Signal
             var phase = PhaseUnwrap.Unwrap(InstantaneousPhase(samples));
             if (phase.Length < 2) return Array.Empty<double>();
             var freq = new double[phase.Length - 1];
-            double scale = sampleRate / (2.0 * Math.PI);
-            for (int i = 0; i < freq.Length; i++) freq[i] = (phase[i + 1] - phase[i]) * scale;
+            // At a tiny rate, sampleRate / 2π rounded to the subnormal grid first lost the rate's digits (at 3ε every
+            // frequency came out 0 for 0.75ε): below 2^-900 the scale is taken 2^600 up and brought back by one multiplication.
+            bool tiny = sampleRate < 1.1830521861667747E-271;
+            double scale = (tiny ? sampleRate * 4.149515568880993E+180 : sampleRate) / (2.0 * Math.PI);
+            for (int i = 0; i < freq.Length; i++)
+            {
+                double f = (phase[i + 1] - phase[i]) * scale;
+                freq[i] = tiny ? f * 2.409919865102884E-181 : f;
+            }
             return freq;
         }
     }

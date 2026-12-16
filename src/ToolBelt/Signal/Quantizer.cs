@@ -20,10 +20,13 @@ namespace ToolBelt.Signal
         private readonly double _scale;
         // min and max − min in units of 2^-1074, made once for the exact comparisons.
         private readonly BigInteger _exactMin, _exactRange;
-        // min and max times _fast, a power of two that brings the larger into [1, 2), for the checks in doubles (0 when
-        // the smaller is then outside 2^±400, where the splits are not exact). Unscaled, a range outside [2^-400, 2^400]
-        // (±1e125, ±1e-125) sent every value to BigIntegers, 9 to 33 times as long as over [−1, 1].
-        private readonly double _fast, _fastMin, _fastMax;
+        // min and max times _fast, a power of two that brings the larger into [1, 2), for the checks in doubles. Unscaled, a
+        // range outside [2^-400, 2^400] (±1e125, ±1e-125) sent every value to BigIntegers, 9 to 33 times as long as over
+        // [−1, 1]. A smaller end below 2^-400 there (where its splits are not exact) is taken as 0, and its products, under
+        // 2^32 times it, go into the error bounds as _tinyBound (an edge the rest puts exactly on 0 is then on the side its
+        // sign gives): refused, every Quantize over [−1e-130, 1] went exact, 12 to 19 times as long as over [−1, 1].
+        private readonly double _fast, _fastMin, _fastMax, _tinyBound;
+        private readonly int _tinyMinSign, _tinyMaxSign;                    // the sign of an end taken as 0 there
         private readonly int _centerExponent;                               // a centre found in that frame is w·2^this
         private readonly double _centerScale;                               // 2^_centerExponent, or 0 past the normal range
 
@@ -57,15 +60,15 @@ namespace ToolBelt.Signal
             _exactRange = Exact(max) - _exactMin;
             long top = (BitConverter.DoubleToInt64Bits(Math.Max(Math.Abs(min), Math.Abs(max))) >> 52) & 0x7FF;
             double fast = Math.Pow(2, 1023 - top);                         // the larger is normal: the range is at least 2^-500
-            double fastMin = min * fast, fastMax = max * fast;
-            if (Splittable(fastMin) && Splittable(fastMax) && fastMin / fast == min && fastMax / fast == max)
-            {
-                _fast = fast;
-                _centerExponent = -(bits + 1) - (_scale == 1 ? 0 : 600) - (1023 - (int)top);
-                if (_centerExponent >= -1022 && _centerExponent <= 1023) _centerScale = Math.Pow(2, _centerExponent);
-                _fastMin = fastMin;
-                _fastMax = fastMax;
-            }
+            double fastMin = min * fast, fastMax = max * fast, tiny = 0;   // the larger scales exactly into [1, 2)
+            if (!(Splittable(fastMin) && fastMin / fast == min)) { tiny = Math.Abs(fastMin) + double.Epsilon; fastMin = 0; _tinyMinSign = Math.Sign(min); }
+            if (!(Splittable(fastMax) && fastMax / fast == max)) { tiny = Math.Abs(fastMax) + double.Epsilon; fastMax = 0; _tinyMaxSign = Math.Sign(max); }
+            _fast = fast;
+            _centerExponent = -(bits + 1) - (_scale == 1 ? 0 : 600) - (1023 - (int)top);
+            if (_centerExponent >= -1022 && _centerExponent <= 1023) _centerScale = Math.Pow(2, _centerExponent);
+            _fastMin = fastMin;
+            _fastMax = fastMax;
+            _tinyBound = tiny * 4294967296.0;                               // 2^32
         }
 
         /// <summary>The integer code (0 .. 2ᴺ−1) for <paramref name="value"/>, clamped to range (±∞ included). NaN has no code.</summary>
@@ -112,8 +115,11 @@ namespace ToolBelt.Signal
                 double rest = ((t1 + t2) + e1) + e2;
                 double bound = (Math.Abs(t1) + Math.Abs(t2) + Math.Abs(e1) + Math.Abs(e2)) * 8.881784197001252e-16; // 2^-50
                 double z = s2 + rest;                                       // 0 only if s2 + rest is
-                if (bound == 0) return Math.Sign(z);
-                if (Math.Abs(z) > 2 * bound) return Math.Sign(z);
+                // exactly 0 without the tiny end: the sign is its term's, (edge − 2ᴺ)·min or −edge·max
+                if (bound == 0 && z == 0)
+                    return edge == _levels ? -_tinyMaxSign : edge == 0 ? -_tinyMinSign : -(_tinyMinSign + _tinyMaxSign);
+                if (bound + _tinyBound == 0) return Math.Sign(z);
+                if (Math.Abs(z) > 2 * (bound + _tinyBound)) return Math.Sign(z);
             }
             return ((Exact(v) - _exactMin) * _levels - _exactRange * edge).Sign;
         }
@@ -177,7 +183,7 @@ namespace ToolBelt.Signal
             TwoProduct(b, _fastMax, out double p2, out double e2);
             TwoSum(p1, p2, out double s, out double t);
             double rest = (t + e1) + e2;
-            double bound = (Math.Abs(t) + Math.Abs(e1) + Math.Abs(e2)) * 8.881784197001252e-16;   // 2^-50
+            double bound = (Math.Abs(t) + Math.Abs(e1) + Math.Abs(e2)) * 8.881784197001252e-16 + _tinyBound;   // 2^-50
             TwoSum(s, rest, out double w, out double d);
             if (w == 0)
             {

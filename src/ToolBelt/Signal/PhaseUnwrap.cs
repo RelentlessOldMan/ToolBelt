@@ -169,8 +169,10 @@ namespace ToolBelt.Signal
 
         private static readonly double Up = Math.Pow(2, 600);
 
-        /// <summary>Wraps a single angle into the principal range (−π, π]. An infinite or NaN angle has no direction and gives
-        /// NaN, as <see cref="Math.Sin"/> does (<see cref="Unwrap"/> and <see cref="GroupDelay"/> refuse them).</summary>
+        /// <summary>Wraps a single angle into the principal range, (−<see cref="Math.PI"/>, <see cref="Math.PI"/>] in doubles:
+        /// −<see cref="Math.PI"/> (just inside −π) is given as <see cref="Math.PI"/>, so the range's ends are a turn apart.
+        /// An infinite or NaN angle has no direction and gives NaN, as <see cref="Math.Sin"/> does (<see cref="Unwrap"/> and
+        /// <see cref="GroupDelay"/> refuse them).</summary>
         public static double Wrap(double angle)
         {
             if (double.IsNaN(angle) || double.IsInfinity(angle)) return double.NaN;

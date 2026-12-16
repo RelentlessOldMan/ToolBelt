@@ -29,6 +29,18 @@ namespace ToolBelt.Signal
             if (b is null) throw new ArgumentNullException(nameof(b));
             if (a.Count == 0 || b.Count == 0) return Array.Empty<double>();
 
+            // Every element under 2^-971, so every one is summed below: the plain pass first worked in subnormal products,
+            // a fraction of the speed (inputs near 1e-160 took 8 times as long as near 1 even once the sums were fast).
+            double peakA = FinitePeak(a), peakB = FinitePeak(b);
+            if (peakA > 0 && peakB > 0 && peakA * peakB * Math.Min(a.Count, b.Count) < TinyResult / 4 && AllFinite(a) && AllFinite(b))
+            {
+                var tiny = new double[ResultLength(a, b)];
+                long[]? scratch = null;
+                for (int k = 0; k < tiny.Length; k++)
+                    tiny[k] = Exact(a, b, k, Math.Max(0, k - (b.Count - 1)), Math.Min(a.Count - 1, k), ref scratch);
+                return tiny;
+            }
+
             var result = new double[ResultLength(a, b)];
             var magnitude = new double[result.Length];                     // the sum of each element's |terms|
             for (int i = 0; i < a.Count; i++)
@@ -79,24 +91,66 @@ namespace ToolBelt.Signal
         }
 
         // sum a[i]·b[k − i] over i = from..to rounded once: settled in doubles when that is certain, otherwise summed exactly.
-        private static double Exact(IReadOnlyList<double> a, IReadOnlyList<double> b, int k, int from, int to, ref long[]? digits) =>
-            TrySum(a, b, k, from, to, out double sum) ? sum : ExactSum(a, b, k, from, to, ref digits);
+        // Products under 2^-900 were all left to the exact sum (inputs near 1e-160 took 12 times as long as near 1): they are
+        // worked 2^600 up then (exact), rounded to the grid that 2^-1074 is there, so the scaling back is exact too. A
+        // subnormal result has so few bits that a plain sum with an error bound nearly always settles it.
+        private static double Exact(IReadOnlyList<double> a, IReadOnlyList<double> b, int k, int from, int to, ref long[]? digits)
+        {
+            if (TrySum(a, b, k, from, to, 1, out double sum, out bool tiny)) return sum;
+            if (tiny && (TrySubnormal(a, b, k, from, to, out sum) || TrySum(a, b, k, from, to, Up, out sum, out _))) return sum * Down;
+            return ExactSum(a, b, k, from, to, ref digits);
+        }
+
+        // The sum 2^600 up in plain doubles, when it and its error bound are under 2^-422 there (the result is subnormal
+        // once scaled back): rounded to the multiples of 2^-474 (2^-1074 there), kept when it is further than the bound from
+        // a midpoint between them. Each product and each addition is rounded by under 2^-53 of the products' total
+        // magnitude, or by under 2^-1074 for a subnormal product.
+        private static bool TrySubnormal(IReadOnlyList<double> a, IReadOnlyList<double> b, int k, int from, int to, out double result)
+        {
+            result = 0;
+            double s = 0, size = 0;
+            for (int i = from; i <= to; i++)
+            {
+                double p = a[i] * Up * b[k - i];
+                s += p;
+                size += Math.Abs(p);
+            }
+            if (double.IsInfinity(size) || double.IsNaN(size)) return false;
+            int n = to - from + 1;
+            double bound = size * (2 * n + 2) * 1.1102230246251565E-16 + n * double.Epsilon;
+            double Quantum = Up * double.Epsilon;                           // 2^-474
+            if (!(Math.Abs(s) + bound < 1.7210290925524478E-127)) return false;   // 2^-422
+            // s/Quantum is exact and under 2^52; s − r is exact (both on s's grid, and under Quantum apart)
+            double r = Math.Round(s / Quantum) * Quantum;
+            if (!(Math.Abs(s - r) + bound < 0.5 * Quantum * (1 - 1.0 / (1 << 20)))) return false;
+            result = r;
+            return true;
+        }
+
+        private static readonly double Up = Math.Pow(2, 600), Down = Math.Pow(2, -600);
 
         // The sum in doubles (Ogita, Rump and Oishi's Dot2): each product split exactly into a double and its error (Dekker),
         // the products added with their errors kept (TwoSum), the errors added with theirs kept too, and those last summed
         // with a bound on their rounding (so the bound is near 2^-106 of the terms, not 2^-53: a zero-sum kernel over a
         // constant settles in doubles instead of failing every element). The result is kept when it is further than that bound from a midpoint between doubles, or is exactly 0 with no error
-        // at all. Products outside 2^-900 to 2^1000, where the splits are not exact, are left to the exact sum.
-        private static bool TrySum(IReadOnlyList<double> a, IReadOnlyList<double> b, int k, int from, int to, out double result)
+        // at all. Products outside 2^-900 to 2^1000, where the splits are not exact, are left to the exact sum (tiny says one
+        // was under 2^-900). Each a[i] is taken times scale, a power of two that leaves it exact, and the result is rounded
+        // to the multiples of scale·2^-1074 (where the subnormal grid lies once scaled back).
+        private static bool TrySum(IReadOnlyList<double> a, IReadOnlyList<double> b, int k, int from, int to, double scale, out double result, out bool tiny)
         {
             result = 0;
+            tiny = false;
             double s = 0, c = 0, e = 0, size = 0;
             for (int i = from; i <= to; i++)
             {
-                double x = a[i], y = b[k - i];
+                double x = a[i] * scale, y = b[k - i];
                 if (x == 0 || y == 0) continue;
                 double p = x * y;
-                if (!(Math.Abs(p) >= 1.1830521861667747E-271 && Math.Abs(p) <= 1.0715086071862673E+301 && Math.Abs(x) < 3.3484643974570854E+299 && Math.Abs(y) < 3.3484643974570854E+299)) return false; // 2^-900, 2^1000, under 2^995
+                if (!(Math.Abs(p) >= 1.1830521861667747E-271 && Math.Abs(p) <= 1.0715086071862673E+301 && Math.Abs(x) < 3.3484643974570854E+299 && Math.Abs(y) < 3.3484643974570854E+299)) // 2^-900, 2^1000, under 2^995
+                {
+                    tiny = Math.Abs(p) < 1.1830521861667747E-271;
+                    return false;
+                }
                 const double Split = 134217729.0;                           // 2^27 + 1
                 double t = Split * x, xh = t - (t - x), xl = x - xh;
                 t = Split * y;
@@ -123,6 +177,15 @@ namespace ToolBelt.Signal
             if (double.IsInfinity(w)) return false;
             long bits = BitConverter.DoubleToInt64Bits(w);
             double gap = Math.Min(Math.Abs(BitConverter.Int64BitsToDouble(bits + 1) - w), Math.Abs(w - BitConverter.Int64BitsToDouble(bits - 1)));
+            double quantum = scale * double.Epsilon;
+            if (gap < quantum)
+            {
+                // w/quantum is exact and under 2^53 here; w − r is exact (both on w's grid, and under quantum apart)
+                double r = Math.Round(w / quantum) * quantum, off = (w - r) + d;
+                if (!(Math.Abs(off) + bound < 0.5 * quantum * (1 - 1.0 / (1 << 20)))) return false;
+                result = r;
+                return true;
+            }
             if (!(Math.Abs(d) + bound < 0.5 * gap * (1 - 1.0 / (1 << 20)))) return false;
             result = w;
             return true;
@@ -248,6 +311,13 @@ namespace ToolBelt.Signal
                 if (v > peak && !double.IsInfinity(v)) peak = v;           // NaN fails v > peak
             }
             return peak;
+        }
+
+        private static bool AllFinite(IReadOnlyList<double> x)
+        {
+            for (int i = 0; i < x.Count; i++)
+                if (double.IsInfinity(x[i]) || double.IsNaN(x[i])) return false;
+            return true;
         }
 
         private static bool HasNonFinite(IReadOnlyList<double> a, IReadOnlyList<double> b, int k, int from, int to)

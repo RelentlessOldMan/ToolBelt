@@ -209,10 +209,18 @@ namespace ToolBelt.Signal
         private static double Mean(double[] samples, int start, int count)
         {
             if (TryMean(samples, start, count, 1, out double mean)) return mean;
+            // A mean exactly on a midpoint never clears TryMean's bound: by 2, a third of the blocks of random samples went
+            // exact (11 times as long as by 3). Where every step is exact, the midpoint is decided in doubles.
             // A mean below 2^-900 is settled at 2^600 times the samples (exact), when it scales back to a normal double
             // exactly: every block of tiny samples went exact, 14 times as long as samples near 1.
-            if (Math.Abs(mean) < 1.1830521861667747E-271 && TryMean(samples, start, count, Up, out mean) && Math.Abs(mean) >= 1.7210290925524478E-127)
-                return mean * Down;                                         // 2^-422 times 2^600 is 2^-1022 back
+            if (Math.Abs(mean) >= 1.1830521861667747E-271)                  // 2^-900
+            {
+                if (TryExactMidpoint(samples, start, count, 1, out double tie)) return tie;
+            }
+            else if (TryMean(samples, start, count, Up, out mean) || TryExactMidpoint(samples, start, count, Up, out mean))
+            {
+                if (Math.Abs(mean) >= 1.7210290925524478E-127) return mean * Down;   // 2^-422 times 2^-600 is 2^-1022
+            }
             return ExactMean(samples, start, count);
         }
 
@@ -258,6 +266,54 @@ namespace ToolBelt.Signal
                 q = BitConverter.Int64BitsToDouble(bits + ((residual > 0) == (q > 0) ? 1 : -1));
             }
             return false;
+        }
+
+        // TryMean's sum and check with every rounding confirmed to be 0 (each TwoSum's error), so the residual sum − q·count
+        // is exact and is compared with half of count's gap towards it exactly: a midpoint rounds to the even neighbour. The
+        // samples are taken times scale, as there.
+        private static bool TryExactMidpoint(double[] samples, int start, int count, double scale, out double mean)
+        {
+            mean = 0;
+            double s = 0, c = 0;
+            for (int j = 0; j < count; j++)
+            {
+                double x = samples[start + j] * scale, sum = s + x, v = sum - s, e = (s - (sum - v)) + (x - v);
+                s = sum;
+                if (!AddExact(ref c, e)) return false;
+            }
+            if (double.IsInfinity(s) || double.IsNaN(s)) return false;
+            double m = count, q = (s + c) / m;
+            const double Split = 134217729.0;                               // 2^27 + 1
+            double t = Split * m, mh = t - (t - m), ml = m - mh, limit = 1.0463951242053392E+298 / m;   // 2^990 / count
+            for (int step = 0; step < 4; step++)
+            {
+                double aq = Math.Abs(q);
+                if (!(aq >= 1.1830521861667747E-271 && aq <= limit)) return false;   // 2^-900
+                t = Split * q;
+                double p = q * m, qh = t - (t - q), ql = q - qh;
+                double pe = ((qh * mh - p) + qh * ml + ql * mh) + ql * ml;  // q·count = p + pe exactly
+                double h = s - p, v = h - s, he = (s - (h - v)) + (-p - v); // s − p = h + he exactly
+                double rest = he;
+                if (!AddExact(ref rest, -pe) || !AddExact(ref rest, c) || !AddExact(ref rest, h)) return false;
+                if (rest == 0) { mean = q; return true; }
+                long bits = BitConverter.DoubleToInt64Bits(q);
+                bool away = (rest > 0) == (q > 0);
+                double half = 0.5 * m * Math.Abs(BitConverter.Int64BitsToDouble(bits + (away ? 1 : -1)) - q);   // exact
+                double r = Math.Abs(rest);
+                if (r < half || (r == half && (bits & 1) == 0)) { mean = q; return true; }
+                q = BitConverter.Int64BitsToDouble(bits + (away ? 1 : -1));
+                if (r == half) { mean = q; return true; }                   // the even neighbour
+            }
+            return false;
+        }
+
+        // a += b, and whether that was exact.
+        private static bool AddExact(ref double a, double b)
+        {
+            double sum = a + b, v = sum - a;
+            bool exact = (a - (sum - v)) + (b - v) == 0 && !double.IsInfinity(sum);
+            a = sum;
+            return exact;
         }
 
         // The mean of samples[start .. start + count), exactly, rounded once. Summed in a fixed-point accumulator of 32-bit

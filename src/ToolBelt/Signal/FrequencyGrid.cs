@@ -142,7 +142,7 @@ namespace ToolBelt.Signal
             high = p11 + (p01 >> 32) + (p10 >> 32) + (middle >> 32);
         }
 
-        // The exponent of a normal x > 0 (x in [2^e, 2^(e+1))).
+        // The exponent of a normal x > 0 (x in [2^e, 2^(e+1))); −1023 for a subnormal.
         private static int Exponent(double x) => (int)((BitConverter.DoubleToInt64Bits(x) >> 52) & 0x7FF) - 1023;
 
         // 2^e for e in −1074 .. 1023.
@@ -204,8 +204,21 @@ namespace ToolBelt.Signal
             // f·N/fs rounded twice (the product, then the quotient), so a frequency just off a midpoint went to the far bin
             // (3099.659649122807 Hz, N 2850, 8020 Hz gave 1102 for 1101): the bin is corrected against the exact midpoints
             // f·2N = (2b ± 1)·fs.
-            while (b < max && CompareMidpoint(frequency, 2L * fftLength, sampleRate, 2L * b + 1) >= 0) b++;
-            while (b > 0 && CompareMidpoint(frequency, 2L * fftLength, sampleRate, 2L * b - 1) < 0) b--;
+            // Outside 2^±900 every midpoint went to BigIntegers (16 times as long at 1e271 Hz): both sides are scaled by the
+            // same power of two, which leaves the comparison's sign alone, the rate to near 1, when the frequency scales exactly.
+            double x = frequency, y = sampleRate;
+            if (!InSplitRange(y))
+            {
+                int k = -Exponent(y);                                       // −1023 to 1023 (a subnormal rate gives 1023)
+                double sx = x * PowerOfTwo(k);
+                if (!double.IsInfinity(sx) && sx * PowerOfTwo(-k) == x)
+                {
+                    x = sx;
+                    y *= PowerOfTwo(k);
+                }
+            }
+            while (b < max && CompareMidpoint(x, 2L * fftLength, y, 2L * b + 1) >= 0) b++;
+            while (b > 0 && CompareMidpoint(x, 2L * fftLength, y, 2L * b - 1) < 0) b--;
             return b;
         }
 

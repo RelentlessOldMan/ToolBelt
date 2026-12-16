@@ -106,11 +106,62 @@ namespace ToolBelt.Signal
             // Divided once at the end: divided entry by entry, subnormal windows underflowed ([ε, ε] gave 0). Only a plain
             // sum that overflows divides each entry first.
             RequireFinite(window);
-            double sum = Sum(window, 1);
-            if (!double.IsNaN(sum)) return sum / window.Length;
-            // The exact mean, rounded once: each entry divided by n rounded on its own ([M, M, −M, −M⁻, 0] gave 4.99e291
-            // for 3.99e291), and scaled by 2^-k first a small entry was rounded away ([M, M, −M, −M, 3ε] gave 0 for ε).
+            // The mean rounded once: the compensated sum rounded and then divided rounded twice (Hann of 5 sums to 2 − 2^-53,
+            // and gave 0.4 for 0.39999999999999997; one window in eight was an ulp off). Settled in doubles when that is
+            // certain, a tiny window 2^600 up; otherwise exactly: each entry divided by n rounded on its own ([M, M, −M,
+            // −M⁻, 0] gave 4.99e291 for 3.99e291), and scaled by 2^-k first a small entry was rounded away ([M, M, −M, −M,
+            // 3ε] gave 0 for ε).
+            if (TryMean(window, 1, out double mean)) return mean;
+            if (Math.Abs(mean) < 1.1830521861667747E-271 && TryMean(window, Up, out mean) && Math.Abs(mean) >= 1.7210290925524478E-127)
+                return mean * Down;                                         // 2^-422 times 2^-600 is 2^-1022: exact
             return ExactMean(window, window.Length, 0);
+        }
+
+        private static readonly double Up = Math.Pow(2, 600), Down = Math.Pow(2, -600);
+
+        // The sum is taken with every addition's error kept (TwoSum) and the errors summed with a bound on their rounding;
+        // then q = sum / n is checked by splitting q·n exactly into a double and its error (Dekker): q is kept when the sum
+        // minus q·n is further than the bounds from half of n's gap around q (q's neighbours are tried next). Only a mean
+        // near a midpoint, or outside 2^-900 to 2^990/n, is left to the exact sum. The entries are taken times scale, a
+        // power of two that leaves them exact. mean is left at the first q tried when it is not settled, for the caller to
+        // see its size.
+        private static bool TryMean(double[] window, double scale, out double mean)
+        {
+            mean = 0;
+            int count = window.Length;
+            double s = 0, c = 0, size = 0;
+            for (int j = 0; j < count; j++)
+            {
+                double x = window[j] * scale, sum = s + x, v = sum - s, e = (s - (sum - v)) + (x - v);
+                s = sum;
+                c += e;
+                size += Math.Abs(e);
+            }
+            if (double.IsInfinity(s) || double.IsNaN(s)) return false;
+            double bound = size * count * 4.4408920985006262e-16;            // count roundings of c, each under 2^-53 of size
+            double m = count, q = (s + c) / m;
+            mean = q;
+            if (q == 0) return s == 0 && c == 0 && bound == 0;              // exactly 0
+            const double Split = 134217729.0;                               // 2^27 + 1
+            double t = Split * m, mh = t - (t - m), ml = m - mh, limit = 1.0463951242053392E+298 / m;   // 2^990 / n
+            for (int step = 0; step < 4; step++)
+            {
+                double aq = Math.Abs(q);
+                if (!(aq >= 1.1830521861667747E-271 && aq <= limit)) return false;   // 2^-900
+                t = Split * q;
+                double p = q * m, qh = t - (t - q), ql = q - qh;
+                double pe = ((qh * mh - p) + qh * ml + ql * mh) + ql * ml;  // q·n = p + pe exactly
+                double h = s - p, v = h - s, he = (s - (h - v)) + (-p - v); // s − p = h + he exactly
+                double rest = (he - pe) + c, residual = h + rest;
+                double error = bound + (Math.Abs(he) + Math.Abs(pe) + Math.Abs(c) + Math.Abs(h)) * 4.4408920985006262e-16;
+                long bits = BitConverter.DoubleToInt64Bits(q);
+                double gap = Math.Abs(BitConverter.Int64BitsToDouble(bits + 1) - q);  // the gap away from 0
+                if ((bits & 0xFFFFFFFFFFFFFL) == 0) gap *= 0.5;             // at a power of two (normal here) the gap towards 0 is half
+                if (Math.Abs(residual) + error < 0.5 * m * gap * (1 - 1.0 / (1 << 20))) { mean = q; return true; }
+                // the sum lies past q's midpoint towards the residual's side (or too near it to tell)
+                q = BitConverter.Int64BitsToDouble(bits + ((residual > 0) == (q > 0) ? 1 : -1));
+            }
+            return false;
         }
 
         // The sum of finite values divided by divisor, times 2^shift, exactly, rounded once.
@@ -130,6 +181,29 @@ namespace ToolBelt.Signal
             BigInteger q = BigInteger.DivRem(BigInteger.Abs(sum) << 96, divisor, out BigInteger rem);
             if (!rem.IsZero) q |= BigInteger.One;
             double r = ToDouble(q, e0 - 96 + shift);
+            return sum.Sign < 0 ? -r : r;
+        }
+
+        // The exact sum of finite values as m·2^exponent, m in [1, 2] rounded once to 53 bits (2 when it rounds up), or 0.
+        private static double ExactSignificand(double[] values, out int exponent)
+        {
+            exponent = 0;
+            int e0 = int.MaxValue;
+            foreach (double v in values) if (v != 0) e0 = Math.Min(e0, Decompose(v).Exponent);
+            if (e0 == int.MaxValue) return 0;
+            BigInteger sum = BigInteger.Zero;
+            foreach (double v in values)
+            {
+                var (m, e) = Decompose(v);
+                if (m != 0) sum += new BigInteger(m) << (e - e0);
+            }
+            if (sum.IsZero) return 0;
+            BigInteger a = BigInteger.Abs(sum);
+            byte[] bytes = a.ToByteArray();
+            int bits = (bytes.Length - 1) * 8;
+            for (int t = bytes[bytes.Length - 1]; t != 0; t >>= 1) bits++;
+            exponent = e0 + bits - 1;
+            double r = ToDouble(a, 1 - bits);                               // the leading bit at 2^0
             return sum.Sign < 0 ? -r : r;
         }
 
@@ -211,14 +285,23 @@ namespace ToolBelt.Signal
             foreach (var v in window) max = Math.Max(max, Math.Abs(v));
             if (max == 0) throw new ArgumentException("The window is all zeros.", nameof(window));
             double scale = max > 3.1217485503159922e144 ? Math.Pow(2, -600) : max < 3.2033329522929615e-145 ? Math.Pow(2, 600) : 1;   // 2^±480
-            double sum = Sum(window, scale), sumSq = SumOfSquares(window, scale);
-            if (double.IsNaN(sum)) sum = ExactMean(window, 1, scale == 1 ? 0 : scale > 1 ? 600 : -600);
-            if (sum == 0) throw new ArgumentException("The window sums to zero.", nameof(window));
+            double sum = Sum(window, scale), sumSq = SumOfSquares(window, scale), m;
+            int e;
             // A cancelling window's sum can be tiny, and its square underflowed: [2^-30, −2^-30, 2^-540] gave ∞ for 6.7e307.
-            // The sum is taken as m·2^e with m in [1, 2) (exact), and 2^-2e applied last: the bandwidth is at least 1, so only
-            // an overflow to ∞ can round there.
-            int e = Exponent(sum);
-            double m = TimesPow2(sum, -e);
+            // The sum is taken as m·2^e with m in [1, 2] (exact, or rounded once), and 2^-2e applied last: the bandwidth is at
+            // least 1, so only an overflow to ∞ can round there. The exact sum is never made a double: scaled by 2^-600 it
+            // underflowed to 0 ([2^500, −2^500, 2^-500] was refused as summing to zero, for ∞).
+            if (double.IsNaN(sum))
+            {
+                m = ExactSignificand(window, out e);
+                e += scale == 1 ? 0 : scale > 1 ? 600 : -600;
+            }
+            else
+            {
+                e = Exponent(sum);
+                m = TimesPow2(sum, -e);
+            }
+            if (m == 0) throw new ArgumentException("The window sums to zero.", nameof(window));
             return TimesPow2(window.Length * sumSq / (m * m), -2 * e);
         }
 

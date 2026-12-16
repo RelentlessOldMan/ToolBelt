@@ -137,6 +137,9 @@ namespace ToolBelt.Signal
             double q = x * y / n;
             if (double.IsInfinity(q)) q = x * (y / n);
             if (double.IsInfinity(q) || double.IsNaN(q) || !(x > 0) || !(y > 0)) return q;
+            // Settled in doubles when that is certain: every call took at least two BigInteger comparisons, 18 times as long
+            // as FrequencyGrid.BinFrequency, which had this fast path.
+            if (TryNearest(x, y, n, out double near)) return near;
             for (int i = 0; i < 64; i++)
             {
                 double up = Next(q, 1);
@@ -152,6 +155,62 @@ namespace ToolBelt.Signal
         }
 
         private static double Next(double q, int step) => BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(q) + step);
+
+        // x·y/n rounded to the nearest double, decided in doubles when that is certain (FrequencyGrid's TryNearest). x and y
+        // are scaled by powers of two into [1, 2) (exact), and the scaled quotient's estimate and up to three of its
+        // neighbours are tried in turn: x·y and n·q are each split exactly into a double and its error (Dekker), so their
+        // difference is known to a few parts in 2^52 of an ulp, and q is kept when that is under half the gap to its nearer
+        // neighbour. Scaled back, it is the nearest to x·y/n when it stays normal. A subnormal factor is scaled up by 2^600
+        // first (exact).
+        private static bool TryNearest(double x, double y, long n, out double result)
+        {
+            result = 0;
+            const double MinNormal = 2.2250738585072014E-308;
+            if (!(x > 0 && y > 0 && n < (1L << 53))) return false;
+            int ex = 0, ey = 0;
+            if (x < MinNormal) { x *= PowerOfTwo(600); ex = -600; }
+            if (y < MinNormal) { y *= PowerOfTwo(600); ey = -600; }
+            int fx = Exponent(x), fy = Exponent(y);
+            x *= PowerOfTwo(-fx);
+            y *= PowerOfTwo(-fy);
+            ex += fx;
+            ey += fy;
+            double m = n;
+            TwoProduct(x, y, out double p, out double pe);
+            double q = p / m;
+            for (int i = 0; i < 4; i++)
+            {
+                TwoProduct(m, q, out double s, out double se);
+                double residual = (p - s) + (pe - se);                      // p − s is exact: q is within a few ulps of x·y/n
+                double gap = Math.Min(Next(q, 1) - q, q - Next(q, -1));
+                if (Math.Abs(residual) < 0.5 * m * gap * (1 - 1.0 / (1L << 40)))
+                {
+                    int e = ex + ey, half = e / 2;
+                    result = q * PowerOfTwo(half) * PowerOfTwo(e - half);   // exact while it stays normal
+                    return result >= MinNormal && !double.IsInfinity(result);
+                }
+                q = Next(q, residual > 0 ? 1 : -1);
+            }
+            return false;
+        }
+
+        // The exponent of a normal x > 0 (x in [2^e, 2^(e+1))).
+        private static int Exponent(double x) => (int)((BitConverter.DoubleToInt64Bits(x) >> 52) & 0x7FF) - 1023;
+
+        // 2^e for e in −1074 .. 1023.
+        private static double PowerOfTwo(int e) =>
+            BitConverter.Int64BitsToDouble(e >= -1022 ? (long)(e + 1023) << 52 : 1L << (e + 1074));
+
+        // x·y = p + e exactly, for x·y and its halves well inside the normal range.
+        private static void TwoProduct(double x, double y, out double p, out double e)
+        {
+            const double Split = 134217729.0;                               // 2^27 + 1
+            p = x * y;
+            double t = Split * x, xh = t - (t - x), xl = x - xh;
+            t = Split * y;
+            double yh = t - (t - y), yl = y - yh;
+            e = ((xh * yh - p) + xh * yl + xl * yh) + xl * yl;
+        }
 
         // The sign of x·y·2 − n·(a + b), exactly (all finite and ≥ 0).
         private static int CompareMidpoint(double x, double y, long n, double a, double b)
