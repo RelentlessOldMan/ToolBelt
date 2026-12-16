@@ -1,6 +1,5 @@
 // ToolBelt drop-in — fully self-contained (BCL only).
 using System;
-using System.Numerics;
 
 namespace ToolBelt.Signal
 {
@@ -142,7 +141,7 @@ namespace ToolBelt.Signal
                 // double.MaxValue samples gave ∞. With an infinite sample, the scaled sum gives its ∞ or NaN.
                 if (double.IsInfinity(sum) || double.IsNaN(sum))
                 {
-                    if (finite) { result[i] = ExactMean(samples, i * factor, factor); continue; }
+                    if (finite) { result[i] = Mean(samples, i * factor, factor); continue; }
                     sum = 0;
                     for (int j = 0; j < factor; j++) sum += samples[i * factor + j] * Down32;
                     result[i] = sum / factor * Up32;
@@ -150,7 +149,7 @@ namespace ToolBelt.Signal
                 // Members that cancel left the small ones' sum to rounding ([1e16, 1e16, 1, −1e16, −1e16] by 5 gave 0 for
                 // 0.2, though the same block near the top of the range took the exact path and gave 0.2): a block whose sum
                 // is below 2^-20 of its magnitude is averaged exactly too.
-                else if (Math.Abs(sum) < magnitude * 9.5367431640625e-07) result[i] = ExactMean(samples, i * factor, factor);
+                else if (Math.Abs(sum) < magnitude * 9.5367431640625e-07) result[i] = Mean(samples, i * factor, factor);
                 else
                 {
                     // The sum and the division each rounded, so constant blocks drifted by an ulp ([0.1 ×3] by 3 gave
@@ -230,49 +229,145 @@ namespace ToolBelt.Signal
             else { high = (high << by) | (low >> (64 - by)); low <<= by; }
         }
 
-        // The mean of samples[start .. start + count), exactly, rounded once.
+        // The mean of samples[start .. start + count) rounded once: settled in doubles when that is certain, otherwise exactly.
+        private static double Mean(double[] samples, int start, int count) =>
+            TryMean(samples, start, count, out double mean) ? mean : ExactMean(samples, start, count);
+
+        // The sum is taken with every addition's error kept (TwoSum) and the errors summed with a bound on their rounding;
+        // then q = sum / count is checked by splitting q·count exactly into a double and its error (Dekker): q is kept when
+        // the sum minus q·count is further than the bounds from half of count's gap around q (q's neighbours are tried
+        // next). Only a mean near a midpoint, or outside 2^-900 to 2^990, is left to the exact sum.
+        private static bool TryMean(double[] samples, int start, int count, out double mean)
+        {
+            mean = 0;
+            double s = 0, c = 0, size = 0;
+            for (int j = 0; j < count; j++)
+            {
+                double x = samples[start + j], sum = s + x, v = sum - s, e = (s - (sum - v)) + (x - v);
+                s = sum;
+                c += e;
+                size += Math.Abs(e);
+            }
+            if (double.IsInfinity(s) || double.IsNaN(s)) return false;
+            double bound = size * count * 4.4408920985006262e-16;            // count roundings of c, each under 2^-53 of size
+            double m = count, q = (s + c) / m;
+            if (q == 0) { if (s == 0 && c == 0 && bound == 0) return true; return false; }   // exactly 0
+            for (int step = 0; step < 4; step++)
+            {
+                double aq = Math.Abs(q);
+                if (!(aq >= 1.1830521861667747E-271 && aq <= 1.0463951242053392E+298 / m)) return false; // 2^-900, 2^990
+                const double Split = 134217729.0;                           // 2^27 + 1
+                double p = q * m, t = Split * q, qh = t - (t - q), ql = q - qh;
+                t = Split * m;
+                double mh = t - (t - m), ml = m - mh;
+                double pe = ((qh * mh - p) + qh * ml + ql * mh) + ql * ml;  // q·count = p + pe exactly
+                double h = s - p, v = h - s, he = (s - (h - v)) + (-p - v); // s − p = h + he exactly
+                double rest = (he - pe) + c, residual = h + rest;
+                double error = bound + (Math.Abs(he) + Math.Abs(pe) + Math.Abs(c) + Math.Abs(h)) * 4.4408920985006262e-16;
+                long bits = BitConverter.DoubleToInt64Bits(q);
+                double gap = Math.Min(Math.Abs(BitConverter.Int64BitsToDouble(bits + 1) - q), Math.Abs(q - BitConverter.Int64BitsToDouble(bits - 1)));
+                if (Math.Abs(residual) + error < 0.5 * m * gap * (1 - 1.0 / (1 << 20))) { mean = q; return true; }
+                // the sum lies past q's midpoint towards the residual's side (or too near it to tell)
+                q = BitConverter.Int64BitsToDouble(bits + ((residual > 0) == (q > 0) ? 1 : -1));
+            }
+            return false;
+        }
+
+        // The mean of samples[start .. start + count), exactly, rounded once. Summed in a fixed-point accumulator of 32-bit
+        // digits whose bit 0 is 2^-1170 (96 bits below the smallest subnormal, room for the quotient), then divided by count
+        // digit by digit, what the division drops folded into a sticky last bit; only the digits the block touches are
+        // worked. As BigIntegers, every zero-mean block (a whole period of a sine, ±1 alternating) took 18 to 88 times as
+        // long as a block that did not cancel.
         private static double ExactMean(double[] samples, int start, int count)
         {
-            int e0 = int.MaxValue;
-            for (int j = 0; j < count; j++) if (samples[start + j] != 0) e0 = Math.Min(e0, Decompose(samples[start + j]).Exponent);
-            if (e0 == int.MaxValue) return 0;
-            BigInteger sum = BigInteger.Zero;
+            var digits = new long[MeanDigits];
+            int lo = MeanDigits, hi = -1, pending = 0;
             for (int j = 0; j < count; j++)
             {
                 var (m, e) = Decompose(samples[start + j]);
-                if (m != 0) sum += new BigInteger(m) << (e - e0);
+                if (m == 0) continue;
+                int bit = e + 1170;                                         // at least 96
+                lo = Math.Min(lo, bit >> 5);
+                hi = Math.Max(hi, (bit >> 5) + 2);
+                AddAt(digits, Math.Abs(m), bit, m < 0);
+                if (++pending == 1 << 24) { Carry(digits, lo, hi); pending = 0; }
             }
-            if (sum.IsZero) return 0;
-            bool negative = sum.Sign < 0;
-            // 96 bits past the sum's, with what the division drops folded into a sticky last bit, so ToDouble rounds once.
-            // Truncating alone could land exactly on a tie: a block cancelling to 2^-52 over 3,124,831 samples rounded to
-            // even, 1 ulp low.
-            BigInteger q = BigInteger.DivRem(BigInteger.Abs(sum) << 96, count, out BigInteger rem);
-            if (!rem.IsZero) q |= BigInteger.One;
-            double r = ToDouble(q, e0 - 96);
+            if (hi < 0) return 0;
+            Carry(digits, lo, hi);                                          // the top digit keeps the sign
+            bool negative = digits[hi] < 0;
+            if (negative)
+            {
+                for (int i = lo; i <= hi; i++) digits[i] = -digits[i];
+                Carry(digits, lo, hi);
+            }
+            for (; digits[hi] >> 32 != 0; hi++) { digits[hi + 1] += digits[hi] >> 32; digits[hi] &= 0xFFFFFFFFL; }
+            while (hi >= lo && digits[hi] == 0) hi--;
+            if (hi < lo) return 0;
+            // Four digits below the top (the quotient's leading bit is at most 31 below the sum's, so 53 bits and a rounding
+            // bit sit above them), or down to digit 2 (below 2^-1074's rounding bit) for a subnormal mean: the remainder is
+            // then a sticky bit below the rounding bit.
+            int low = Math.Min(lo, Math.Max(2, hi - 4));
+            long rem = 0;
+            for (int i = hi; i >= low; i--)
+            {
+                long current = (rem << 32) | digits[i];
+                digits[i] = current / count;
+                rem = current % count;
+            }
+            if (rem != 0) digits[low] |= 1;
+            double r = Round(digits, low, hi);
             return negative ? -r : r;
         }
 
-        // m·2^e (m ≥ 0) rounded once to the nearest double (ties to even), subnormals included.
-        private static double ToDouble(BigInteger m, int e)
+        private const int MeanDigits = 72;                                  // 2304 bits: samples and their carries reach 2^2130
+
+        // Adds (or takes away) v < 2^55 at the given bit of the accumulator.
+        private static void AddAt(long[] digits, long v, int bit, bool negative)
         {
-            if (m.IsZero) return 0;
-            byte[] bytes = m.ToByteArray();
-            int bits = (bytes.Length - 1) * 8;
-            for (int t = bytes[bytes.Length - 1]; t != 0; t >>= 1) bits++;
-            int top = bits + e - 1;                                         // the exponent of the leading bit
-            if (top > 1023) return double.PositiveInfinity;
-            int ulp = Math.Max(top - 52, -1074), shift = ulp - e;
-            BigInteger q;
-            if (shift <= 0) q = m << -shift;
-            else
-            {
-                q = m >> shift;
-                BigInteger rem = m - (q << shift), half = BigInteger.One << (shift - 1);
-                if (rem > half || (rem == half && !q.IsEven)) q++;
-            }
-            return (double)q * Math.Pow(2, ulp);                            // q ≤ 2^53: exact, or ∞ past the range
+            int i = bit >> 5, shift = bit & 31;
+            long low = (v & (0xFFFFFFFFL >> shift)) << shift, rest = v >> (32 - shift);
+            long mid = rest & 0xFFFFFFFFL, top = rest >> 32;
+            if (negative) { digits[i] -= low; digits[i + 1] -= mid; digits[i + 2] -= top; }
+            else { digits[i] += low; digits[i + 1] += mid; digits[i + 2] += top; }
         }
+
+        // Leaves digits lo..hi − 1 in [0, 2^32), digit hi holding the rest and the sign.
+        private static void Carry(long[] digits, int lo, int hi)
+        {
+            for (int i = lo; i < hi; i++)
+            {
+                long c = digits[i] >> 32;
+                digits[i] -= c << 32;
+                digits[i + 1] += c;
+            }
+        }
+
+        // Digits lo..hi (each in [0, 2^32); the number they make times 2^-1170) rounded once to the nearest double, ties to
+        // even, subnormals included.
+        private static double Round(long[] digits, int lo, int hi)
+        {
+            while (hi >= lo && digits[hi] == 0) hi--;
+            if (hi < lo) return 0;
+            int top = 31;
+            while ((digits[hi] >> top) == 0) top--;
+            int lead = 32 * hi + top;                                       // the leading bit's position
+            if (lead - 1170 > 1023) return double.PositiveInfinity;
+            int ulp = Math.Max(lead - 52, 96);                              // 2^-1074 sits at bit 96
+            int at = ulp >> 5, shift = ulp & 31;
+            ulong m = ((ulong)Digit(digits, at) | (ulong)Digit(digits, at + 1) << 32) >> shift;
+            if (shift > 0) m |= (ulong)Digit(digits, at + 2) << (64 - shift);
+            m &= (1UL << 53) - 1;                                           // bits past the leading one are 0 already
+            int half = ulp - 1, h = half >> 5;
+            bool roundBit = ((digits[h] >> (half & 31)) & 1) != 0;
+            bool sticky = (digits[h] & ((1L << (half & 31)) - 1)) != 0;
+            for (int i = lo; i < h && !sticky; i++) sticky = digits[i] != 0;
+            if (roundBit && (sticky || (m & 1) != 0)) m++;
+            int e = ulp - 1170;                                             // −1074 to 971: m·2^e is exact, or ∞ past the range
+            long scale = e >= -1022 ? (long)(e + 1023) << 52 : 1L << (e + 1074);
+            return m * BitConverter.Int64BitsToDouble(scale);
+        }
+
+        private static long Digit(long[] digits, int i) => i < digits.Length ? digits[i] : 0;
 
         // x as an integer mantissa times a power of two (zero has mantissa 0).
         private static (long Mantissa, int Exponent) Decompose(double x)

@@ -54,7 +54,7 @@ namespace ToolBelt.Signal
             double q = x * y / n;
             if (double.IsInfinity(q)) q = x * (y / n);
             if (double.IsInfinity(q) || double.IsNaN(q) || !(x > 0) || !(y > 0)) return q;
-            if (ProvablyNearest(x, y, n, q)) return q;
+            if (TryNearest(x, y, n, out double near)) return near;
             for (int i = 0; i < 64; i++)
             {
                 double up = Next(q, 1);
@@ -69,21 +69,46 @@ namespace ToolBelt.Signal
             return q;
         }
 
-        // Whether x·y/n is within less than half the gap to q's nearer neighbour of q, decided in doubles: x·y and n·q are each
-        // split exactly into a double and its error (Dekker), so their difference is known to a few parts in 2^52 of an ulp.
-        // Only a quotient near a midpoint, or outside the range where the splits are exact, goes on to the exact comparison
-        // (done every time, the bin axis took more than twice as long as the FFT it labels).
-        private static bool ProvablyNearest(double x, double y, long n, double q)
+        // x·y/n rounded to the nearest double, decided in doubles when that is certain. x and y are scaled by powers of two
+        // into [1, 2) (exact), and the scaled quotient's estimate and up to three of its neighbours are tried in turn: x·y
+        // and n·q are each split exactly into a double and its error (Dekker), so their difference is known to a few parts
+        // in 2^52 of an ulp, and q is kept when that is under half the gap to its nearer neighbour. Scaled back, it is the
+        // nearest to x·y/n when it stays normal. Only a quotient near a midpoint goes on to the exact comparison (done every
+        // time, the bin axis took more than twice as long as the FFT it labels; tried only on the estimate, a quarter of the
+        // bins of a length not a power of two, and every bin at a rate outside 2^±500, still took it).
+        private static bool TryNearest(double x, double y, long n, out double result)
         {
-            const double Lo = 3.054936363499605E-151, Hi = 3.273390607896142E+150; // 2^-500, 2^500
-            if (!(x >= Lo && x <= Hi && y >= Lo && y <= Hi && q >= Lo && q <= Hi && n < (1L << 53))) return false;
+            result = 0;
+            const double MinNormal = 2.2250738585072014E-308;
+            if (!(x >= MinNormal && y >= MinNormal && n < (1L << 53))) return false;
+            int ex = Exponent(x), ey = Exponent(y);
+            x *= PowerOfTwo(-ex);
+            y *= PowerOfTwo(-ey);
             double m = n;
             TwoProduct(x, y, out double p, out double pe);
-            TwoProduct(m, q, out double s, out double se);
-            double residual = (p - s) + (pe - se);                          // p − s is exact: q is within a few ulps of x·y/n
-            double gap = Math.Min(Next(q, 1) - q, q - Next(q, -1));
-            return Math.Abs(residual) < 0.5 * m * gap * (1 - 1.0 / (1L << 40));
+            double q = p / m;
+            for (int i = 0; i < 4; i++)
+            {
+                TwoProduct(m, q, out double s, out double se);
+                double residual = (p - s) + (pe - se);                      // p − s is exact: q is within a few ulps of x·y/n
+                double gap = Math.Min(Next(q, 1) - q, q - Next(q, -1));
+                if (Math.Abs(residual) < 0.5 * m * gap * (1 - 1.0 / (1L << 40)))
+                {
+                    int e = ex + ey, half = e / 2;
+                    result = q * PowerOfTwo(half) * PowerOfTwo(e - half);   // exact while it stays normal
+                    return result >= MinNormal && !double.IsInfinity(result);
+                }
+                q = Next(q, residual > 0 ? 1 : -1);
+            }
+            return false;
         }
+
+        // The exponent of a normal x > 0 (x in [2^e, 2^(e+1))).
+        private static int Exponent(double x) => (int)((BitConverter.DoubleToInt64Bits(x) >> 52) & 0x7FF) - 1023;
+
+        // 2^e for e in −1074 .. 1023.
+        private static double PowerOfTwo(int e) =>
+            BitConverter.Int64BitsToDouble(e >= -1022 ? (long)(e + 1023) << 52 : 1L << (e + 1074));
 
         // x·y = p + e exactly, for x·y and its halves well inside the normal range.
         private static void TwoProduct(double x, double y, out double p, out double e)

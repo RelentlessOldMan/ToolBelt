@@ -1,16 +1,15 @@
 // ToolBelt drop-in — fully self-contained (BCL only).
 using System;
 using System.Collections.Generic;
-using System.Numerics;
 
 namespace ToolBelt.Signal
 {
     /// <summary>
     /// Direct (time-domain) convolution and cross-correlation. These are the O(n·m) reference
     /// implementations — correct and simple; an FFT-based fast path would be graded against exactly these. An element whose
-    /// terms cancel (its magnitude under 2^-10 of the sum of their magnitudes), or that lands near the subnormal range, is
-    /// summed exactly and rounded once; any other carries only a plain sum's rounding, within about n·2^-42 of it relatively
-    /// for an overlap of n terms.
+    /// terms cancel (its magnitude under 2^-10 of the sum of their magnitudes), or whose plain sum lands below 2^-970 or
+    /// overflows, is summed exactly and rounded once; any other carries only a plain sum's rounding, within about n·2^-42 of
+    /// it relatively for an overlap of n terms.
     /// </summary>
     public static class Convolution
     {
@@ -44,12 +43,13 @@ namespace ToolBelt.Signal
             }
 
             // Products or partial sums overflowed where the true element is representable ([1e200, 1e200] ∗ [1e200, −1e200]
-            // gave [∞, NaN, −∞] for [∞, 0, −∞]), or subnormal products were each rounded ([2^-537 ×3] ∗ [2^-538 ×3] gave zeros
-            // for [0, ε, 2ε, ε, 0]): such an element is summed again from inputs scaled to a peak near 1 by a power of two
-            // (exact) and scaled back, one rounding. An element whose overlap holds a non-finite input is left alone: its ∞ or
-            // NaN is the answer (one such input anywhere turned the rescue off for every element). The scale is the overlap's
-            // own peaks: with the whole inputs' peaks, [1, x, x, x] ∗ [y, y, y] (products of 0.4ε) was not rescued, because 1·y
-            // is normal, and its third element came out 0 for ε.
+            // gave [∞, NaN, −∞] for [∞, 0, −∞]), subnormal products were each rounded ([2^-537 ×3] ∗ [2^-538 ×3] gave zeros
+            // for [0, ε, 2ε, ε, 0]), or the terms cancelled to 0 or near it: such an element is summed exactly. An element
+            // whose overlap holds a non-finite input is left alone: its ∞ or NaN is the answer (one such input anywhere
+            // turned the rescue off for every element). A finite element has none (∞·0 is NaN, ∞·x is ∞). These went
+            // through a re-sum of inputs scaled to a peak near 1, two Math.Pow calls a term, which kept a plain sum's rounding
+            // for an element that stayed normal, and [1, −1] ∗ 20,000 ones (every element exactly 0) took 7 times as long as
+            // [1, 1] ∗ the same.
             bool anyProduct = true;
             bool checkedPeaks = false;
             long[]? digits = null;                                          // ExactSum's accumulator, made once
@@ -57,13 +57,13 @@ namespace ToolBelt.Signal
             {
                 double r = result[k];
                 bool nonFinite = double.IsInfinity(r) || double.IsNaN(r);
+                int from = Math.Max(0, k - (b.Count - 1)), to = Math.Min(a.Count - 1, k);
                 if (!nonFinite && Math.Abs(r) >= TinyResult)
                 {
                     // Terms that cancel leave their rounding as the answer: [2^60, 1, −2^60] ∗ [1, 200, 1] gave 256 for 200.
-                    // r is finite, so every term is (a non-finite one makes it ∞ or NaN), and only the sum of their magnitudes
-                    // can have overflowed, which is cancellation too.
-                    if (magnitude[k] > 1024 * Math.Abs(r))
-                        result[k] = ExactSum(a, b, k, Math.Max(0, k - (b.Count - 1)), Math.Min(a.Count - 1, k), ref digits);
+                    // r is finite, so every term is, and only the sum of their magnitudes can have overflowed, which is
+                    // cancellation too.
+                    if (magnitude[k] > 1024 * Math.Abs(r)) result[k] = Exact(a, b, k, from, to, ref digits);
                     continue;
                 }
                 if (!checkedPeaks)
@@ -72,52 +72,71 @@ namespace ToolBelt.Signal
                     checkedPeaks = true;
                 }
                 if (!anyProduct) continue;                                  // every product is 0 or non-finite
-                int from = Math.Max(0, k - (b.Count - 1)), to = Math.Min(a.Count - 1, k);
-                double pa = 0, pb = 0;
-                bool skip = false;
-                for (int i = from; i <= to; i++)
-                {
-                    double x = a[i], y = b[k - i];
-                    if (double.IsInfinity(x) || double.IsNaN(x) || double.IsInfinity(y) || double.IsNaN(y)) { skip = true; break; }
-                    pa = Math.Max(pa, Math.Abs(x));
-                    pb = Math.Max(pb, Math.Abs(y));
-                }
-                if (skip || pa == 0 || pb == 0) continue;
-                int ea = Exponent(pa), eb = Exponent(pb);
-                double sum = 0, peak = 0;
-                bool lost = false, inexact = false;
-                for (int i = from; i <= to; i++)
-                {
-                    double x = ScaleB(a[i], -ea), y = ScaleB(b[k - i], -eb), p = x * y;
-                    if (Math.Abs(p) < 2.2250738585072014E-308 && a[i] != 0 && b[k - i] != 0) lost = true;
-                    if (!inexact) inexact = p != 0 && (Math.Abs(p) < TinyProduct || ProductError(x, y, p) != 0);
-                    double s = sum + p;
-                    if (!inexact) inexact = SumError(sum, p, s) != 0;
-                    sum = s;
-                    peak = Math.Max(peak, Math.Abs(p));
-                }
-                // A product far below the overlap's peaks flushed to 0 against them, and when the big ones cancelled it was the
-                // answer: [2^1000, 2^1000, 3·2^-1000] ∗ [2^1000, −2^1000, 2^1000] gave 0 for 3. A product or partial sum that
-                // rounded is lost the same way when the rest cancel: [2^500, 1, −2^500] ∗ [2^500, 1, 2^500] gave 0 for 1. Either
-                // way the element is summed exactly. So is a sum that rounded and lands below 2^-1022, where scaling it back
-                // rounds it again ([2.4215097428303153e-255] ∗ [6.184037203339179e-54] gave 1.497470633791096e-308 for
-                // 1.4974706337910956e-308). A sum that rounded but did not cancel and stays normal keeps its few ulps.
-                double back = ScaleB(sum, ea + eb);
-                result[k] = lost || inexact && (Math.Abs(sum) < 0.5 * peak || Math.Abs(back) < 2.2250738585072014E-308)
-                    ? ExactSum(a, b, k, from, to, ref digits) : back;
+                if (nonFinite && HasNonFinite(a, b, k, from, to)) continue;
+                result[k] = Exact(a, b, k, from, to, ref digits);
             }
             return result;
         }
 
+        // sum a[i]·b[k − i] over i = from..to rounded once: settled in doubles when that is certain, otherwise summed exactly.
+        private static double Exact(IReadOnlyList<double> a, IReadOnlyList<double> b, int k, int from, int to, ref long[]? digits) =>
+            TrySum(a, b, k, from, to, out double sum) ? sum : ExactSum(a, b, k, from, to, ref digits);
+
+        // The sum in doubles (Ogita, Rump and Oishi's Dot2): each product split exactly into a double and its error (Dekker),
+        // the products added with their errors kept (TwoSum), the errors added with theirs kept too, and those last summed
+        // with a bound on their rounding (so the bound is near 2^-106 of the terms, not 2^-53: a zero-sum kernel over a
+        // constant settles in doubles instead of failing every element). The result is kept when it is further than that bound from a midpoint between doubles, or is exactly 0 with no error
+        // at all. Products outside 2^-900 to 2^1000, where the splits are not exact, are left to the exact sum.
+        private static bool TrySum(IReadOnlyList<double> a, IReadOnlyList<double> b, int k, int from, int to, out double result)
+        {
+            result = 0;
+            double s = 0, c = 0, e = 0, size = 0;
+            for (int i = from; i <= to; i++)
+            {
+                double x = a[i], y = b[k - i];
+                if (x == 0 || y == 0) continue;
+                double p = x * y;
+                if (!(Math.Abs(p) >= 1.1830521861667747E-271 && Math.Abs(p) <= 1.0715086071862673E+301 && Math.Abs(x) < 3.3484643974570854E+299 && Math.Abs(y) < 3.3484643974570854E+299)) return false; // 2^-900, 2^1000, under 2^995
+                const double Split = 134217729.0;                           // 2^27 + 1
+                double t = Split * x, xh = t - (t - x), xl = x - xh;
+                t = Split * y;
+                double yh = t - (t - y), yl = y - yh;
+                double pe = ((xh * yh - p) + xh * yl + xl * yh) + xl * yl;
+                double sum = s + p, v = sum - s, se = (s - (sum - v)) + (p - v);
+                s = sum;
+                double c1 = c + se, v1 = c1 - c, e1 = (c - (c1 - v1)) + (se - v1);
+                c = c1 + pe;
+                double v2 = c - c1, e2 = (c1 - (c - v2)) + (pe - v2);
+                e += e1 + e2;
+                size += Math.Abs(e1) + Math.Abs(e2);
+            }
+            if (double.IsInfinity(s) || double.IsNaN(s) || double.IsInfinity(c) || double.IsNaN(c) || double.IsInfinity(e) || double.IsNaN(e)) return false;
+            // The sum is exactly s + c + (the e's); e took two roundings a term, each under 2^-53 of the e's total magnitude
+            // (with room for any of them subnormal), and rest one more. When every e is 0, e is exactly 0.
+            int n = to - from + 1;
+            double w0 = s + c, u0 = w0 - s, d0 = (s - (w0 - u0)) + (c - u0);
+            double rest = d0 + e;
+            double bound = size == 0 ? 0                                    // no e at all: rest = d0 exactly
+                : size * (2 * n + 2) * 2.2204460492503131e-16 + Math.Abs(rest) * 2.2204460492503131e-16 + n * 4.9406564584124654E-323;
+            double w = w0 + rest, u = w - w0, d = (w0 - (w - u)) + (rest - u);
+            if (w == 0) return d == 0 && bound == 0;
+            if (double.IsInfinity(w)) return false;
+            long bits = BitConverter.DoubleToInt64Bits(w);
+            double gap = Math.Min(Math.Abs(BitConverter.Int64BitsToDouble(bits + 1) - w), Math.Abs(w - BitConverter.Int64BitsToDouble(bits - 1)));
+            if (!(Math.Abs(d) + bound < 0.5 * gap * (1 - 1.0 / (1 << 20)))) return false;
+            result = w;
+            return true;
+        }
+
         // sum a[i]·b[k − i] over i = from..to, exactly, rounded once. Summed in a fixed-point accumulator of 32-bit digits
-        // spanning every product's bits (2^-2148 to 2^2048), each product added as three pieces: summed as BigIntegers, a
-        // high-pass kernel over a signal with a DC offset (nearly every element cancelling) took 5.2 s for 20,000 × 1,000,
-        // against 0.23 s without the offset.
+        // spanning every product's bits (2^-2148 to 2^2048), each product added as three pieces; only the digits the
+        // products touch are carried, read and cleared, and the result is rounded from them directly. Building a BigInteger
+        // from all 136 digits for each element made [1, −1] over a smooth signal (every element cancelling) 13 times as slow
+        // as [1, 1] over it.
         private static double ExactSum(IReadOnlyList<double> a, IReadOnlyList<double> b, int k, int from, int to, ref long[]? digits)
         {
-            if (digits is null) digits = new long[AccumulatorDigits];
-            else Array.Clear(digits, 0, AccumulatorDigits);
-            int pending = 0;
+            if (digits is null) digits = new long[AccumulatorDigits];      // all zero between calls
+            int lo = AccumulatorDigits, hi = -1, pending = 0;
             for (int i = from; i <= to; i++)
             {
                 var (ma, xa) = Decompose(a[i]);
@@ -127,28 +146,26 @@ namespace ToolBelt.Signal
                 long ua = Math.Abs(ma), ub = Math.Abs(mb);
                 long ah = ua >> 26, al = ua & 0x3FFFFFF, bh = ub >> 26, bl = ub & 0x3FFFFFF; // each under 2^27
                 int bit = xa + xb + 2148;
+                lo = Math.Min(lo, bit >> 5);
+                hi = Math.Max(hi, ((bit + 52) >> 5) + 2);
                 AddAt(digits, ah * bh, bit + 52, negative);
                 AddAt(digits, ah * bl + al * bh, bit + 26, negative);
                 AddAt(digits, al * bl, bit, negative);
                 // A digit takes under 2^34 a product; carried before it could pass 2^63.
-                if (++pending == 1 << 24) { Carry(digits); pending = 0; }
+                if (++pending == 1 << 24) { Carry(digits, lo, hi); pending = 0; }
             }
-            Carry(digits);
-            bool negativeSum = digits[AccumulatorDigits - 1] < 0;
+            if (hi < 0) return 0;
+            Carry(digits, lo, hi);                                          // the top digit keeps the sign
+            bool negativeSum = digits[hi] < 0;
             if (negativeSum)
             {
-                for (int i = 0; i < AccumulatorDigits; i++) digits[i] = -digits[i];
-                Carry(digits);
+                for (int i = lo; i <= hi; i++) digits[i] = -digits[i];
+                Carry(digits, lo, hi);
             }
-            int low = 0, high = AccumulatorDigits - 1;
-            while (low < AccumulatorDigits && digits[low] == 0) low++;
-            if (low == AccumulatorDigits) return 0;
-            while (digits[high] == 0) high--;
-            var bytes = new byte[4 * (high - low + 1) + 1];
-            for (int i = low; i <= high; i++)
-                for (int j = 0; j < 4; j++) bytes[4 * (i - low) + j] = (byte)((digits[i] >> (8 * j)) & 0xFF);
-            var value = new BigInteger(bytes);
-            return ToDouble(negativeSum ? -value : value, -2148 + 32 * low);
+            for (; digits[hi] >> 32 != 0; hi++) { digits[hi + 1] += digits[hi] >> 32; digits[hi] &= 0xFFFFFFFFL; }
+            double result = Round(digits, lo, hi);
+            Array.Clear(digits, lo, hi - lo + 1);
+            return negativeSum ? -result : result;
         }
 
         private const int AccumulatorDigits = 136;                          // 4352 bits: products reach 2^4196 above 2^-2148
@@ -163,16 +180,43 @@ namespace ToolBelt.Signal
             else { digits[i] += low; digits[i + 1] += mid; digits[i + 2] += top; }
         }
 
-        // Leaves every digit but the last in [0, 2^32), the last holding the sign.
-        private static void Carry(long[] digits)
+        // Leaves digits lo..hi − 1 in [0, 2^32), digit hi holding the rest and the sign.
+        private static void Carry(long[] digits, int lo, int hi)
         {
-            for (int i = 0; i < digits.Length - 1; i++)
+            for (int i = lo; i < hi; i++)
             {
                 long c = digits[i] >> 32;
                 digits[i] -= c << 32;
                 digits[i + 1] += c;
             }
         }
+
+        // Digits lo..hi (each in [0, 2^32); the number they make times 2^-2148) rounded once to the nearest double, ties to
+        // even, subnormals included.
+        private static double Round(long[] digits, int lo, int hi)
+        {
+            while (hi >= lo && digits[hi] == 0) hi--;
+            if (hi < lo) return 0;
+            int top = 31;
+            while ((digits[hi] >> top) == 0) top--;
+            int lead = 32 * hi + top;                                       // the leading bit's position
+            if (lead - 2148 > 1023) return double.PositiveInfinity;
+            int ulp = Math.Max(lead - 52, 1074);                            // 2^-1074 sits at bit 1074
+            int at = ulp >> 5, shift = ulp & 31;
+            ulong m = ((ulong)Digit(digits, at) | (ulong)Digit(digits, at + 1) << 32) >> shift;
+            if (shift > 0) m |= (ulong)Digit(digits, at + 2) << (64 - shift);
+            m &= (1UL << 53) - 1;                                           // bits past the leading one are 0 already
+            int half = ulp - 1, h = half >> 5;
+            bool roundBit = ((digits[h] >> (half & 31)) & 1) != 0;
+            bool sticky = (digits[h] & ((1L << (half & 31)) - 1)) != 0;
+            for (int i = lo; i < h && !sticky; i++) sticky = digits[i] != 0;
+            if (roundBit && (sticky || (m & 1) != 0)) m++;
+            int e = ulp - 2148;                                             // −1074 to 971: m·2^e is exact, or ∞ past the range
+            long scale = e >= -1022 ? (long)(e + 1023) << 52 : 1L << (e + 1074);
+            return m * BitConverter.Int64BitsToDouble(scale);
+        }
+
+        private static long Digit(long[] digits, int i) => i < digits.Length ? digits[i] : 0;
 
         // x as an integer mantissa times a power of two (zero has mantissa 0).
         private static (long Mantissa, int Exponent) Decompose(double x)
@@ -184,64 +228,8 @@ namespace ToolBelt.Signal
             return (bits < 0 ? -man : man, exp - 1075);
         }
 
-        // m·2^e rounded once to the nearest double (ties to even), subnormals included.
-        private static double ToDouble(BigInteger m, int e)
-        {
-            if (m.IsZero) return 0;
-            bool negative = m.Sign < 0;
-            if (negative) m = -m;
-            byte[] bytes = m.ToByteArray();
-            int bits = (bytes.Length - 1) * 8;
-            for (int t = bytes[bytes.Length - 1]; t != 0; t >>= 1) bits++;
-            int top = bits + e - 1;                                         // the exponent of the leading bit
-            if (top > 1023) return negative ? double.NegativeInfinity : double.PositiveInfinity;
-            int ulp = Math.Max(top - 52, -1074), shift = ulp - e;
-            BigInteger q;
-            if (shift <= 0) q = m << -shift;
-            else
-            {
-                q = m >> shift;
-                BigInteger rem = m - (q << shift), half = BigInteger.One << (shift - 1);
-                if (rem > half || (rem == half && !q.IsEven)) q++;
-            }
-            double r = (double)q * Math.Pow(2, ulp);                        // q ≤ 2^53: exact, or ∞ past the range
-            return negative ? -r : r;
-        }
-
-        // x·y − p exactly, for a product p = x·y whose halves neither overflow nor underflow (Dekker).
-        private static double ProductError(double x, double y, double p)
-        {
-            const double Split = 134217729.0;                               // 2^27 + 1
-            double t = Split * x, xh = t - (t - x), xl = x - xh;
-            t = Split * y;
-            double yh = t - (t - y), yl = y - yh;
-            return ((xh * yh - p) + xh * yl + xl * yh) + xl * yl;
-        }
-
-        // a + b − s exactly, for s = a + b (Knuth).
-        private static double SumError(double a, double b, double s)
-        {
-            double bb = s - a;
-            return (a - (s - bb)) + (b - bb);
-        }
-
-        // Below 2^-960 a product's error term can itself round, so the product is taken as inexact.
-        private const double TinyProduct = 1.0261342003245941E-289;         // 2^-960
-
-        // Below 2^-969 a sum of subnormal products may have lost bits to rounding each one.
-        private const double TinyResult = 1.0020841800044864E-292;          // 2^-969
-        private const double TwoTo64 = 18446744073709551616.0;
-
-        // The exponent e of x's leading bit, so x·2^-e is in [1, 2).
-        private static int Exponent(double x)
-        {
-            int e = 0;
-            while (x >= TwoTo64) { x /= TwoTo64; e += 64; }
-            while (x >= 2) { x *= 0.5; e++; }
-            while (x < 1 / TwoTo64) { x *= TwoTo64; e -= 64; }
-            while (x < 1) { x *= 2; e--; }
-            return e;
-        }
+        // Below 2^-970 a sum of subnormal products may have lost bits to rounding each one.
+        private const double TinyResult = 1.0020841800044864E-292;          // 2^-970
 
         // a + b − 1 overflowed int for two long virtual lists (OverflowException, not an argument error).
         private static int ResultLength(IReadOnlyList<double> a, IReadOnlyList<double> b)
@@ -262,23 +250,14 @@ namespace ToolBelt.Signal
             return peak;
         }
 
-        // x·2^e in exact power-of-two steps (2^e alone overflows past 1023 and underflows past −1074); only the last step
-        // can round, when the result is subnormal.
-        private static double ScaleB(double x, int e)
+        private static bool HasNonFinite(IReadOnlyList<double> a, IReadOnlyList<double> b, int k, int from, int to)
         {
-            for (; e > 1000; e -= 1000) x *= Math.Pow(2, 1000);
-            if (e < -1000)
+            for (int i = from; i <= to; i++)
             {
-                // Down to the bottom of the normal range first, exactly, then the rest in one step: a first 2^-1000 that
-                // landed subnormal rounded, and the last step rounded again (c·2^-1050 came out 2ε for 1ε).
-                int biased = (int)((BitConverter.DoubleToInt64Bits(x) >> 52) & 0x7FF);
-                int down = Math.Min(-e, Math.Max(0, biased - 1));          // x·2^-down stays at or above 2^-1022
-                e += down;
-                for (; down > 1000; down -= 1000) x *= Math.Pow(2, -1000);
-                x *= Math.Pow(2, -down);
-                return x * Math.Pow(2, Math.Max(e, -1075));                 // past 2^-1075 the result rounds to ±0 anyway
+                double x = a[i], y = b[k - i];
+                if (double.IsInfinity(x) || double.IsNaN(x) || double.IsInfinity(y) || double.IsNaN(y)) return true;
             }
-            return x * Math.Pow(2, e);
+            return false;
         }
 
         /// <summary>

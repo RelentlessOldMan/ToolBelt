@@ -177,7 +177,9 @@ namespace ToolBelt.Signal
             if (Math.Abs(angle) <= Math.PI) return angle == -Math.PI ? Math.PI : angle;
             // angle % (2·Math.PI) reduced modulo the rounded 2π, 2.4e-16 short, and the shortfall grew with every turn: 0.39
             // rad off at 1e16, unrelated at 1e17 (Math.Sin reduces exactly). The angle is reduced exactly against 2π to
-            // 1,200 bits, enough for any double, and rounded once.
+            // 1,200 bits, enough for any double, and rounded once. Below 2^40 it is reduced in doubles first, and kept when that
+            // is provably the same answer: exactly, every angle past π took 50 to 85 times as long as one within it.
+            if (TryReduce(angle, out double reduced)) return reduced;
             long bits = BitConverter.DoubleToInt64Bits(angle);
             int exp = (int)((bits >> 52) & 0x7FF);                         // |angle| > π, so normal
             BigInteger mantissa = (bits & 0xFFFFFFFFFFFFFL) | (1L << 52);
@@ -191,6 +193,54 @@ namespace ToolBelt.Signal
         }
 
         private const int TwoPiBits = 1200;
+
+        // angle − n·2π (n the nearest whole number of turns, |angle| under 2^40) rounded to the nearest double, when that is
+        // certain. 2π is carried as P1 + P2 + P3 (within 2^-161); n·P1 and n·P2 are split exactly into a double and its error
+        // (Dekker), and |angle| − n·P1 is exact (the two are within a factor of 2). What is left is summed with an error
+        // bound, and the result kept only if it is further than that bound from a midpoint between doubles, and plainly under
+        // π in magnitude (so it is the remainder in (−π, π] the exact path gives).
+        private static bool TryReduce(double angle, out double reduced)
+        {
+            reduced = 0;
+            double a = Math.Abs(angle);
+            if (!(a < 1099511627776.0)) return false;                       // 2^40
+            const double P1 = 6.283185307179586, P2 = 2.4492935982947064e-16, P3 = -5.989539619436679e-33;
+            double n = Math.Floor(a * 0.15915494309189535 + 0.5);           // 1/(2π)
+            TwoProduct(n, P1, out double p, out double pe);
+            double t = a - p;
+            TwoProduct(n, P2, out double q, out double qe);
+            double q3 = n * P3;
+            TwoSum(t, -q, out double s, out double e1);
+            double rest = ((e1 - pe) - qe) - q3;
+            // Three roundings in rest (each under 2^-53 of the terms' magnitudes), n·P3's own, and 2π's tail past P3.
+            double bound = (Math.Abs(e1) + Math.Abs(pe) + Math.Abs(qe) + Math.Abs(q3)) * 8.8817841970012523e-16 + n * 2.7369110631344083e-48; // 2^-50, 2^-158
+            TwoSum(s, rest, out double w, out double d);
+            if (!(Math.Abs(w) < 3.1415926) || w == 0) return false;
+            long bits = BitConverter.DoubleToInt64Bits(w);
+            double gap = Math.Min(Math.Abs(BitConverter.Int64BitsToDouble(bits + 1) - w), Math.Abs(w - BitConverter.Int64BitsToDouble(bits - 1)));
+            if (!(Math.Abs(d) + bound < 0.5 * gap * (1 - 1.0 / (1 << 20)))) return false;
+            reduced = angle < 0 ? -w : w;
+            return true;
+        }
+
+        // x·y = p + e exactly, for x·y and its halves well inside the normal range.
+        private static void TwoProduct(double x, double y, out double p, out double e)
+        {
+            const double Split = 134217729.0;                               // 2^27 + 1
+            p = x * y;
+            double t = Split * x, xh = t - (t - x), xl = x - xh;
+            t = Split * y;
+            double yh = t - (t - y), yl = y - yh;
+            e = ((xh * yh - p) + xh * yl + xl * yh) + xl * yl;
+        }
+
+        // x + y = s + e exactly.
+        private static void TwoSum(double x, double y, out double s, out double e)
+        {
+            s = x + y;
+            double v = s - x;
+            e = (x - (s - v)) + (y - v);
+        }
 
         // round(2π·2^1200), from Machin's formula π = 16·atan(1/5) − 4·atan(1/239) in fixed point with 70 guard bits.
         private static readonly BigInteger TwoPiScaled = ComputeTwoPi();
