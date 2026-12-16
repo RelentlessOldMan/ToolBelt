@@ -59,21 +59,34 @@ namespace ToolBelt.Signal
             // 1e-300 each went to it for the peak and a second sum, costing two or three times as much.
             double weight = double.MaxValue;
             foreach (double c in centre) if (c != 0) weight = Math.Min(weight, Math.Abs(c));
+            // A window with such a sample and none at or above 2^-400 is summed 2^600 up alone, its subnormals taken from their
+            // mantissas: summed plainly first, then again scaled up only when that sum was under 2^-969, subnormal input took
+            // 32 times as long as normal (2.5 times a plain sum's own subnormal cost), and at 1e-305 12 times.
             double small = MinNormal / weight;
-            int smallCount = 0;
-            for (int k = 0; k < windowSize; k++) if (IsSmall(data[k], small)) smallCount++;
+            int smallCount = 0, largeCount = 0;
+            for (int k = 0; k < windowSize; k++)
+            {
+                if (IsSmall(data[k], small)) smallCount++;
+                if (!(Math.Abs(data[k]) < Small)) largeCount++;
+            }
             for (int i = half; i < n - half; i++)
             {
                 int start = i - half;
                 if (start > 0)
                 {
-                    if (IsSmall(data[start - 1], small)) smallCount--;
-                    if (IsSmall(data[start + windowSize - 1], small)) smallCount++;
+                    double gone = data[start - 1], added = data[start + windowSize - 1];
+                    if (IsSmall(gone, small)) smallCount--;
+                    if (IsSmall(added, small)) smallCount++;
+                    if (!(Math.Abs(gone) < Small)) largeCount--;
+                    if (!(Math.Abs(added) < Small)) largeCount++;
                 }
                 double sum = 0;
-                for (int k = 0; k < windowSize; k++) sum += centre[k] * data[start + k];
-                if (double.IsInfinity(sum) || double.IsNaN(sum)) sum = Rescaled(centre, data, start, sum);
-                else if (Math.Abs(sum) < Tiny && smallCount > 0) sum = ScaledUp(centre, data, start, sum);
+                if (smallCount > 0 && largeCount == 0) sum = ScaledUp(centre, data, start);
+                else
+                {
+                    for (int k = 0; k < windowSize; k++) sum += centre[k] * data[start + k];
+                    if (double.IsInfinity(sum) || double.IsNaN(sum)) sum = Rescaled(centre, data, start, sum);
+                }
                 result[i] = sum;
             }
             Edges(fit, data, 0, 0, half, result, edge);
@@ -239,19 +252,25 @@ namespace ToolBelt.Signal
         }
 
         // Subnormal data: each weighted sample was rounded on the subnormal grid, so a constant ε came out 0 inside the
-        // record and 3ε as 4ε at the edges. A window whose peak is below 2^-400 is summed again scaled up by 2^600
-        // (exact) and scaled back, one rounding.
-        private const double Tiny = 1.0020841800044864E-292;                 // 2^-969
+        // record and 3ε as 4ε at the edges. A window whose peak is below 2^-400 is summed scaled up by 2^600 (exact) and
+        // scaled back, one rounding.
         private static readonly double Up = Math.Pow(2, 600), Down = Math.Pow(2, -600), Small = Math.Pow(2, -400);
+        private static readonly double UpEpsilon = Up * double.Epsilon;     // 2^-474
 
-        private static double ScaledUp(double[] c, IReadOnlyList<double> data, int start, double sum)
+        private static double ScaledUp(double[] c, IReadOnlyList<double> data, int start)
         {
-            double peak = 0;
-            for (int k = 0; k < c.Length; k++) peak = Math.Max(peak, Math.Abs(data[start + k]));
-            if (peak == 0 || !(peak < Small)) return sum;
             double s = 0;
-            for (int k = 0; k < c.Length; k++) s += c[k] * (data[start + k] * Up);
+            for (int k = 0; k < c.Length; k++) s += c[k] * ScaleUp(data[start + k]);
             return s * Down;
+        }
+
+        // x·2^600, exactly: a subnormal x is taken from its integer mantissa, as multiplying one cost a microcode assist,
+        // 30 times a normal multiplication.
+        private static double ScaleUp(double x)
+        {
+            if (!(Math.Abs(x) < MinNormal) || x == 0) return x * Up;
+            long bits = BitConverter.DoubleToInt64Bits(x), mantissa = bits & 0xFFFFFFFFFFFFFL;
+            return (bits < 0 ? -mantissa : mantissa) * UpEpsilon;
         }
 
         private const double MinNormal = 2.2250738585072014E-308;             // 2^-1022

@@ -35,44 +35,33 @@ namespace ToolBelt.Signal
             const double Turn = 2 * Math.PI;
             var result = new double[phase.Length];
             result[0] = phase[0];
-            double correction = 0;
+            // The correction is kept halved: [−1e308, 1e308] needs −2e308, past double.MaxValue, though every result fits.
+            double half = 0;
             for (int i = 0; i < phase.Length; i++)
             {
                 if (double.IsNaN(phase[i]) || double.IsInfinity(phase[i]))
                     throw new ArgumentException($"Phase[{i}] is {phase[i]}; phases must be finite.", nameof(phase));
                 if (i == 0) continue;
                 double delta = phase[i] - phase[i - 1];
-                // Count the turns directly: a loop of `delta -= 2π` never ends when delta is huge. A jump at the tolerance is
-                // corrected, and into (−π, π]: correcting only past it, and only to within it, left [0, 10] at tolerance 4
-                // as [0, 3.72] where NumPy gives [0, −2.57].
+                // A jump at the tolerance is corrected, and into (−π, π]: correcting only past it, and only to within it, left
+                // [0, 10] at tolerance 4 as [0, 3.72] where NumPy gives [0, −2.57].
                 if (Math.Abs(delta) >= tolerance)
                 {
-                    double turns = Math.Floor((delta + Math.PI) / Turn);
-                    // delta + π is rounded, so a jump a few ulps below 5π counted 3 turns and landed below −π: the remainder
-                    // itself decides (+π stays +π, as in NumPy), computed with the product's rounding error so it is rounded
-                    // once (delta − turns·2π is exact by Sterbenz's lemma).
-                    double product = turns * Turn;
-                    double rest = delta - product - ProductError(turns, Turn, product);
-                    if (rest < -Math.PI || (rest == -Math.PI && delta > 0)) turns--;
-                    else if (rest > Math.PI) turns++;
-                    correction -= turns * Turn;
+                    // The remainder is exact (% is), and ±π keeps the jump's sign, as NumPy's does. Counting turns as
+                    // ⌊(delta + π)/2π⌋ could not step by one turn past 2^53, so [0, 1.7e308] gave −2e292 for 0. A difference
+                    // past double.MaxValue is taken halved ([−1e308, 1e308] threw "too large to unwrap").
+                    double h = double.IsInfinity(delta) ? phase[i] * 0.5 - phase[i - 1] * 0.5 : delta * 0.5;
+                    double rest = double.IsInfinity(delta) ? 2 * (h % Math.PI) : delta % Turn;
+                    if (rest > Math.PI) rest -= Turn;                       // exact (Sterbenz)
+                    else if (rest < -Math.PI) rest += Turn;
+                    half += rest * 0.5 - h;                                 // (rest − delta)/2, rounded once
                 }
-                result[i] = phase[i] + correction;
-                // One jump of ±3.4e308 made the correction infinite and every later sample −∞.
+                double correction = 2 * half;
+                result[i] = double.IsInfinity(correction) ? 2 * (phase[i] * 0.5 + half) : phase[i] + correction;
                 if (double.IsInfinity(result[i]) || double.IsNaN(result[i]))
                     throw new ArgumentException($"The jump at phase[{i}] is too large to unwrap.", nameof(phase));
             }
             return result;
-        }
-
-        // a·b − p exactly, for p = a·b rounded (Dekker's split; 0 where the split would overflow).
-        private static double ProductError(double a, double b, double p)
-        {
-            if (Math.Abs(a) > 1e290 || Math.Abs(b) > 1e290) return 0;
-            const double Split = 134217729;                                     // 2^27 + 1
-            double ah = a * Split; ah -= ah - a; double al = a - ah;
-            double bh = b * Split; bh -= bh - b; double bl = b - bh;
-            return ((ah * bh - p) + ah * bl + al * bh) + al * bl;
         }
 
         /// <summary>

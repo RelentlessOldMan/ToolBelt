@@ -53,12 +53,135 @@ namespace ToolBelt.Signal
             return result;
         }
 
-        /// <summary>One-sided power spectrum: the square of <see cref="Amplitude"/>, length <c>N/2 + 1</c>.</summary>
+        /// <summary>
+        /// One-sided power spectrum, length <c>N/2 + 1</c>: the square of <see cref="Amplitude"/> taken exactly, |X[k]|²/N² at
+        /// DC and Nyquist and 4·|X[k]|²/N² inside, rounded once.
+        /// </summary>
         public static double[] Power(Complex[] fft)
         {
-            var amp = Amplitude(fft);
-            for (int i = 0; i < amp.Length; i++) amp[i] *= amp[i];
-            return amp;
+            if (fft is null) throw new ArgumentNullException(nameof(fft));
+            if (fft.Length == 0) throw new ArgumentException("Spectrum is empty.", nameof(fft));
+
+            int n = fft.Length;
+            var result = new double[n / 2 + 1];
+            for (int k = 0; k < result.Length; k++)
+            {
+                bool edge = k == 0 || (n % 2 == 0 && k == n / 2);
+                // Squaring the rounded amplitude rounded twice: X0 = 1 at N = 10 gave 0.010000000000000002 for 0.01, and 45%
+                // of random integer bins were an ulp off.
+                double re = fft[k].Real, im = fft[k].Imaginary;
+                if (double.IsNaN(re) || double.IsNaN(im) || double.IsInfinity(re) || double.IsInfinity(im))
+                {
+                    double amplitude = Magnitude(fft[k]);
+                    result[k] = amplitude * amplitude;                      // ∞ or NaN, as the amplitude is
+                }
+                else if (re == 0 && im == 0) result[k] = 0;
+                else result[k] = PowerOf(re, im, n, edge);
+            }
+            return result;
+        }
+
+        // (re² + im²)/d² rounded once, d = n at the edges and n/2 inside: the parts taken to a peak in [1, 2) by a power of two,
+        // the sum of squares and its quotient by d² worked in double-doubles (within 2^-100), and a result too near a
+        // rounding boundary to tell, or past the normal range at the ends, worked exactly.
+        private static double PowerOf(double re, double im, int n, bool edge)
+        {
+            int e = Exponent(Math.Max(Math.Abs(re), Math.Abs(im)));
+            double x = Scale(re, -e), y = Scale(im, -e);                    // y may lose bits below ε: charged in the bound
+            TwoProduct(x, x, out double x1, out double x2);
+            TwoProduct(y, y, out double y1, out double y2);
+            double h = x1 + y1, v = h - x1, l = ((x1 - (h - v)) + (y1 - v)) + (x2 + y2);   // x² + y² = h + l, nearly
+            double d = edge ? n : n * 0.5;
+            TwoProduct(d, d, out double d1, out double d2);                 // d² = d1 + d2 exactly
+            double q = h / d1;
+            TwoProduct(q, d1, out double t1, out double t2);
+            double ql = (((h - t1) - t2) + l - q * d2) / d1;                // h − t1 is exact (Sterbenz)
+            double qh = q + ql, ql2 = ql - (qh - q);                        // |q| ≥ |ql|: qh + ql2 = q + ql exactly
+            double bound = Math.Abs(qh) * 7.8886090522101181E-31 + 4 * double.Epsilon;   // 2^-100
+            int top = Exponent(qh) + 2 * e;
+            if (top >= -1022 && top < 1023)
+            {
+                long bits = BitConverter.DoubleToInt64Bits(qh);
+                double above = BitConverter.Int64BitsToDouble(bits + 1) - qh, below = qh - BitConverter.Int64BitsToDouble(bits - 1);
+                double margin = 0.5 * (1 - 1.0 / (1 << 20));
+                if (ql2 + bound < margin * above && bound - ql2 < margin * below) return Scale(qh, 2 * e);
+            }
+            else if (top < -1080) return 0;                                 // under ε/4 even rounded up
+            else if (top < -1022)
+            {
+                // A subnormal result is rounded on its own grid, ε·2^-2e here, so once.
+                double quantum = PowerOfTwo(-1074 - 2 * e), u = qh / quantum, whole = Math.Floor(u);   // u < 2^52, exact
+                double rem = (u - whole) + ql2 / quantum;
+                if (Math.Abs(rem - 0.5) > bound / quantum + 1.0 / (1L << 50)) return (rem > 0.5 ? whole + 1 : whole) * double.Epsilon;
+            }
+            else if (top > 1025) return double.PositiveInfinity;
+            return ExactPower(re, im, n, edge);
+        }
+
+        // (re² + im²)/d² exactly, rounded once.
+        private static double ExactPower(double re, double im, int n, bool edge)
+        {
+            var (mr, er) = Decompose(re);
+            var (mi, ei) = Decompose(im);
+            int e0 = Math.Min(er, ei);
+            BigInteger num = (BigInteger.Abs(mr) * BigInteger.Abs(mr) << (2 * (er - e0))) + (BigInteger.Abs(mi) * BigInteger.Abs(mi) << (2 * (ei - e0)));
+            BigInteger den = (BigInteger)n * n;                            // (n/2)² inside: the 4 goes in the exponent
+            int ex = 2 * e0 + (edge ? 0 : 2);
+            // at least 66 bits of quotient, the rest kept as a sticky bit
+            int shift = Math.Max(0, 66 + BitLength(den) - BitLength(num));
+            BigInteger quotient = BigInteger.DivRem(num << shift, den, out BigInteger remainder);
+            quotient = (quotient << 1) | (remainder.IsZero ? BigInteger.Zero : BigInteger.One);
+            return ToDouble(quotient, ex - shift - 1);
+        }
+
+        // The exponent of x's leading bit, for finite nonzero x.
+        private static int Exponent(double x)
+        {
+            int exp = (int)((BitConverter.DoubleToInt64Bits(x) >> 52) & 0x7FF);
+            if (exp != 0) return exp - 1023;
+            return (int)((BitConverter.DoubleToInt64Bits(x * 18446744073709551616.0) >> 52) & 0x7FF) - 1023 - 64;   // 2^64
+        }
+
+        // x·2^e in two steps, each exact unless the result is subnormal (then rounded once, in the second).
+        private static double Scale(double x, int e) => x * PowerOfTwo(e / 2) * PowerOfTwo(e - e / 2);
+
+        // 2^e for e in −1022 .. 1023.
+        private static double PowerOfTwo(int e) => BitConverter.Int64BitsToDouble((long)(e + 1023) << 52);
+
+        // A finite x as an integer mantissa times a power of two (zero has mantissa 0).
+        private static (long Mantissa, int Exponent) Decompose(double x)
+        {
+            long bits = BitConverter.DoubleToInt64Bits(x);
+            int exp = (int)((bits >> 52) & 0x7FF);
+            long man = bits & 0xFFFFFFFFFFFFFL;
+            if (exp == 0) exp = 1; else man |= 1L << 52;
+            return (bits < 0 ? -man : man, exp - 1075);
+        }
+
+        private static int BitLength(BigInteger m)
+        {
+            byte[] bytes = BigInteger.Abs(m).ToByteArray();
+            int bits = (bytes.Length - 1) * 8;
+            for (int t = bytes[bytes.Length - 1]; t != 0; t >>= 1) bits++;
+            return bits;
+        }
+
+        // m·2^e rounded once to the nearest double (ties to even), subnormals included; m ≥ 0.
+        private static double ToDouble(BigInteger m, int e)
+        {
+            if (m.IsZero) return 0;
+            int top = BitLength(m) + e - 1;                                 // the exponent of the leading bit
+            if (top > 1023) return double.PositiveInfinity;
+            int ulp = Math.Max(top - 52, -1074), shift = ulp - e;
+            BigInteger q;
+            if (shift <= 0) q = m << -shift;
+            else
+            {
+                q = m >> shift;
+                BigInteger rem = m - (q << shift), half = BigInteger.One << (shift - 1);
+                if (rem > half || (rem == half && !q.IsEven)) q++;
+            }
+            return Scale((double)q, ulp);                                   // q ≤ 2^53: exact, or ∞ past the range
         }
 
         /// <summary>

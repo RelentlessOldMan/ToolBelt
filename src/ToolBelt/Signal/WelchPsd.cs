@@ -63,11 +63,18 @@ namespace ToolBelt.Signal
             // start + segmentLength wrapped past int.MaxValue for a signal near the longest array, and read past the end.
             for (int start = 0; start <= samples.Length - segmentLength; start = step > samples.Length - segmentLength - start ? samples.Length : start + step)
             {
+                // Scaled by the peak of the samples with a weight: a loud sample at a weight of 0 set the scale, and the rest
+                // underflowed (Hann on [1e200, 1e-150, 1e-150, 0] gave 0 for 2e-300 at DC).
                 double peak = 0;
-                for (int i = 0; i < segmentLength; i++) peak = Math.Max(peak, Math.Abs(samples[start + i]));
+                for (int i = 0; i < segmentLength; i++) if (w[i] != 0) peak = Math.Max(peak, Math.Abs(samples[start + i]));
                 int exponent = Exponent(peak);
                 double downHalf = Math.Pow(2, -(exponent / 2)), downRest = Math.Pow(2, -(exponent - exponent / 2));
-                for (int i = 0; i < segmentLength; i++) seg[i] = samples[start + i] * downHalf * downRest * w[i];
+                for (int i = 0; i < segmentLength; i++)
+                {
+                    double x = samples[start + i] * downHalf * downRest;
+                    // a loud sample at a weight of 0 can pass double.MaxValue at the quiet ones' scale: its term is 0
+                    seg[i] = double.IsInfinity(x) && !double.IsInfinity(samples[start + i]) ? samples[start + i] * w[i] * downHalf * downRest : x * w[i];
+                }
                 var fft = Fft.Forward(seg);
                 for (int k = 0; k < bins; k++)
                 {

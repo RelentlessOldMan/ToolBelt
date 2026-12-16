@@ -191,7 +191,9 @@ namespace ToolBelt.Tests.Signal
 
         public void Unwrap_AnOverflowingJumpIsReported()
         {
-            Check.Equal("phase", ParamOf(() => PhaseUnwrap.Unwrap(new[] { -1.7e308, 1.7e308, 0, 1 })));   // −∞ from there on
+            // Round 366: every unwrapped value is the one before plus a jump within ±π, so none overflows; this threw before.
+            double[] u = PhaseUnwrap.Unwrap(new[] { -1.7e308, 1.7e308, 0, 1 });
+            for (int i = 0; i < u.Length; i++) Check.True(Math.Abs(u[i] / -1.7e308 - 1) < 1e-15, $"u[{i}] = {u[i]}");
             Check.Equal("frequencies", ParamOf(() => PhaseUnwrap.GroupDelay(new double[] { 0, 1 }, new double[] { 1, 2, 3 })));
         }
 

@@ -10,12 +10,12 @@ namespace ToolBelt.Tests.Signal
     // tests time the slow and the plain input in turns, so a burst of load slows both.
     public sealed class SignalReview363Tests
     {
-        // The best of three runs of each, in turns, after two of each to warm up: (slow, plain) in ms.
+        // The best of five runs of each, in turns, after three of each to warm up: (slow, plain) in ms.
         private static (double, double) TimePair(Action slow, Action plain)
         {
-            for (int i = 0; i < 2; i++) { slow(); plain(); }
+            for (int i = 0; i < 3; i++) { slow(); plain(); }
             double a = double.MaxValue, b = double.MaxValue;
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < 5; i++)
             {
                 var watch = Stopwatch.StartNew();
                 slow();
@@ -27,11 +27,12 @@ namespace ToolBelt.Tests.Signal
             return (a, b);
         }
 
-        // Three attempts: load only slows code, so one pass shows the speed is there.
+        // Five attempts: load only slows code, so one pass shows the speed is there. With three of the best of three,
+        // Quantize_SubnormalCentres_AreFast failed once in a full verify on a machine short of memory (round 365).
         private static void CheckFast(Action slow, Action plain, double bound, double slack, string what)
         {
             string seen = "";
-            for (int attempt = 0; attempt < 3; attempt++)
+            for (int attempt = 0; attempt < 5; attempt++)
             {
                 var (a, b) = TimePair(slow, plain);
                 if (a < bound * b + slack) return;
