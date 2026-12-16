@@ -223,10 +223,16 @@ namespace ToolBelt.Signal
 
         // Fractional index where the segment (i−1, i) crosses `level`, halved so b − a can't overflow. Halves that round to
         // equal (only possible below the subnormal scaling above) count as a crossing at i, not 0/0 = NaN, which dropped it.
+        // A segment of samples both below 2^-1000 is taken 2^600 up (exact; the level lies between them): halved as they
+        // were, subnormal samples rounded, and [−1, −3ε, 5ε, 1, 1] crossed at 1.5 for 1.375.
         private static (int I, double F) Cross(IReadOnlyList<double> s, int i, Level level)
         {
-            double a = s[i - 1], b = s[i], denom = b / 2 - a / 2;
-            return denom == 0 ? (i - 1, 1.0) : (i - 1, Math.Min(1, Math.Max(0, level.HalfMinusHalf(a) / denom)));
+            double a = s[i - 1], b = s[i];
+            double scale = Math.Max(Math.Abs(a), Math.Abs(b)) < Tiny ? Up : 1;
+            a *= scale;
+            b *= scale;
+            double denom = b / 2 - a / 2;
+            return denom == 0 ? (i - 1, 1.0) : (i - 1, Math.Min(1, Math.Max(0, level.HalfMinusHalf(a, scale) / denom)));
         }
 
         // A crossing level kept exactly (PulseMeasurements has the same): S + E is exactly lo + hi, or lo/2 + hi/2 where
@@ -256,11 +262,11 @@ namespace ToolBelt.Signal
                 return y > _s ? 1 : y < _s ? -1 : -Math.Sign(_e);
             }
 
-            // level/2 − a/2, for the crossing's fraction.
-            public double HalfMinusHalf(double a)
+            // level·scale/2 − a/2 (a already scaled), for the crossing's fraction.
+            public double HalfMinusHalf(double a, double scale)
             {
                 double q = _doubled ? 0.25 : 0.5;
-                return (_s * q - a / 2) + _e * q;
+                return (_s * scale * q - a / 2) + _e * scale * q;
             }
         }
 

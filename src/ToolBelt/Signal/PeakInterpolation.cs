@@ -136,10 +136,18 @@ namespace ToolBelt.Signal
         {
             double q = x * y / n;
             if (double.IsInfinity(q)) q = x * (y / n);
-            if (double.IsInfinity(q) || double.IsNaN(q) || !(x > 0) || !(y > 0)) return q;
+            if (double.IsNaN(q) || !(x > 0) || !(y > 0)) return q;
+            if (double.IsInfinity(q))
+            {
+                // x·(y/n) rounds y/n first, so 6·MaxValue/6 gave ∞ for MaxValue: ∞ only from the midpoint above MaxValue,
+                // (MaxValue + 2^1024)/2, compared exactly with both halved (the larger factor halves exactly).
+                double hx = x >= y ? x / 2 : x, hy = x >= y ? y : y / 2;
+                if (CompareMidpoint(hx, hy, n, double.MaxValue / 2, 8.98846567431158E+307) >= 0) return q;   // 2^1023; a tie goes to ∞, MaxValue is odd
+                q = double.MaxValue;
+            }
             // Settled in doubles when that is certain: every call took at least two BigInteger comparisons, 18 times as long
             // as FrequencyGrid.BinFrequency, which had this fast path.
-            if (TryNearest(x, y, n, out double near)) return near;
+            else if (TryNearest(x, y, n, out double near)) return near;
             for (int i = 0; i < 64; i++)
             {
                 double up = Next(q, 1);

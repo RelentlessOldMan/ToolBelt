@@ -28,7 +28,8 @@ namespace ToolBelt.Signal
         private readonly double _fast, _fastMin, _fastMax, _tinyBound;
         private readonly int _tinyMinSign, _tinyMaxSign;                    // the sign of an end taken as 0 there
         private readonly int _centerExponent;                               // a centre found in that frame is w·2^this
-        private readonly double _centerScale;                               // 2^_centerExponent, or 0 past the normal range
+        private readonly double _centerScale1, _centerScale2;               // 2^_centerExponent in two normal halves
+        private readonly double _quantum;                                   // 2^-1074 in that frame, or 0 if not normal there
 
         /// <summary>Number of bits of resolution.</summary>
         public int Bits { get; }
@@ -65,7 +66,10 @@ namespace ToolBelt.Signal
             if (!(Splittable(fastMax) && fastMax / fast == max)) { tiny = Math.Abs(fastMax) + double.Epsilon; fastMax = 0; _tinyMaxSign = Math.Sign(max); }
             _fast = fast;
             _centerExponent = -(bits + 1) - (_scale == 1 ? 0 : 600) - (1023 - (int)top);
-            if (_centerExponent >= -1022 && _centerExponent <= 1023) _centerScale = Math.Pow(2, _centerExponent);
+            _centerScale1 = Math.Pow(2, _centerExponent / 2);
+            _centerScale2 = Math.Pow(2, _centerExponent - _centerExponent / 2);
+            int quantum = -1074 - _centerExponent;
+            if (quantum >= -1022 && quantum <= 1023) _quantum = Math.Pow(2, quantum);
             _fastMin = fastMin;
             _fastMax = fastMax;
             _tinyBound = tiny * 4294967296.0;                               // 2^32
@@ -173,7 +177,9 @@ namespace ToolBelt.Signal
 
         // The centre ((2^(N+1) − 2·code − 1)·min + (2·code + 1)·max) / 2^(N+1) in doubles: both products split exactly
         // (Dekker), the rest summed with an error bound, and the result kept when it is further than that bound from a
-        // midpoint between doubles and stays normal once scaled back (the scaling is then exact).
+        // midpoint between doubles and stays normal once scaled back (the scaling is then exact). A subnormal centre is
+        // rounded to the multiples of 2^-1074 as they lie in the frame (refused, every Quantize over [0, 1e-310] went
+        // exact, 20 to 30 times as long as over [−1, 1]); scaled back it is then exact too.
         private bool TryCenter(int code, out double center)
         {
             center = 0;
@@ -192,17 +198,17 @@ namespace ToolBelt.Signal
             }
             long bits = BitConverter.DoubleToInt64Bits(w);
             double gap = Math.Min(Math.Abs(BitConverter.Int64BitsToDouble(bits + 1) - w), Math.Abs(w - BitConverter.Int64BitsToDouble(bits - 1)));
+            if (_quantum != 0 && Math.Abs(w) < _quantum * 4503599627370496.0)     // 2^52 quanta: the centre is subnormal
+            {
+                // w/_quantum is exact and under 2^52; w − r is exact (both on w's grid, and under _quantum apart)
+                double r = Math.Round(w / _quantum) * _quantum, off = (w - r) + d;
+                if (!(Math.Abs(off) + bound < 0.5 * _quantum * (1 - 1.0 / (1 << 20)))) return false;
+                center = r * _centerScale1 * _centerScale2;
+                return true;
+            }
             if (!(Math.Abs(d) + bound < 0.5 * gap * (1 - 1.0 / (1 << 20)))) return false;
-            center = _centerScale != 0 ? w * _centerScale : TimesPowerOfTwo(w, _centerExponent);
+            center = w * _centerScale1 * _centerScale2;                     // the first step stays normal: no rounding
             return Math.Abs(center) >= 2.2250738585072014e-308 && !double.IsInfinity(center);
-        }
-
-        // x·2^n in steps all one way, so a normal finite result was never rounded on the way.
-        private static double TimesPowerOfTwo(double x, int n)
-        {
-            for (; n > 600; n -= 600) x *= 4.149515568880993e+180;          // 2^600
-            for (; n < -600; n += 600) x *= 2.409919865102884e-181;         // 2^-600
-            return x * Math.Pow(2, n);
         }
 
         // m·2^e (m ≥ 0) rounded once to the nearest double (ties to even), subnormals included.

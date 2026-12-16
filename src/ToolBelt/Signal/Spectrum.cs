@@ -31,11 +31,17 @@ namespace ToolBelt.Signal
                 double divisor = edge ? n : n * 0.5;
                 // A bin whose parts are both below 2^-900 rounded its magnitude on the subnormal grid and then again when
                 // divided ((ε, ε) at N = 4 gave 0 for 0.707ε, so ε): its magnitude is taken scaled by 2^600 (exact) and divided
-                // by divisor·2^600 (exact too), so the division is the one rounding onto the subnormal grid.
+                // by divisor·2^600 (exact too). A subnormal amplitude is then the magnitude in units of ε rounded to an
+                // integer, which rounded twice still when the magnitude's own rounding put it on a midpoint ((2^27 + 1)ε, ε)
+                // at N = 4 gave 67108864ε for 67108865ε): a near-midpoint is settled exactly.
                 Complex z = fft[k];
                 if (Math.Abs(z.Real) < Tiny && Math.Abs(z.Imaginary) < Tiny)
                 {
-                    result[k] = new Complex(z.Real * Up, z.Imaginary * Up).Magnitude / (divisor * Up);
+                    double scaled = new Complex(z.Real * Up, z.Imaginary * Up).Magnitude;
+                    double units = scaled * Units / divisor;                 // |z|/divisor in units of ε, a few ulps off
+                    result[k] = units < 4503599627370496.0                   // 2^52: the amplitude is subnormal
+                        ? SubnormalAmplitude(z, divisor, units)
+                        : scaled / (divisor * Up);
                     continue;
                 }
                 double magnitude = Magnitude(fft[k]);
@@ -68,7 +74,76 @@ namespace ToolBelt.Signal
             return amp;
         }
 
-        private static readonly double Up = Math.Pow(2, 600), Tiny = Math.Pow(2, -900);
+        private static readonly double Up = Math.Pow(2, 600), Tiny = Math.Pow(2, -900), Units = Math.Pow(2, 474);
+
+        // |z|/divisor rounded to the multiples of ε (half to even), given units, that value in units of ε within a few
+        // ulps: kept when units is clearly off a midpoint (Complex.Magnitude is within a few ulps, 2^-48 allows 32), else
+        // the nearest whole number to units is moved until the midpoints either side of it bracket |z|/divisor.
+        private static double SubnormalAmplitude(Complex z, double divisor, double units)
+        {
+            double frac = units - Math.Floor(units);
+            if (Math.Abs(frac - 0.5) > units * 3.552713678800501E-15) return Math.Round(units) * double.Epsilon;   // 2^-48
+            double a = Math.Abs(z.Real) * Up * Units, b = Math.Abs(z.Imaginary) * Up * Units;   // whole numbers, under 2^84
+            double twice = 2 * divisor, g = Math.Round(units);
+            while (true)
+            {
+                int above = Side(a, b, twice, g);                            // |z|/divisor against g + 1/2
+                if (above > 0 || (above == 0 && Math.IEEERemainder(g, 2) != 0)) { g++; continue; }
+                if (g == 0) break;
+                int below = Side(a, b, twice, g - 1);                        // against g − 1/2
+                if (below < 0 || (below == 0 && Math.IEEERemainder(g, 2) != 0)) { g--; continue; }
+                break;
+            }
+            return g * double.Epsilon;
+        }
+
+        // The sign of 16·(a² + b²) − ((2g + 1)·twice)², that is of √(a² + b²)/divisor − (g + 1/2): each square split exactly
+        // into doubles (Dekker), the ten parts summed with their rounding errors kept, which settles the sign unless it is
+        // within 2^-96 of the parts' size (then it is taken in integers).
+        private static int Side(double a, double b, double twice, double g)
+        {
+            double m = 2 * g + 1;                                           // exact: g is under 2^52
+            TwoProduct(m, twice, out double q, out double e);
+            TwoProduct(a, a, out double a1, out double a2);
+            TwoProduct(b, b, out double b1, out double b2);
+            TwoProduct(q, q, out double q1, out double q2);
+            TwoProduct(q, e, out double c1, out double c2);
+            TwoProduct(e, e, out double e1, out double e2);
+            double s = 0, err = 0, size = 0;
+            Add(ref s, ref err, ref size, 16 * a1);
+            Add(ref s, ref err, ref size, 16 * b1);
+            Add(ref s, ref err, ref size, -q1);
+            Add(ref s, ref err, ref size, 16 * a2);
+            Add(ref s, ref err, ref size, 16 * b2);
+            Add(ref s, ref err, ref size, -q2);
+            Add(ref s, ref err, ref size, -2 * c1);
+            Add(ref s, ref err, ref size, -2 * c2);
+            Add(ref s, ref err, ref size, -e1);
+            Add(ref s, ref err, ref size, -e2);
+            double total = s + err;
+            if (Math.Abs(total) > size * 1.2621774483536189E-29) return Math.Sign(total);   // 2^-96
+            BigInteger mm = new BigInteger(m) * new BigInteger(twice), aa = new BigInteger(a), bi = new BigInteger(b);
+            return (16 * (aa * aa + bi * bi)).CompareTo(mm * mm);
+        }
+
+        // s += t with the rounding error (TwoSum) added to err, and |t| to size.
+        private static void Add(ref double s, ref double err, ref double size, double t)
+        {
+            double sum = s + t, bb = sum - s;
+            err += (s - (sum - bb)) + (t - bb);
+            s = sum;
+            size += Math.Abs(t);
+        }
+
+        // x·y = p + e exactly (Dekker), for |x|, |y| under 2^996.
+        private static void TwoProduct(double x, double y, out double p, out double e)
+        {
+            p = x * y;
+            const double Split = 134217729;                                 // 2^27 + 1
+            double cx = Split * x, xh = cx - (cx - x), xl = x - xh;
+            double cy = Split * y, yh = cy - (cy - y), yl = y - yh;
+            e = ((xh * yh - p) + xh * yl + xl * yh) + xl * yl;
+        }
 
         // |z| with an infinite part is ∞: Complex.Magnitude of (∞, NaN) is NaN on .NET Core and ∞ on .NET Framework, so
         // the same spectrum read differently on the two.

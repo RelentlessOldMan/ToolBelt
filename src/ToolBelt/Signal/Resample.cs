@@ -233,19 +233,29 @@ namespace ToolBelt.Signal
         private static bool TryMean(double[] samples, int start, int count, double scale, out double mean)
         {
             mean = 0;
-            double s = 0, c = 0, size = 0;
+            double s = -0.0, c = 0, d = 0, size = 0;                         // from −0: a sum of −0 entries is −0 ([−0] gave +0)
             for (int j = 0; j < count; j++)
             {
                 double x = samples[start + j] * scale, sum = s + x, v = sum - s, e = (s - (sum - v)) + (x - v);
                 s = sum;
-                c += e;
-                size += Math.Abs(e);
+                double c1 = c + e, v1 = c1 - c, e1 = (c - (c1 - v1)) + (e - v1);
+                c = c1;
+                d += e1;
+                size += Math.Abs(e1);
             }
-            if (double.IsInfinity(s) || double.IsNaN(s)) return false;
-            double bound = size * count * 4.4408920985006262e-16;            // count roundings of c, each under 2^-53 of size
-            double m = count, q = (s + c) / m;
+            if (double.IsInfinity(s) || double.IsNaN(s) || double.IsInfinity(c) || double.IsNaN(c)) return false;
+            // The errors are summed with their own errors kept too: summed plainly, the bound (count roundings, each a part
+            // of the errors' total) grew as the square of the length, and blocks of 2^26 went exact, as did [2^60, 1, …, 1,
+            // −2^60] at any length.
+            double bound = size * count * 4.4408920985006262e-16;            // count roundings of d, each under 2^-53 of size
+            double m = count, q = (s + (c + d)) / m;
             mean = q;
-            if (q == 0) return s == 0 && c == 0 && bound == 0;              // exactly 0
+            if (q == 0)
+            {
+                if (!(s == 0 && c == 0 && bound == 0)) return false;        // bound is 0 only when d is
+                mean = s;                                                   // exactly 0, signed as the sum is
+                return true;
+            }
             const double Split = 134217729.0;                               // 2^27 + 1
             double t = Split * m, mh = t - (t - m), ml = m - mh, limit = 1.0463951242053392E+298 / m;   // 2^990 / count
             for (int step = 0; step < 4; step++)
@@ -256,8 +266,10 @@ namespace ToolBelt.Signal
                 double p = q * m, qh = t - (t - q), ql = q - qh;
                 double pe = ((qh * mh - p) + qh * ml + ql * mh) + ql * ml;  // q·count = p + pe exactly
                 double h = s - p, v = h - s, he = (s - (h - v)) + (-p - v); // s − p = h + he exactly
-                double rest = (he - pe) + c, residual = h + rest;
-                double error = bound + (Math.Abs(he) + Math.Abs(pe) + Math.Abs(c) + Math.Abs(h)) * 4.4408920985006262e-16;
+                // h and c first: they cancel when the errors carry the mean, and four roundings each under 2^-53 of their
+                // results are then small (a rounding charged at |c| sent [2^60, 1, …, 1, −2^60] exact)
+                double hc = h + c, residual = hc + ((he - pe) + d);
+                double error = bound + (Math.Abs(hc) + Math.Abs(he) + Math.Abs(pe) + Math.Abs(d) + Math.Abs(residual)) * 4.4408920985006262e-16;
                 long bits = BitConverter.DoubleToInt64Bits(q);
                 double gap = Math.Abs(BitConverter.Int64BitsToDouble(bits + 1) - q);  // the gap away from 0
                 if ((bits & 0xFFFFFFFFFFFFFL) == 0) gap *= 0.5;             // at a power of two (normal here) the gap towards 0 is half

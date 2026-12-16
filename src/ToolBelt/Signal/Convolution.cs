@@ -42,6 +42,8 @@ namespace ToolBelt.Signal
             }
 
             var result = new double[ResultLength(a, b)];
+            // From −0, which adds nothing: from +0, a sum of −0 products ([−0] ∗ [1]) gave +0.
+            for (int k = 0; k < result.Length; k++) result[k] = -0.0;
             var magnitude = new double[result.Length];                     // the sum of each element's |terms|
             for (int i = 0; i < a.Count; i++)
             {
@@ -123,6 +125,8 @@ namespace ToolBelt.Signal
             // s/Quantum is exact and under 2^52; s − r is exact (both on s's grid, and under Quantum apart)
             double r = Math.Round(s / Quantum) * Quantum;
             if (!(Math.Abs(s - r) + bound < 0.5 * Quantum * (1 - 1.0 / (1 << 20)))) return false;
+            // ±0 takes the exact sum's sign: [−1e-300] ∗ [1e-300] gave +0, its products having underflowed to −0
+            if (r == 0 && !(Math.Abs(s) > bound)) return false;
             result = r;
             return true;
         }
@@ -141,10 +145,16 @@ namespace ToolBelt.Signal
             result = 0;
             tiny = false;
             double s = 0, c = 0, e = 0, size = 0;
+            bool any = false, negativeZeros = true;                         // a product with no 0 factor; every one −0
             for (int i = from; i <= to; i++)
             {
                 double x = a[i] * scale, y = b[k - i];
-                if (x == 0 || y == 0) continue;
+                if (x == 0 || y == 0)
+                {
+                    negativeZeros &= NegativeProduct(x, y);
+                    continue;
+                }
+                any = true;
                 double p = x * y;
                 if (!(Math.Abs(p) >= 1.1830521861667747E-271 && Math.Abs(p) <= 1.0715086071862673E+301 && Math.Abs(x) < 3.3484643974570854E+299 && Math.Abs(y) < 3.3484643974570854E+299)) // 2^-900, 2^1000, under 2^995
                 {
@@ -173,7 +183,12 @@ namespace ToolBelt.Signal
             double bound = size == 0 ? 0                                    // no e at all: rest = d0 exactly
                 : size * (2 * n + 2) * 2.2204460492503131e-16 + Math.Abs(rest) * 2.2204460492503131e-16 + n * 4.9406564584124654E-323;
             double w = w0 + rest, u = w - w0, d = (w0 - (w - u)) + (rest - u);
-            if (w == 0) return d == 0 && bound == 0;
+            if (w == 0)
+            {
+                // exactly 0: −0 only as a sum of −0 products (terms that cancel give +0)
+                if (!any && negativeZeros) result = -0.0;
+                return d == 0 && bound == 0;
+            }
             if (double.IsInfinity(w)) return false;
             long bits = BitConverter.DoubleToInt64Bits(w);
             double gap = Math.Min(Math.Abs(BitConverter.Int64BitsToDouble(bits + 1) - w), Math.Abs(w - BitConverter.Int64BitsToDouble(bits - 1)));
@@ -183,6 +198,7 @@ namespace ToolBelt.Signal
                 // w/quantum is exact and under 2^53 here; w − r is exact (both on w's grid, and under quantum apart)
                 double r = Math.Round(w / quantum) * quantum, off = (w - r) + d;
                 if (!(Math.Abs(off) + bound < 0.5 * quantum * (1 - 1.0 / (1 << 20)))) return false;
+                if (r == 0 && !(Math.Abs(w) > Math.Abs(d) + bound)) return false;    // ±0 takes the exact sum's sign
                 result = r;
                 return true;
             }
@@ -217,7 +233,7 @@ namespace ToolBelt.Signal
                 // A digit takes under 2^34 a product; carried before it could pass 2^63.
                 if (++pending == 1 << 24) { Carry(digits, lo, hi); pending = 0; }
             }
-            if (hi < 0) return 0;
+            if (hi < 0) return 0;                                           // not reached: TrySum settles every 0 product
             Carry(digits, lo, hi);                                          // the top digit keeps the sign
             bool negativeSum = digits[hi] < 0;
             if (negativeSum)
@@ -230,6 +246,9 @@ namespace ToolBelt.Signal
             Array.Clear(digits, lo, hi - lo + 1);
             return negativeSum ? -result : result;
         }
+
+        // Whether x·y is negative or −0 (the signs differ).
+        private static bool NegativeProduct(double x, double y) => (BitConverter.DoubleToInt64Bits(x) ^ BitConverter.DoubleToInt64Bits(y)) < 0;
 
         private const int AccumulatorDigits = 136;                          // 4352 bits: products reach 2^4196 above 2^-2148
 

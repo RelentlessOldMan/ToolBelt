@@ -886,6 +886,7 @@ tests/
       SignalReview360Tests.cs (round 360: provable double fast paths ahead of the exact ones in Convolution, Decimate, Wrap, Quantizer and BinFrequencies)
       SignalReview361Tests.cs (round 361: exact Decimate means and Window gains, Hampel scaling, fast paths for Quantizer outside 2^±400, NearestBin, subnormal BinFrequencies and Wrap past 2^40)
       SignalReview362Tests.cs (round 362: CoherentGain rounded once, ENBW of cancelling windows, InstantaneousFrequency at tiny rates, fast paths for NearestBin outside 2^±900, SpectralPeak, Decimate midpoints, Quantizer with a tiny end and Convolve of tiny inputs)
+      SignalReview363Tests.cs (round 363: Amplitude of subnormal bins rounded once, Quantizer's subnormal centres, CycleMeasurements beside subnormal samples, SpectralPeak at MaxValue, signed zeros in Convolve, Decimate and CoherentGain, the mean's bound for long or cancelling windows)
     Objects/
       ActivatorUtilsTests.cs
       AttributeCacheTests.cs
