@@ -126,13 +126,22 @@ namespace ToolBelt.Signal
             double mean;
             if (peak != 0 && peak < 4.9090934652977266E-91)                 // 2^-300 (all zeros keep the plain sum's sign)
             {
+                // every entry subnormal: so is the mean, settled on its own grid (worked 2^600 up, each entry was a microcode
+                // assist and the window then went exact, 26 times as long as one whose mean is normal, round 372)
+                if (peak < 2.2250738585072014E-308 && TryMean(window, 0, out mean)) return mean;   // 2^-1022
                 if (TryMean(window, Up, out mean) && (mean == 0 || Math.Abs(mean) >= 1.7210290925524478E-127))
                     return mean * Down;                                     // 2^-422 times 2^-600 is 2^-1022: exact
+                // a subnormal mean is settled on its own grid, in units of 2^-1074
+                if (Math.Abs(mean) < 1.8465957235571472E-127 && TryMean(window, 0, out mean)) return mean;   // 2^-421
                 return ExactMean(window, window.Length, 0);
             }
             if (peak > 2.0370359763344861E+90)                              // 2^300
             {
-                if (least >= 1.7210290925524478E-127 && TryMean(window, Down, out mean)) return mean * Up;   // normal there, so exact here
+                // An entry under 2^-422 rounds when scaled down, by at most half of 2^-1074 there: charged to the bound. It
+                // was left to the 2^-64 try, and under 2^-958 to the exact sum, 70 times as long (Hann times 1e300 with one
+                // entry of 1e-300, round 372).
+                if (TryMean(window, Down, out mean, least >= 1.7210290925524478E-127 ? 0 : window.Length * double.Epsilon))
+                    return mean * Up;                                       // normal there, so exact here
                 if (least >= 4.1045368012983762E-289 && TryMean(window, 5.421010862427522E-20, out mean))   // 2^-958; 2^-64
                     return mean * 18446744073709551616.0;                   // 2^64
             }
@@ -148,16 +157,18 @@ namespace ToolBelt.Signal
         // then q = sum / n is checked by splitting q·n exactly into a double and its error (Dekker): q is kept when the sum
         // minus q·n is further than the bounds from half of n's gap around q (q's neighbours are tried next). Only a mean
         // near a midpoint, or outside 2^-900 to 2^990/n, is left to the exact sum. The entries are taken times scale, a
-        // power of two that leaves them exact. mean is left at the first q tried when it is not settled, for the caller to
-        // see its size.
-        private static bool TryMean(double[] window, double scale, out double mean)
+        // power of two that leaves them exact, or within slack in all of the rounded sum. mean is left at the first q tried
+        // when it is not settled, for the caller to see its size. A scale of 0 takes the entries in units of 2^-1074 (a
+        // subnormal one from its mantissa) and settles a subnormal mean on that grid, the mean itself returned.
+        private static bool TryMean(double[] window, double scale, out double mean, double slack = 0)
         {
+            bool whole = scale == 0;
             mean = 0;
             int count = window.Length;
             double s = -0.0, c = 0, d = 0, size = 0;                         // from −0: a sum of −0 entries is −0 ([−0] gave +0)
             for (int j = 0; j < count; j++)
             {
-                double x = window[j] * scale, sum = s + x, v = sum - s, e = (s - (sum - v)) + (x - v);
+                double x = whole ? InUnits(window[j]) : scale == Up ? ScaleUp(window[j]) : window[j] * scale, sum = s + x, v = sum - s, e = (s - (sum - v)) + (x - v);
                 s = sum;
                 double c1 = c + e, v1 = c1 - c, e1 = (c - (c1 - v1)) + (e - v1);
                 c = c1;
@@ -168,14 +179,15 @@ namespace ToolBelt.Signal
             // The errors are summed with their own errors kept too: summed plainly, the bound (count roundings, each a part
             // of the errors' total) grew as the square of the length, and every window near 2^26 or longer went exact (Hann of
             // 2^26 + 1 took 5.9 s for 0.09 s), as did [2^60, 1, …, 1, −2^60] at any length.
-            double bound = size * count * 4.4408920985006262e-16;            // count roundings of d, each under 2^-53 of size
+            double bound = size * count * 4.4408920985006262e-16 + slack;    // count roundings of d, each under 2^-53 of size
             double m = count, q = (s + (c + d)) / m;
             mean = q;
+            if (whole) return TryUnits(s, c, d, bound, m, Math.Round(q), out mean);
             if (q == 0)
             {
                 // every error 0, so d is: the bound alone underflowed to 0 for a subnormal error ([−ε, −1e20, 1, −1, 1e20]
                 // gave +0, its −ε kept only in d)
-                if (!(s == 0 && c == 0 && size == 0)) return false;
+                if (!(s == 0 && c == 0 && size == 0 && slack == 0)) return false;   // and nothing rounded away by the scaling
                 mean = s;                                                   // exactly 0, signed as the sum is
                 return true;
             }
@@ -199,6 +211,51 @@ namespace ToolBelt.Signal
                 if (Math.Abs(residual) + error < 0.5 * m * gap * (1 - 1.0 / (1 << 20))) { mean = q; return true; }
                 // the sum lies past q's midpoint towards the residual's side (or too near it to tell)
                 q = BitConverter.Int64BitsToDouble(bits + ((residual > 0) == (q > 0) ? 1 : -1));
+            }
+            return false;
+        }
+
+        // x·2^1074, exactly (x under 2^-300): a subnormal x is its mantissa, times a power of two it was a microcode assist.
+        private static double InUnits(double x)
+        {
+            if (!(Math.Abs(x) < 2.2250738585072014E-308)) return x * Up * 4.877732109868738E+142;    // 2^-1022; 2^474
+            long bits = BitConverter.DoubleToInt64Bits(x), mantissa = bits & 0xFFFFFFFFFFFFFL;
+            return bits < 0 ? -mantissa : mantissa;
+        }
+
+        // x·2^600, exactly, a subnormal x from its mantissa.
+        private static double ScaleUp(double x)
+        {
+            if (!(Math.Abs(x) < 2.2250738585072014E-308) || x == 0) return x * Up;   // 2^-1022
+            long bits = BitConverter.DoubleToInt64Bits(x), mantissa = bits & 0xFFFFFFFFFFFFFL;
+            return (bits < 0 ? -mantissa : mantissa) * 2.0501330894674953E-143;        // 2^-474
+        }
+
+        // The sum s + c + d (within bound) over m, in units of 2^-1074, rounded to a whole number q (half to even) when the
+        // residual's distance from half of m is clear of the bound, and returned as the subnormal q·2^-1074, signed as the
+        // sum is; false for a mean of 2^-1022 or more, or one too near a midpoint.
+        private static bool TryUnits(double s, double c, double d, double bound, double m, double q, out double mean)
+        {
+            mean = 0;
+            const double Split = 134217729.0;                               // 2^27 + 1
+            double t = Split * m, mh = t - (t - m), ml = m - mh;
+            for (int step = 0; step < 4; step++)
+            {
+                if (!(Math.Abs(q) <= 4503599627370496.0)) return false;     // 2^52: past 2^-1022
+                t = Split * q;
+                double p = q * m, qh = t - (t - q), ql = q - qh;
+                double pe = ((qh * mh - p) + qh * ml + ql * mh) + ql * ml;  // q·m = p + pe exactly
+                double h = s - p, v = h - s, he = (s - (h - v)) + (-p - v); // s − p = h + he exactly
+                double hc = h + c, residual = hc + ((he - pe) + d);
+                double error = bound + (Math.Abs(hc) + Math.Abs(he) + Math.Abs(pe) + Math.Abs(d) + Math.Abs(residual)) * 4.4408920985006262e-16;
+                if (Math.Abs(residual) + error < 0.5 * m * (1 - 1.0 / (1 << 20)))
+                {
+                    // q = 0 takes the sum's sign: the sum is a whole number, +0 only when exactly 0, as the exact mean is
+                    double r = BitConverter.Int64BitsToDouble((long)Math.Abs(q));
+                    mean = q < 0 || (q == 0 && residual < 0) ? -r : r;
+                    return true;
+                }
+                q += residual > 0 ? 1 : -1;
             }
             return false;
         }

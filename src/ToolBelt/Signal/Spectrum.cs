@@ -37,10 +37,12 @@ namespace ToolBelt.Signal
                 Complex z = fft[k];
                 if (Math.Abs(z.Real) < Tiny && Math.Abs(z.Imaginary) < Tiny)
                 {
-                    double scaled = new Complex(z.Real * Up, z.Imaginary * Up).Magnitude;
+                    // a subnormal part is scaled up from its mantissa: times 2^600 it was a microcode assist (round 372)
+                    double re = ScaleUp(z.Real), im = ScaleUp(z.Imaginary);
+                    double scaled = new Complex(re, im).Magnitude;
                     double units = scaled * Units / divisor;                 // |z|/divisor in units of ε, a few ulps off
                     result[k] = units < 4503599627370496.0                   // 2^52: the amplitude is subnormal
-                        ? SubnormalAmplitude(z, divisor, units)
+                        ? SubnormalAmplitude(re, im, divisor, units)
                         : scaled / (divisor * Up);
                     continue;
                 }
@@ -268,15 +270,39 @@ namespace ToolBelt.Signal
 
         private static readonly double Up = Math.Pow(2, 600), Tiny = Math.Pow(2, -900), Units = Math.Pow(2, 474);
 
-        // |z|/divisor rounded to the multiples of ε (half to even), given units, that value in units of ε within a few
-        // ulps: kept when units is clearly off a midpoint (Complex.Magnitude is within a few ulps, 2^-48 allows 32), else
-        // the nearest whole number to units is moved until the midpoints either side of it bracket |z|/divisor.
-        private static double SubnormalAmplitude(Complex z, double divisor, double units)
+        // x·2^600, exactly: a subnormal x from its mantissa.
+        private static double ScaleUp(double x)
+        {
+            if (!(Math.Abs(x) < 2.2250738585072014E-308) || x == 0) return x * Up;   // 2^-1022
+            long bits = BitConverter.DoubleToInt64Bits(x), mantissa = bits & 0xFFFFFFFFFFFFFL;
+            return (bits < 0 ? -mantissa : mantissa) * 2.0501330894674953E-143;        // 2^-474
+        }
+
+        // |z|/divisor rounded to the multiples of ε (half to even), given z·2^600 as (re, im) and units, that value in units
+        // of ε within a few ulps: kept when units is clearly off a midpoint (Complex.Magnitude is within a few ulps, 2^-48
+        // allows 32), else taken again in double-double, else the nearest whole number to units is moved until the
+        // midpoints either side of it bracket |z|/divisor.
+        private static double SubnormalAmplitude(double re, double im, double divisor, double units)
         {
             double frac = units - Math.Floor(units);
             if (Math.Abs(frac - 0.5) > units * 3.552713678800501E-15) return Subnormal(Math.Round(units));   // 2^-48
-            double a = Math.Abs(z.Real) * Up * Units, b = Math.Abs(z.Imaginary) * Up * Units;   // whole numbers, under 2^84
-            double twice = 2 * divisor, g = Math.Round(units);
+            double a = Math.Abs(re) * Units, b = Math.Abs(im) * Units;     // whole numbers, under 2^84
+            // From 2^47 units 32 ulps reach half a unit, so that test never passed: amplitudes from about 7e-310 went to
+            // Side below, 8 times as long as near 1e-300 (round 372). √(a² + b²)/divisor in double-double is within about
+            // 2^-100 of itself (a² + b² split exactly, one Newton step on the root, the quotient's remainder kept).
+            TwoProduct(a, a, out double a1, out double a2);
+            TwoProduct(b, b, out double b1, out double b2);
+            double sh = a1 + b1, bb = sh - a1, sl = ((a1 - (sh - bb)) + (b1 - bb)) + (a2 + b2);   // a² + b² ≈ sh + sl
+            double y = Math.Sqrt(sh);
+            TwoProduct(y, y, out double p, out double pe);
+            double yl = (((sh - p) - pe) + sl) / (2 * y);                   // √(sh + sl) ≈ y + yl; sh − p exact
+            double q = y / divisor;
+            TwoProduct(q, divisor, out p, out pe);
+            double ql = (((y - p) - pe) + yl) / divisor;                    // units ≈ q + ql; y − p exact
+            double g = Math.Round(q), d = (q - g) + ql;                     // q − g exact
+            if (Math.Abs(Math.Abs(d) - 0.5) > q * 8.0779356694631609E-28) // 2^-90
+                return Subnormal(d > 0.5 ? g + 1 : d < -0.5 ? g - 1 : g);
+            double twice = 2 * divisor;
             while (true)
             {
                 int above = Side(a, b, twice, g);                            // |z|/divisor against g + 1/2

@@ -90,12 +90,16 @@ namespace ToolBelt.Signal
             return top - 1074;
         }
 
-        // x·2^k in two steps, so neither factor overflows or underflows.
+        // x·2^k in two steps, so neither factor overflows or underflows (k is in [−1023, 1074], each half normal). The
+        // factors are built from their bits: Math.Pow took most of a crossing's time, an integer or PCM signal 2.5 to 3
+        // times as long per crossing as one whose exponent is 0 (round 372).
         private static double Scale(double x, int k)
         {
             int k1 = k / 2;
-            return x * Math.Pow(2, k1) * Math.Pow(2, k - k1);
+            return x * PowerOfTwo(k1) * PowerOfTwo(k - k1);
         }
+
+        private static double PowerOfTwo(int e) => BitConverter.Int64BitsToDouble((long)(e + 1023) << 52);
 
         // The spacing of doubles at a positive normal r.
         private static double Ulp(double r) => BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(r) + 1) - r;

@@ -137,7 +137,8 @@ namespace ToolBelt.Signal
             double rem = (u - k) + sign * yl / q;
             if (!(Math.Abs(rem - 0.5) > bound / q + 1.0 / (1L << 50))) return Exact(a, b, rate);
             if (rem > 0.5) k++;
-            return sign * k * double.Epsilon;                               // k ≤ 2^52: exact
+            // k ≤ 2^52, set as the bits: k·ε, a subnormal product, was a microcode assist, 2.9 times as long (round 372)
+            return BitConverter.Int64BitsToDouble((long)k | (sign < 0 ? long.MinValue : 0));
         }
 
         // (b − a)·rate/2π exactly, against 2π to 1200 bits, rounded once.
