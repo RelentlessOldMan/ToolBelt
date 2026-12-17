@@ -212,10 +212,14 @@ namespace ToolBelt.Signal
             double t = a - p;
             TwoProduct(n, P2, out double q, out double qe);
             double q3 = n * P3;
-            TwoSum(t, -q, out double s, out double e1);
-            double rest = ((e1 - pe) - qe) - q3;
-            // Three roundings in rest (each under 2^-53 of the terms' magnitudes), n·P3's own, and 2π's tail past P3.
-            double bound = (Math.Abs(e1) + Math.Abs(pe) + Math.Abs(qe) + Math.Abs(q3)) * 8.8817841970012523e-16 + n * 2.7369110631344083e-48; // 2^-50, 2^-158
+            // pe taken off t first, exactly (both are multiples of 2^-51, and their difference is under 4): left in rest, its
+            // rounding (2^-53 of n·P1's error) passed half the gap of an angle near a whole turn, and 97% of 2π·k went to
+            // Payne and Hanek, 5 times as long (round 373).
+            double r = t - pe;
+            TwoSum(r, -q, out double s, out double e1);
+            double rest = (e1 - qe) - q3;
+            // Two roundings in rest (each under 2^-53 of the terms' magnitudes), n·P3's own, and 2π's tail past P3.
+            double bound = (Math.Abs(e1) + Math.Abs(qe) + Math.Abs(q3)) * 8.8817841970012523e-16 + n * 2.7369110631344083e-48; // 2^-50, 2^-158
             TwoSum(s, rest, out double w, out double d);
             if (w == 0) return false;
             long bits = BitConverter.DoubleToInt64Bits(w);

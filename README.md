@@ -896,6 +896,7 @@ tests/
       SignalReview370Tests.cs (round 370: Spectrum.Power's tiny parts and results past 2^1023; Decimate, Quantizer, NearestBin, SavitzkyGolay and Convolution at the ends of the range)
       SignalReview371Tests.cs (round 371: TimeDelayEstimate's peak on ulp noise, FromDb below 10^-307; Quantizer, Convolution, Spectrum.Power and Decimate on tiny values)
       SignalReview372Tests.cs (round 372: Window.CoherentGain, Spectrum.Amplitude, Hilbert's frequencies and ZeroCrossing on tiny or integer values)
+      SignalReview373Tests.cs (round 373: Window.CoherentGain's exact sum, Spectrum.Amplitude at 2^-1022, PhaseUnwrap.Wrap at whole turns, Goertzel on subnormal signals)
     Objects/
       ActivatorUtilsTests.cs
       AttributeCacheTests.cs

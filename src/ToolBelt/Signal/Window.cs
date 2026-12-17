@@ -263,16 +263,9 @@ namespace ToolBelt.Signal
         // The sum of finite values divided by divisor, times 2^shift, exactly, rounded once.
         private static double ExactMean(double[] values, int divisor, int shift)
         {
-            int e0 = int.MaxValue;
-            foreach (double v in values) if (v != 0) e0 = Math.Min(e0, Decompose(v).Exponent);
-            if (e0 == int.MaxValue) return 0;
-            BigInteger sum = BigInteger.Zero;
-            foreach (double v in values)
-            {
-                var (m, e) = Decompose(v);
-                if (m != 0) sum += new BigInteger(m) << (e - e0);
-            }
+            BigInteger sum = ExactSum(values);
             if (sum.IsZero) return 0;
+            const int e0 = -1074;
             // 64 bits past the sum's, with what the division drops folded into a sticky last bit, so ToDouble rounds once.
             BigInteger q = BigInteger.DivRem(BigInteger.Abs(sum) << 96, divisor, out BigInteger rem);
             if (!rem.IsZero) q |= BigInteger.One;
@@ -284,16 +277,9 @@ namespace ToolBelt.Signal
         private static double ExactSignificand(double[] values, out int exponent)
         {
             exponent = 0;
-            int e0 = int.MaxValue;
-            foreach (double v in values) if (v != 0) e0 = Math.Min(e0, Decompose(v).Exponent);
-            if (e0 == int.MaxValue) return 0;
-            BigInteger sum = BigInteger.Zero;
-            foreach (double v in values)
-            {
-                var (m, e) = Decompose(v);
-                if (m != 0) sum += new BigInteger(m) << (e - e0);
-            }
+            BigInteger sum = ExactSum(values);
             if (sum.IsZero) return 0;
+            const int e0 = -1074;
             BigInteger a = BigInteger.Abs(sum);
             byte[] bytes = a.ToByteArray();
             int bits = (bytes.Length - 1) * 8;
@@ -301,6 +287,38 @@ namespace ToolBelt.Signal
             exponent = e0 + bits - 1;
             double r = ToDouble(a, 1 - bits);                               // the leading bit at 2^0
             return sum.Sign < 0 ? -r : r;
+        }
+
+        // The exact sum of finite values in units of 2^-1074. Each mantissa is added into 32-bit digits held in longs, carried
+        // only at the end: a BigInteger shifted and added per entry took 200 to 460 ns an entry, and every window whose mean
+        // is subnormal but whose entries are not went there (normal entries that cancel to 3ε took 38 times as long as with a
+        // normal mean, round 373). A digit takes under 2^32 from each entry, so int.MaxValue entries stay under 2^63.
+        private static BigInteger ExactSum(double[] values)
+        {
+            var digits = new long[68];                                      // 2^2176: past 2^1024 · 2^1074 · 2^31
+            foreach (double v in values)
+            {
+                long bits = BitConverter.DoubleToInt64Bits(v);
+                int exp = (int)((bits >> 52) & 0x7FF);
+                ulong man = (ulong)(bits & 0xFFFFFFFFFFFFFL);
+                if (exp == 0) { if (man == 0) continue; exp = 1; } else man |= 1UL << 52;
+                int at = exp - 1, k = at >> 5, off = at & 31;               // the mantissa's lowest bit is 2^(at − 1074)
+                ulong low = (man << off) & 0xFFFFFFFFUL, high = man >> (32 - off);
+                long d0 = (long)low, d1 = (long)(high & 0xFFFFFFFFUL), d2 = (long)(high >> 32);
+                if (bits < 0) { digits[k] -= d0; digits[k + 1] -= d1; digits[k + 2] -= d2; }
+                else { digits[k] += d0; digits[k + 1] += d1; digits[k + 2] += d2; }
+            }
+            var bytes = new byte[digits.Length * 4 + 8];
+            long carry = 0;
+            for (int k = 0; k < digits.Length; k++)
+            {
+                long t = digits[k] + carry;
+                uint digit = (uint)(t & 0xFFFFFFFFL);
+                carry = t >> 32;                                            // floor: the digit is t's low 32 bits, unsigned
+                unchecked { bytes[4 * k] = (byte)digit; bytes[4 * k + 1] = (byte)(digit >> 8); bytes[4 * k + 2] = (byte)(digit >> 16); bytes[4 * k + 3] = (byte)(digit >> 24); }
+            }
+            for (int b = 0; b < 8; b++) bytes[digits.Length * 4 + b] = unchecked((byte)(carry >> (8 * b)));   // two's complement, the sign
+            return new BigInteger(bytes);
         }
 
         // m·2^e (m ≥ 0) rounded once to the nearest double (ties to even), subnormals included.
@@ -324,15 +342,6 @@ namespace ToolBelt.Signal
             return (double)q * Math.Pow(2, ulp);                            // q ≤ 2^53: exact, or ∞ past the range
         }
 
-        // x as an integer mantissa times a power of two (zero has mantissa 0).
-        private static (long Mantissa, int Exponent) Decompose(double x)
-        {
-            long bits = BitConverter.DoubleToInt64Bits(x);
-            int exp = (int)((bits >> 52) & 0x7FF);
-            long man = bits & 0xFFFFFFFFFFFFFL;
-            if (exp == 0) exp = 1; else man |= 1L << 52;
-            return (bits < 0 ? -man : man, exp - 1075);
-        }
 
         // Σ v·scale, compensated (Neumaier): a plain sum lost a cancelling window's result ([1, 1, −(1 − 2^-53) ×2, 0]
         // summed to 2^-53 for 2^-52, so the gain was half and the bandwidth 4× off). The compensation's own sum rounds too

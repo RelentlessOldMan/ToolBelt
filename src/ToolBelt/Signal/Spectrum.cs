@@ -41,7 +41,10 @@ namespace ToolBelt.Signal
                     double re = ScaleUp(z.Real), im = ScaleUp(z.Imaginary);
                     double scaled = new Complex(re, im).Magnitude;
                     double units = scaled * Units / divisor;                 // |z|/divisor in units of ε, a few ulps off
-                    result[k] = units < 4503599627370496.0                   // 2^52: the amplitude is subnormal
+                    // under 2^52 (the subnormal range), with 64 to spare: units is a few ulps off, and a subnormal amplitude it
+                    // put at 2^52 was rounded twice on the plain path ((26901887015300ε, 4503519278533920ε) gave 2^-1022 for
+                    // 2^-1022 − ε, round 373). The grid is ε on both sides of 2^-1022, so the next 64 units round the same way.
+                    result[k] = units < 4503599627370560.0                   // 2^52 + 64
                         ? SubnormalAmplitude(re, im, divisor, units)
                         : scaled / (divisor * Up);
                     continue;
@@ -143,7 +146,7 @@ namespace ToolBelt.Signal
             return ExactPower(re, im, n, edge);
         }
 
-        // units·2^-1074 for a whole number of units up to 2^52, from its bits: the product units·ε was a microcode assist,
+        // units·2^-1074 for a whole number of units up to 2^53, from its bits: the product units·ε was a microcode assist,
         // and subnormal powers took 2.4 times as long as normal ones (round 371).
         private static double Subnormal(double units) => BitConverter.Int64BitsToDouble((long)units);
 
@@ -320,6 +323,8 @@ namespace ToolBelt.Signal
         // within 2^-96 of the parts' size (then it is taken in integers).
         private static int Side(double a, double b, double twice, double g)
         {
+            if (!(g < 4503599627370496.0))                                  // 2^52: 2g + 1 is not a double, taken in integers
+                return (16 * (new BigInteger(a) * new BigInteger(a) + new BigInteger(b) * new BigInteger(b))).CompareTo(BigInteger.Pow((2 * new BigInteger(g) + 1) * new BigInteger(twice), 2));
             double m = 2 * g + 1;                                           // exact: g is under 2^52
             TwoProduct(m, twice, out double q, out double e);
             TwoProduct(a, a, out double a1, out double a2);

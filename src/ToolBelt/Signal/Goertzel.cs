@@ -43,11 +43,16 @@ namespace ToolBelt.Signal
             for (int n = 0; n < samples.Count; n++) peak = Math.Max(peak, Math.Abs(samples[n]));
             int exponent = Exponent(peak);
             double downHalf = Math.Pow(2, -(exponent / 2)), downRest = Math.Pow(2, -(exponent - exponent / 2));
+            // Scaled up, a subnormal sample is its mantissa times 2^(-1074 - exponent), the same value: times the powers of
+            // two each was a microcode assist, and a subnormal signal took 4.7 times as long as one near 1e-300 (round 373).
+            double unit = exponent < 0 ? Math.Pow(2, -1074 - exponent) : 0;
 
             double s0, s1 = 0, s2 = 0;
             for (int n = 0; n < samples.Count; n++)
             {
-                s0 = samples[n] * downHalf * downRest + coeff * s1 - s2;
+                double x = samples[n];
+                x = unit != 0 && Math.Abs(x) < 2.2250738585072014E-308 ? Mantissa(x) * unit : x * downHalf * downRest;   // 2^-1022
+                s0 = x + coeff * s1 - s2;
                 s2 = s1;
                 s1 = s0;
             }
@@ -65,6 +70,14 @@ namespace ToolBelt.Signal
         private static int Exponent(double peak)
             => !double.IsInfinity(peak) && !double.IsNaN(peak) && (peak > 1 || (peak > 0 && peak < 3.054936363499605e-151))
                 ? (int)Math.Ceiling(Math.Log(peak, 2)) : 0;
+
+        // A subnormal x as its signed mantissa, x·2^1074 (−0 gives +0: a zero's sign reaches the state only when every
+        // sample is zero, and then nothing is scaled).
+        private static double Mantissa(double x)
+        {
+            long bits = BitConverter.DoubleToInt64Bits(x), mantissa = bits & 0xFFFFFFFFFFFFFL;
+            return bits < 0 ? -mantissa : mantissa;
+        }
 
         // √(a² + b²) without squaring the larger: four samples of 1e200 gave a magnitude of ∞, four of 1e-170 one of 0.
         private static double Hypot(double a, double b)
