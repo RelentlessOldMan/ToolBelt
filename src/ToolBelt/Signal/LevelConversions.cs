@@ -11,24 +11,24 @@ namespace ToolBelt.Signal
     /// </summary>
     public static class LevelConversions
     {
-        /// <summary>Amplitude (field) ratio to decibels: <c>20·log10(ratio)</c>.</summary>
+        /// <summary>Amplitude (field) ratio to decibels: <c>20·log10(ratio)</c>. A ratio that is not positive (NaN included) is refused.</summary>
         public static double AmplitudeToDb(double ratio)
         {
             if (!(ratio > 0)) throw new ArgumentOutOfRangeException(nameof(ratio), ratio, "Ratio must be positive.");   // NaN slipped past <= 0
             return 20.0 * Math.Log10(ratio);
         }
 
-        /// <summary>Decibels to an amplitude ratio: <c>10^(dB/20)</c>.</summary>
+        /// <summary>Decibels to an amplitude ratio: <c>10^(dB/20)</c>. Any level is taken: NaN gives NaN, −∞ gives 0.</summary>
         public static double DbToAmplitude(double db) => FromDb(db, 20);
 
-        /// <summary>Power ratio to decibels: <c>10·log10(ratio)</c>.</summary>
+        /// <summary>Power ratio to decibels: <c>10·log10(ratio)</c>. A ratio that is not positive (NaN included) is refused.</summary>
         public static double PowerToDb(double ratio)
         {
             if (!(ratio > 0)) throw new ArgumentOutOfRangeException(nameof(ratio), ratio, "Ratio must be positive.");
             return 10.0 * Math.Log10(ratio);
         }
 
-        /// <summary>Decibels to a power ratio: <c>10^(dB/10)</c>.</summary>
+        /// <summary>Decibels to a power ratio: <c>10^(dB/10)</c>. Any level is taken: NaN gives NaN, −∞ gives 0.</summary>
         public static double DbToPower(double db) => FromDb(db, 10);
 
         // 10^(db/per) as 10^q·10^(r/per), db = per·q + r: the rounding of db/per (300.05 for 6001 dB) was amplified by

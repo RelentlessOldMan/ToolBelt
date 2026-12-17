@@ -30,6 +30,10 @@ namespace ToolBelt.Signal
         private readonly int _centerExponent;                               // a centre found in that frame is w·2^this
         private readonly double _centerScale1, _centerScale2;               // 2^_centerExponent in two normal halves
         private readonly double _quantum;                                   // 2^-1074 in that frame, or 0 if not normal there
+        private readonly double _under;                                     // 2^-1022 / _fast when that is a double, else 0
+        // When the step is exact and min a whole number of steps (M), edge c is exactly (c + M)·step: _gridStep is the step
+        // then (else 0) and _gridOrigin is M.
+        private readonly double _gridStep, _gridOrigin;
 
         /// <summary>Number of bits of resolution.</summary>
         public int Bits { get; }
@@ -73,6 +77,23 @@ namespace ToolBelt.Signal
             _fastMin = fastMin;
             _fastMax = fastMax;
             _tinyBound = tiny * 4294967296.0;                               // 2^32
+            int under = (int)top - 2045;
+            if (under >= -1074) _under = BitConverter.Int64BitsToDouble(under >= -1022 ? (long)(under + 1023) << 52 : 1L << (under + 1074));
+            // max − min exact, so step = (max − min)/2ᴺ is (a power of two, step normal); min/step a whole M under 2^52 with
+            // M·step exactly min. A step up to 2^900 keeps the split of (c + M)·step and its remainder exact (it is at least
+            // 2^-530: a range under 2^-500 is taken 2^600 up).
+            TwoSum(max, -min, out double range, out double rangeError);
+            double origin = min / step;
+            if (rangeError == 0 && range / _levels == step && step <= 8.452712498170644e+270   // 2^900
+                && Math.Abs(origin) <= 4503599627370496.0 && Math.Floor(origin) == origin)   // 2^52
+            {
+                TwoProduct(origin, step, out double p, out double e);
+                if (p == min && e == 0)
+                {
+                    _gridStep = step;
+                    _gridOrigin = origin;
+                }
+            }
         }
 
         /// <summary>The integer code (0 .. 2ᴺ−1) for <paramref name="value"/>, clamped to range (±∞ included). NaN has no code.</summary>
@@ -96,10 +117,28 @@ namespace ToolBelt.Signal
             // Near the lower edge only that edge is in doubt, near the upper one only that one.
             if (!double.IsInfinity(value) && !(frac > 1e-5 && frac < 1 - 1e-5))
             {
-                if (frac <= 1e-5) { while (c > 0 && EdgeSign(value, c) < 0) c--; }
-                else { while (c < _levels - 1 && EdgeSign(value, c + 1) >= 0) c++; }
+                if (frac <= 1e-5) { while (c > 0 && Side(value, c) < 0) c--; }
+                else { while (c < _levels - 1 && Side(value, c + 1) >= 0) c++; }
             }
             return c;
+        }
+
+        // The sign of v − edge c: on a grid range that of v − (c + M)·step, exactly. Over [−0.7, 0.7] at 16 bits values on
+        // code edges (0 among them) took 12 times as long as values inside a code through EdgeSign's sums; kept apart from
+        // them, as entering their large frame alone took about as long again. Without a fused multiply-add, k·step
+        // is p + e exactly; v − p is exact when v and p are within a factor of 2 (Sterbenz) or p is 0, and otherwise at
+        // least |p|/2, far past e, so its rounding cannot change the comparison.
+        private int Side(double v, int edge)
+        {
+            if (_gridStep == 0) return EdgeSign(v, edge);
+            double k = edge + _gridOrigin;
+#if NET
+            return Math.Sign(Math.FusedMultiplyAdd(-k, _gridStep, v));
+#else
+            TwoProduct(k, _gridStep, out double p, out double e);
+            double d = v - p;
+            return d > e ? 1 : d < e ? -1 : 0;
+#endif
         }
 
         // The sign of (v − min)·2ᴺ − edge·(max − min): whether v is at or past the edge-th bin edge. In doubles, 2ᴺ·v is
@@ -109,23 +148,66 @@ namespace ToolBelt.Signal
         private int EdgeSign(double v, int edge)
         {
             // all in the frame scaled by _fast, when v scales exactly too (its sign is the same there)
-            double w = v * _fast;
-            if (_fast != 0 && w / _fast == v && Math.Abs(w) < 8.452712498170644e+270)          // 2^900
+            // A v under 2^-1022 there (a range much wider than v: ±1e300 and v near 1e-11) went inexact or subnormal and to
+            // BigIntegers, 50 times as long as 0; it is taken as 0, its term under 2^-992 (2ᴺ under 2^31). The edge is
+            // inside (1 to 2ᴺ − 1), so the other terms are at least 1 with a tiny end, else multiples of 2^-452 (the ends
+            // at or above 2^-400): their sign is the sum's, or v's if they cancel. Compared before scaling: the subnormal
+            // product alone was a microcode assist, 4 times as long as 0.
+            bool under = Math.Abs(v) < _under;
+            double w = under ? 0 : v * _fast;
+            if (_fast != 0 && (under || w / _fast == v) && Math.Abs(w) < 8.452712498170644e+270)          // 2^900
             {
                 TwoProduct(edge - (double)_levels, _fastMin, out double p1, out double e1);
                 TwoProduct(-(double)edge, _fastMax, out double p2, out double e2);
                 TwoSum(w * _levels, p1, out double s1, out double t1);
                 TwoSum(s1, p2, out double s2, out double t2);
                 double rest = ((t1 + t2) + e1) + e2;
-                double bound = (Math.Abs(t1) + Math.Abs(t2) + Math.Abs(e1) + Math.Abs(e2)) * 8.881784197001252e-16; // 2^-50
+                // The error bound is size·2^-50, compared as |z|·2^49 against size (|z| is under 2^932, so that is exact):
+                // formed, it was subnormal for a value near 1e-300 at a code edge, each use a microcode assist (Code there
+                // took 26 to 33 times as long as on ordinary values), and a size under 2^-1024 made it 0, taken as exact.
+                double size = Math.Abs(t1) + Math.Abs(t2) + Math.Abs(e1) + Math.Abs(e2);
                 double z = s2 + rest;                                       // 0 only if s2 + rest is
+                if (under)
+                {
+                    int sign = ExactSign(s2, t2, t1, e1, e2);
+                    return sign != 0 ? sign : Math.Sign(v);
+                }
                 // exactly 0 without the tiny end: the sign is its term's, (edge − 2ᴺ)·min or −edge·max
-                if (bound == 0 && z == 0)
+                if (size == 0 && z == 0)
                     return edge == _levels ? -_tinyMaxSign : edge == 0 ? -_tinyMinSign : -(_tinyMinSign + _tinyMaxSign);
-                if (bound + _tinyBound == 0) return Math.Sign(z);
-                if (Math.Abs(z) > 2 * (bound + _tinyBound)) return Math.Sign(z);
+                if (_tinyBound == 0)
+                {
+                    if (size == 0 || Math.Abs(z) * 562949953421312.0 > size) return Math.Sign(z);   // 2^49
+                }
+                else if (Math.Abs(z) > 2 * (size * 8.881784197001252e-16 + _tinyBound)) return Math.Sign(z);   // 2^-50
+                // s2 + t2 + t1 + e1 + e2 is the sum exactly: with no tiny end its sign is taken exactly. A value on an edge
+                // whose parts were inexact (the sum exactly 0) went to BigIntegers: Code there took 12.7 times as long as
+                // inside a code.
+                if (_tinyBound == 0) return ExactSign(s2, t2, t1, e1, e2);
             }
             return ((Exact(v) - _exactMin) * _levels - _exactRange * edge).Sign;
+        }
+
+        // The sign of a + b + c + d + e, exactly (no overflow): grown into an expansion of parts that do not overlap
+        // (Shewchuk), whose largest nonzero part carries the sign.
+        private static int ExactSign(double a, double b, double c, double d, double e)
+        {
+            double h0 = a, h1, h2, h3, h4;
+            TwoSum(h0, b, out h1, out h0);                                  // h1 the larger
+            TwoSum(h0, c, out double q, out h0);
+            TwoSum(h1, q, out h2, out h1);
+            TwoSum(h0, d, out q, out h0);
+            TwoSum(h1, q, out q, out h1);
+            TwoSum(h2, q, out h3, out h2);
+            TwoSum(h0, e, out q, out h0);
+            TwoSum(h1, q, out q, out h1);
+            TwoSum(h2, q, out q, out h2);
+            TwoSum(h3, q, out h4, out h3);
+            if (h4 != 0) return Math.Sign(h4);
+            if (h3 != 0) return Math.Sign(h3);
+            if (h2 != 0) return Math.Sign(h2);
+            if (h1 != 0) return Math.Sign(h1);
+            return Math.Sign(h0);
         }
 
         // 0, or a magnitude in [2^-400, 2^400], where Dekker's split of its product with an integer under 2^31 is exact.

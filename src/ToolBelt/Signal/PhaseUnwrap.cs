@@ -51,10 +51,20 @@ namespace ToolBelt.Signal
                     // ⌊(delta + π)/2π⌋ could not step by one turn past 2^53, so [0, 1.7e308] gave −2e292 for 0. A difference
                     // past double.MaxValue is taken halved ([−1e308, 1e308] threw "too large to unwrap").
                     double h = double.IsInfinity(delta) ? phase[i] * 0.5 - phase[i - 1] * 0.5 : delta * 0.5;
-                    double rest = double.IsInfinity(delta) ? 2 * (h % Math.PI) : delta % Turn;
-                    if (rest > Math.PI) rest -= Turn;                       // exact (Sterbenz)
-                    else if (rest < -Math.PI) rest += Turn;
-                    half += rest * 0.5 - h;                                 // (rest − delta)/2, rounded once
+                    // From 2^54 an ulp of h is at least 4, so rest/2 (at most π/2) is under half of it and rest·0.5 − h
+                    // rounds to −h whatever rest is: % took a step per bit of delta's exponent past 2π's, and phases near
+                    // 1e307 took 12.5 times as long to unwrap as ordinary ones, for a remainder that could not count.
+                    if (Math.Abs(h) >= 18014398509481984.0)                 // 2^54
+                    {
+                        half -= h;
+                    }
+                    else
+                    {
+                        double rest = double.IsInfinity(delta) ? 2 * (h % Math.PI) : delta % Turn;
+                        if (rest > Math.PI) rest -= Turn;                   // exact (Sterbenz)
+                        else if (rest < -Math.PI) rest += Turn;
+                        half += rest * 0.5 - h;                             // (rest − delta)/2, rounded once
+                    }
                 }
                 double correction = 2 * half;
                 result[i] = double.IsInfinity(correction) ? 2 * (phase[i] * 0.5 + half) : phase[i] + correction;

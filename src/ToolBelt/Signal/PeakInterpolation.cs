@@ -100,7 +100,8 @@ namespace ToolBelt.Signal
         /// <summary>
         /// Refines the peak of a magnitude spectrum (bins 0 … fftLength/2): at <paramref name="bin"/>, or at the largest bin if
         /// none is given (NaN bins are skipped). Returns the interpolated frequency, magnitude and fractional bin. A peak in the
-        /// first or last bin, or a <paramref name="bin"/> that is not a local maximum, is returned uninterpolated.
+        /// first or last bin, or a <paramref name="bin"/> that is not a local maximum, is returned uninterpolated. Bins past
+        /// fftLength/2 (a two-sided spectrum's) are taken too, bin k at k·sampleRate/fftLength, past the Nyquist frequency.
         /// </summary>
         public static (double Frequency, double Magnitude, double Bin) SpectralPeak(IReadOnlyList<double> magnitude, double sampleRate,
             int fftLength, PeakMethod method = PeakMethod.Gaussian, int? bin = null)

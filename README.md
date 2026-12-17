@@ -891,6 +891,7 @@ tests/
       SignalReview365Tests.cs (round 365: WelchPsd's and Multitaper's quiet bins beside loud ones, Convolve's results at powers of two, Wrap near odd multiples of π, Decimate on subnormal blocks)
       SignalReview366Tests.cs (round 366: Unwrap's huge jumps, WelchPsd's zero-weight samples, Spectrum.Power rounded once, SavitzkyGolay and Convolve on subnormal operands)
       SignalReview367Tests.cs (round 367: CrossCorrelationPeak's near-ties past the budget, exact ties, the comparison's rounding and long ties)
+      SignalReview368Tests.cs (round 368: extreme-scale costs in CoherentGain, Convolution, NearestBin, PhaseUnwrap and Quantizer; Convolution's scaled sum and a tiny product)
     Objects/
       ActivatorUtilsTests.cs
       AttributeCacheTests.cs

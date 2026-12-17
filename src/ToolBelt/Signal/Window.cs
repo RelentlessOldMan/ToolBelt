@@ -111,8 +111,33 @@ namespace ToolBelt.Signal
             // certain, a tiny window 2^600 up; otherwise exactly: each entry divided by n rounded on its own ([M, M, −M,
             // −M⁻, 0] gave 4.99e291 for 3.99e291), and scaled by 2^-k first a small entry was rounded away ([M, M, −M, −M,
             // 3ε] gave 0 for ε).
-            if (TryMean(window, 1, out double mean)) return mean;
-            if (Math.Abs(mean) < 1.1830521861667747E-271 && TryMean(window, Up, out mean) && Math.Abs(mean) >= 1.7210290925524478E-127)
+            // A window far from 1 is worked 2^600 up or down first: the plain try failed for a mean past 2^990/n (Hann times
+            // 1e300 went exact, 47 times as long as at 1), and below 2^-300 its errors were subnormal, each a microcode
+            // assist (Hann times 1e-300 took 11.5 times as long). Down only when every entry stays exact (at or above 2^-422),
+            // or else 2^64 down when every entry is at or above 2^-958: one entry under 2^-422 sent the window exact, 50 times
+            // as long. A mean settled as exactly 0 is kept too: it went exact (37 times as long for a zero-sum window under 2^-300).
+            double peak = 0, least = double.MaxValue;
+            foreach (double w in window)
+            {
+                double a = Math.Abs(w);
+                if (a > peak) peak = a;
+                if (a != 0 && a < least) least = a;
+            }
+            double mean;
+            if (peak != 0 && peak < 4.9090934652977266E-91)                 // 2^-300 (all zeros keep the plain sum's sign)
+            {
+                if (TryMean(window, Up, out mean) && (mean == 0 || Math.Abs(mean) >= 1.7210290925524478E-127))
+                    return mean * Down;                                     // 2^-422 times 2^-600 is 2^-1022: exact
+                return ExactMean(window, window.Length, 0);
+            }
+            if (peak > 2.0370359763344861E+90)                              // 2^300
+            {
+                if (least >= 1.7210290925524478E-127 && TryMean(window, Down, out mean)) return mean * Up;   // normal there, so exact here
+                if (least >= 4.1045368012983762E-289 && TryMean(window, 5.421010862427522E-20, out mean))   // 2^-958; 2^-64
+                    return mean * 18446744073709551616.0;                   // 2^64
+            }
+            if (TryMean(window, 1, out mean)) return mean;
+            if (Math.Abs(mean) < 1.1830521861667747E-271 && TryMean(window, Up, out mean) && (mean == 0 || Math.Abs(mean) >= 1.7210290925524478E-127))
                 return mean * Down;                                         // 2^-422 times 2^-600 is 2^-1022: exact
             return ExactMean(window, window.Length, 0);
         }

@@ -11,7 +11,8 @@ namespace ToolBelt.Signal
     /// overflows, is summed exactly and rounded once; any other carries only a plain sum's rounding, within about n·2^-42 of
     /// it relatively for an overlap of n terms. Rounding once costs time: a difference or high-pass kernel over a smooth
     /// signal cancels at every element and takes several times as long as over noise, as does a signal whose every element
-    /// lies below 2^-970 (about 5 times as long near 1e-300 as near 1e-290; the ratio varies with the processor).
+    /// lies below 2^-970 (5 to 7 times as long near 1e-300 as near 1e-290; the ratio varies with the processor), or whose
+    /// sums overflow (inputs near 1e154, about 6 times as long as near 1).
     /// </summary>
     public static class Convolution
     {
@@ -62,7 +63,9 @@ namespace ToolBelt.Signal
             var result = new double[ResultLength(a, b)];
             // From −0, which adds nothing: from +0, a sum of −0 products ([−0] ∗ [1]) gave +0.
             for (int k = 0; k < result.Length; k++) result[k] = -0.0;
-            var magnitude = new double[result.Length];                     // the sum of each element's |terms|
+            // The sum of each element's |terms| over 1024, kept so: summed whole, it overflowed for inputs near 1e154 (32
+            // products near 1e308), and ∞ > |r| sent every such element to the exact sum, 7 times as long as near 1.
+            var magnitude = new double[result.Length];
             for (int i = 0; i < a.Length; i++)
             {
                 double ai = a[i];
@@ -70,7 +73,7 @@ namespace ToolBelt.Signal
                 {
                     double p = ai * b[j];
                     result[i + j] += p;
-                    magnitude[i + j] += Math.Abs(p);
+                    magnitude[i + j] += Math.Abs(p) * 0.0009765625;            // 2^-10
                 }
             }
 
@@ -93,10 +96,10 @@ namespace ToolBelt.Signal
                 if (!nonFinite && Math.Abs(r) >= TinyResult)
                 {
                     // Terms that cancel leave their rounding as the answer: [2^60, 1, −2^60] ∗ [1, 200, 1] gave 256 for 200.
-                    // r is finite, so every term is, and only the sum of their magnitudes can have overflowed, which is
-                    // cancellation too. The magnitude is scaled down, not r up: 1024·|r| overflowed from 2^1014, and ∞ > ∞
-                    // is false, so such an element kept its plain sum.
-                    if (magnitude[k] / 1024 > Math.Abs(r)) result[k] = Exact(a, b, k, from, to, ref digits, ref subnormals);
+                    // r is finite, so every term is, and only the sum of their magnitudes over 1024 can have overflowed (past
+                    // 2^1034), which is cancellation too. The magnitude is scaled down, not r up: 1024·|r| overflowed from
+                    // 2^1014, and ∞ > ∞ is false, so such an element kept its plain sum.
+                    if (magnitude[k] > Math.Abs(r)) result[k] = Exact(a, b, k, from, to, ref digits, ref subnormals);
                     continue;
                 }
                 if (!checkedPeaks)
@@ -120,14 +123,17 @@ namespace ToolBelt.Signal
         // gives the same result.
         private static double Exact(double[] a, double[] b, int k, int from, int to, ref long[]? digits, ref int subnormals, bool normal = false)
         {
-            if (TrySum(a, b, k, from, to, 1, out double sum, out bool tiny)) return sum;
+            if (TrySum(a, b, k, from, to, 1, out double sum, out bool tiny, out bool huge)) return sum;
+            // Products past 2^1000, or a sum past double.MaxValue, are worked 2^600 down (each on its larger factor, exact
+            // there): left to the exact sum, inputs near 1e154 took 24 times as long as near 1.
+            if (huge && TrySum(a, b, k, from, to, Down, out sum, out _, out _)) return sum * Up;
             if (tiny)
             {
                 if (subnormals == 0) subnormals = HasSubnormal(a) || HasSubnormal(b) ? 2 : 1;
                 bool some = subnormals == 2;
                 if (normal
-                        ? TrySum(a, b, k, from, to, Up, out sum, out _) || TrySubnormal(a, b, k, from, to, some, out sum)
-                        : TrySubnormal(a, b, k, from, to, some, out sum) || TrySum(a, b, k, from, to, Up, out sum, out _))
+                        ? TrySum(a, b, k, from, to, Up, out sum, out _, out _) || TrySubnormal(a, b, k, from, to, some, out sum)
+                        : TrySubnormal(a, b, k, from, to, some, out sum) || TrySum(a, b, k, from, to, Up, out sum, out _, out _))
                     return sum * Down;
             }
             return ExactSum(a, b, k, from, to, ref digits);
@@ -195,33 +201,44 @@ namespace ToolBelt.Signal
         // with a bound on their rounding (so the bound is near 2^-106 of the terms, not 2^-53: a zero-sum kernel over a
         // constant settles in doubles instead of failing every element). The result is kept when it is further than that bound from a midpoint between doubles, or is exactly 0 with no error
         // at all. Products outside 2^-900 to 2^1000, where the splits are not exact, are left to the exact sum (tiny says one
-        // was under 2^-900). Each a[i] is taken times scale, a power of two that leaves it exact, and the result is rounded
-        // to the multiples of scale·2^-1074 (where the subnormal grid lies once scaled back).
-        private static bool TrySum(double[] a, double[] b, int k, int from, int to, double scale, out double result, out bool tiny)
+        // was under 2^-900, huge that one was past 2^1000 or the sum overflowed). Each product is taken times scale, a power of
+        // two put on a factor it leaves exact, and the result is rounded to the multiples of scale·2^-1074 (where the
+        // subnormal grid lies once scaled back). Scaled down (scale 2^-600), the scaled factor is the larger, at or above
+        // 2^-422 for a product that is not refused, and the result is normal: every product is a multiple of its own size
+        // times 2^-106, at least 2^-1006, so a sum that is not 0 is too.
+        private static bool TrySum(double[] a, double[] b, int k, int from, int to, double scale, out double result, out bool tiny, out bool huge)
         {
             result = 0;
-            tiny = false;
+            tiny = huge = false;
             double s = 0, c = 0, e = 0, size = 0;
             bool any = false, negativeZeros = true;                         // a product with no 0 factor; every one −0
             for (int i = from; i <= to; i++)
             {
                 double x = a[i], y = b[k - i];
-                if (scale != 1)
-                {
-                    // 2^600 up on the subnormal side, from its mantissa: multiplying a subnormal cost a microcode assist
-                    if (Math.Abs(y) < MinNormal && y != 0) y = ScaleUp(y);
-                    else x = ScaleUp(x);
-                }
+                // Zero factors are skipped before scaling: a factor under 2^-475 scaled down went to 0, its product was
+                // dropped, and a sum whose other products cancelled came out 0 (1e-300 + 1e310 − 1e310 gave 0)
                 if (x == 0 || y == 0)
                 {
                     negativeZeros &= NegativeProduct(x, y);
                     continue;
+                }
+                if (scale < 1)
+                {
+                    if (Math.Abs(x) >= Math.Abs(y)) x *= scale;
+                    else y *= scale;
+                }
+                else if (scale != 1)
+                {
+                    // 2^600 up on the subnormal side, from its mantissa: multiplying a subnormal cost a microcode assist
+                    if (Math.Abs(y) < MinNormal) y = ScaleUp(y);
+                    else x = ScaleUp(x);
                 }
                 any = true;
                 double p = x * y;
                 if (!(Math.Abs(p) >= 1.1830521861667747E-271 && Math.Abs(p) <= 1.0715086071862673E+301 && Math.Abs(x) < 3.3484643974570854E+299 && Math.Abs(y) < 3.3484643974570854E+299)) // 2^-900, 2^1000, under 2^995
                 {
                     tiny = Math.Abs(p) < 1.1830521861667747E-271;
+                    huge = !tiny;
                     return false;
                 }
 #if NET
@@ -241,7 +258,11 @@ namespace ToolBelt.Signal
                 e += e1 + e2;
                 size += Math.Abs(e1) + Math.Abs(e2);
             }
-            if (double.IsInfinity(s) || double.IsNaN(s) || double.IsInfinity(c) || double.IsNaN(c) || double.IsInfinity(e) || double.IsNaN(e)) return false;
+            if (double.IsInfinity(s) || double.IsNaN(s) || double.IsInfinity(c) || double.IsNaN(c) || double.IsInfinity(e) || double.IsNaN(e))
+            {
+                huge = true;
+                return false;
+            }
             // Every product and addition exact (a difference kernel on a smooth signal, by Sterbenz): s is the sum. The
             // checks below cost twice the loop, so [1, −1] over a sine took 2.5 times as long as over noise.
             if (c == 0 && size == 0 && s != 0 && scale == 1)
@@ -263,7 +284,11 @@ namespace ToolBelt.Signal
                 if (!any && negativeZeros) result = -0.0;
                 return d == 0 && bound == 0;
             }
-            if (double.IsInfinity(w)) return false;
+            if (double.IsInfinity(w))
+            {
+                huge = true;
+                return false;
+            }
             long bits = BitConverter.DoubleToInt64Bits(w);
             double gap = Math.Min(Math.Abs(BitConverter.Int64BitsToDouble(bits + 1) - w), Math.Abs(w - BitConverter.Int64BitsToDouble(bits - 1)));
             double quantum = scale == 1 ? double.Epsilon : scale * double.Epsilon;
