@@ -20,9 +20,9 @@ namespace ToolBelt.Signal
         private readonly double _scale;
         // min and max − min in units of 2^-1074, made once for the exact comparisons.
         private readonly BigInteger _exactMin, _exactRange;
-        // min and max times _fast, a power of two that brings the larger into [1, 2) (into [0.5, 1) at 2^1023 and up, where
-        // 2^-1023 is subnormal: every value's product was a microcode assist, edges over [0, 1.7e308] 4 times as long as
-        // over [0, 1.7e300]), for the checks in doubles. Unscaled, a
+        // min and max times _fast, a power of two that brings the larger into [1, 2) (it stops at 2^-1022, so a larger end
+        // from 2^1023 is taken into [2, 4): at 2^-1023, a subnormal, every value's product was a microcode assist, edges
+        // over [0, 1.7e308] 4 times as long as over [0, 1.7e300]), for the checks in doubles. Unscaled, a
         // range outside [2^-400, 2^400] (±1e125, ±1e-125) sent every value to BigIntegers, 9 to 33 times as long as over
         // [−1, 1]. A smaller end below 2^-400 there (where its splits are not exact) is taken as 0, and its products, under
         // 2^32 times it, go into the error bounds as _tinyBound (an edge the rest puts exactly on 0 is then on the side its
@@ -71,7 +71,7 @@ namespace ToolBelt.Signal
             long top = (BitConverter.DoubleToInt64Bits(Math.Max(Math.Abs(min), Math.Abs(max))) >> 52) & 0x7FF;
             int shift = Math.Max(1023 - (int)top, -1022);                   // the larger is normal: the range is at least 2^-500
             double fast = Math.Pow(2, shift);
-            double fastMin = min * fast, fastMax = max * fast, tiny = 0;   // the larger scales exactly into [0.5, 2)
+            double fastMin = min * fast, fastMax = max * fast, tiny = 0;   // the larger scales exactly into [1, 4)
             if (!(Splittable(fastMin) && fastMin / fast == min)) { tiny = Math.Abs(fastMin) + double.Epsilon; fastMin = 0; _tinyMinSign = Math.Sign(min); }
             if (!(Splittable(fastMax) && fastMax / fast == max)) { tiny = Math.Abs(fastMax) + double.Epsilon; fastMax = 0; _tinyMaxSign = Math.Sign(max); }
             _fast = fast;
@@ -172,10 +172,14 @@ namespace ToolBelt.Signal
         // as 0, leaves out a term under _tinyBound, which the filter adds; when it fails, EdgeSign settles it. Ranges with a
         // tiny end went to EdgeSign for every value near an edge: [1e-130, 1] 5.6 times as long as inside values, and
         // [1e-300, 2^1022], whose _tinyBound is subnormal, 14 times.
+        // A v under _under (2^-1022 in the frame) is taken as 0, as EdgeSign takes it: its term is under 2^-992, and a
+        // nonzero sum of the others is at least 2^-452, so a certain sign of theirs is the answer, and an exact 0 with no
+        // tiny end leaves v's own. Sent to EdgeSign, every |v| < 1 over [−M, M] (all on the centre edge) took 8.7 times as
+        // long as a value inside a code over [−1, 1] (round 371).
         private int NearSign(double v, int edge)
         {
-            if (Math.Abs(v) < _under) return EdgeSign(v, edge);             // before scaling: a subnormal product is slow
-            double w = v * _fast;                                           // exact: normal, and under 2^900
+            bool under = Math.Abs(v) < _under;                              // before scaling: a subnormal product is slow
+            double w = under ? 0 : v * _fast;                               // exact: normal, and under 2^900
             if (!(Math.Abs(w) < 8.452712498170644e+270)) return EdgeSign(v, edge);   // 2^900
             double x1 = edge - (double)_levels, x2 = -(double)edge;
             double p1 = x1 * _fastMin, p2 = x2 * _fastMax;
@@ -192,8 +196,9 @@ namespace ToolBelt.Signal
             double u = p1 + p2, b = u - p1, ue = (p1 - (u - b)) + (p2 - b);
             double a = w * _levels, d = a + u, z = d + ((ue + e1) + e2);
             double size = Math.Abs(ue) + Math.Abs(e1) + Math.Abs(e2) + _nearTiny;
-            if (Math.Abs(z) * 1125899906842624.0 > size || size == 0) return (z > 0 ? 1 : 0) - (z < 0 ? 1 : 0);   // 2^50
-            return _nearTiny == 0 ? ExactSign(a, u, ue, e1, e2) : EdgeSign(v, edge);
+            if (Math.Abs(z) * 1125899906842624.0 > size || size == 0)                                      // 2^50
+                return under && z == 0 ? Math.Sign(v) : (z > 0 ? 1 : 0) - (z < 0 ? 1 : 0);
+            return _nearTiny == 0 && !under ? ExactSign(a, u, ue, e1, e2) : EdgeSign(v, edge);
         }
 
         // The sign of (v − min)·2ᴺ − edge·(max − min): whether v is at or past the edge-th bin edge. In doubles, 2ᴺ·v is

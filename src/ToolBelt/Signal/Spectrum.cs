@@ -129,17 +129,21 @@ namespace ToolBelt.Signal
                 // A subnormal result is rounded on its own grid, ε·2^-2e here, so once.
                 double quantum = PowerOfTwo(-1074 - 2 * e), u = qh / quantum, whole = Math.Floor(u);   // u < 2^52, exact
                 double rem = (u - whole) + ql2 / quantum;
-                if (Math.Abs(rem - 0.5) > bound / quantum + 1.0 / (1L << 50)) return (rem > 0.5 ? whole + 1 : whole) * double.Epsilon;
+                if (Math.Abs(rem - 0.5) > bound / quantum + 1.0 / (1L << 50)) return Subnormal(rem > 0.5 ? whole + 1 : whole);
                 if (Exact(re, x) && Exact(im, y))
                 {
                     int side = TieSign(x1, x2, y1, y2, d1, d2, (whole + 0.5) * quantum, 0, ref scratch);   // whole < 2^52: exact
                     double r = side > 0 ? whole + 1 : side < 0 ? whole : whole + (whole % 2);
-                    return r * double.Epsilon;
+                    return Subnormal(r);
                 }
             }
             else if (top >= 1024) return double.PositiveInfinity;
             return ExactPower(re, im, n, edge);
         }
+
+        // units·2^-1074 for a whole number of units up to 2^52, from its bits: the product units·ε was a microcode assist,
+        // and subnormal powers took 2.4 times as long as normal ones (round 371).
+        private static double Subnormal(double units) => BitConverter.Int64BitsToDouble((long)units);
 
         // Whether a part (scaled to y) is 0 or large enough that y² splits exactly: the smaller part may have lost bits
         // below ε, or all of them. Only the imaginary part was checked, and a part scaled to 0 was taken as exact, so a
@@ -270,7 +274,7 @@ namespace ToolBelt.Signal
         private static double SubnormalAmplitude(Complex z, double divisor, double units)
         {
             double frac = units - Math.Floor(units);
-            if (Math.Abs(frac - 0.5) > units * 3.552713678800501E-15) return Math.Round(units) * double.Epsilon;   // 2^-48
+            if (Math.Abs(frac - 0.5) > units * 3.552713678800501E-15) return Subnormal(Math.Round(units));   // 2^-48
             double a = Math.Abs(z.Real) * Up * Units, b = Math.Abs(z.Imaginary) * Up * Units;   // whole numbers, under 2^84
             double twice = 2 * divisor, g = Math.Round(units);
             while (true)
@@ -282,7 +286,7 @@ namespace ToolBelt.Signal
                 if (below < 0 || (below == 0 && Math.IEEERemainder(g, 2) != 0)) { g--; continue; }
                 break;
             }
-            return g * double.Epsilon;
+            return Subnormal(g);
         }
 
         // The sign of 16·(a² + b²) − ((2g + 1)·twice)², that is of √(a² + b²)/divisor − (g + 1/2): each square split exactly

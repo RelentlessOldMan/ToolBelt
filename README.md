@@ -894,6 +894,7 @@ tests/
       SignalReview368Tests.cs (round 368: extreme-scale costs in CoherentGain, Convolution, NearestBin, PhaseUnwrap and Quantizer; Convolution's scaled sum and a tiny product)
       SignalReview369Tests.cs (round 369: Quantizer's edges off the grid, at 2^1023 and on subnormals; Spectrum.Power on midpoints; Decimate past 2^300)
       SignalReview370Tests.cs (round 370: Spectrum.Power's tiny parts and results past 2^1023; Decimate, Quantizer, NearestBin, SavitzkyGolay and Convolution at the ends of the range)
+      SignalReview371Tests.cs (round 371: TimeDelayEstimate's peak on ulp noise, FromDb below 10^-307; Quantizer, Convolution, Spectrum.Power and Decimate on tiny values)
     Objects/
       ActivatorUtilsTests.cs
       AttributeCacheTests.cs

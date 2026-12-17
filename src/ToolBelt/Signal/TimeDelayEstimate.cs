@@ -224,6 +224,10 @@ namespace ToolBelt.Signal
                     var d = sums[close[c]];
                     (hi, lo, bound) = (d.Sum, 0, d.Bound);
                 }
+                // Normalised so that Hi then Lo orders the pairs: TryCompensated's Lo may be many ulps of Hi, and 0.1 with
+                // ulp noise compared by Hi first picked lag 18504 over lag 30646, 429 sample ulps larger (round 371).
+                double whole = hi + lo;
+                if (!double.IsInfinity(whole)) { double back = whole - hi; (hi, lo) = (whole, (hi - (whole - back)) + (lo - back)); }
                 fine[c] = (hi, lo, bound);
                 if (top < 0 || Greater(fine[c], fine[top]) || (Same(fine[c], fine[top]) && Math.Abs(k) < Math.Abs(candidates[close[top]]))) top = c;
             }

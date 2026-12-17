@@ -213,6 +213,7 @@ namespace ToolBelt.Signal
             // times as long as near 1e-300. The peak takes only comparisons.
             double mean = 0, peak = Peak(samples, start, count);
             bool tiny = !(peak >= 1.1830521861667747E-271);                // 2^-900
+            if (peak < 2.2250738585072014E-308 && count <= 2048) return SubnormalMean(samples, start, count);   // 2^-1022
             // A block past 2^300 whose peak is past 2^990/count is tried at the largest power of two that brings the peak (so
             // the mean) to half that or under, when every sample stays normal and exact there. A mean past 2^990/count
             // failed the plain try and went exact (by 2, blocks near 1e300 took 2.5 times as long as near 1e297, by 16 3.2
@@ -241,6 +242,27 @@ namespace ToolBelt.Signal
             else if (TryMean(samples, start, count, Up, out mean) || TryExactMidpoint(samples, start, count, Up, out mean))
                 return ScaleDown(mean);                                     // on the subnormal grid: exact
             return ExactMean(samples, start, count);
+        }
+
+        // The mean of a block of subnormal samples (and zeros), worked in whole units of 2^-1074: their sum is exact in a
+        // long (each under 2^52, at most 2^11 of them), and the quotient rounds once, ties to even, its bits the result's.
+        // By 2, half of the means of samples near 1e-310 fall on a midpoint of the grid and went to TryExactMidpoint: 2.3
+        // times as long as samples near 1 (round 371). −0 only for a block of −0 alone; a negative mean that rounds to 0
+        // is −0, as ExactMean gives.
+        private static double SubnormalMean(double[] samples, int start, int count)
+        {
+            long sum = 0;
+            bool negativeZeros = true;
+            for (int j = 0; j < count; j++)
+            {
+                long bits = BitConverter.DoubleToInt64Bits(samples[start + j]), mantissa = bits & 0xFFFFFFFFFFFFFL;
+                sum += bits < 0 ? -mantissa : mantissa;
+                if (bits != long.MinValue) negativeZeros = false;
+            }
+            if (sum == 0) return negativeZeros ? -0.0 : 0.0;
+            long units = Math.Abs(sum), q = units / count, r = units - q * count;
+            if (2 * r > count || (2 * r == count && (q & 1) != 0)) q++;
+            return BitConverter.Int64BitsToDouble(sum < 0 ? q | long.MinValue : q);
         }
 
         // The smallest nonzero |sample| in the block (double.MaxValue if none).

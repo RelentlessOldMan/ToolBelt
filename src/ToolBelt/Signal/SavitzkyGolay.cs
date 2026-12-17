@@ -8,8 +8,10 @@ namespace ToolBelt.Signal
     /// Savitzky-Golay smoothing: fits a low-order polynomial over a sliding window and takes its value at
     /// the point. Unlike a moving average it preserves peak height and width instead of flattening them, so
     /// it is what you want for a noisy measurement trace. Polynomials up to the chosen order pass through
-    /// unchanged up to rounding (an ulp or so: the weights are not exact, so a constant 0.1 can come back as
-    /// 0.09999999999999999). A window of −0 alone gives −0, as the identity order does. Windows near the ends shift to stay in range (SciPy's <c>savgol_filter(mode='interp')</c>).
+    /// unchanged up to rounding, which grows with the window: the weights are not exact, so a constant 0.1 comes back as
+    /// 0.09999999999999999 at a window of 5 and 0.10000000000000012 (8 ulps) at a window of 201 and order 4, and other
+    /// constants up to about 50 ulps off there. A sample whose exact weight is 0 still moves the result by about 2^-55 of
+    /// its size (smoothing [0, 0, 0, 1, 0] at window 5 and order 1 gives −2.8e-17, not 0, at the first point). A window of −0 alone gives −0, as the identity order does. Windows near the ends shift to stay in range (SciPy's <c>savgol_filter(mode='interp')</c>).
     /// Building the fit takes O(w·m²) time and w·m doubles for a window of w points and m = order + 1 (order w − 1 is the
     /// identity and costs nothing), then smoothing takes O(n·w).
     /// </summary>

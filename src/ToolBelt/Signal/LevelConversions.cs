@@ -34,33 +34,39 @@ namespace ToolBelt.Signal
         // 10^(db/per) as 10^q·10^(r/per), db = per·q + r: the rounding of db/per (300.05 for 6001 dB) was amplified by
         // ln 10·|db/per|, about 120 ulps there. r is exact (Sterbenz, |db| ≥ 2·per). 10^q is one Math.Pow where it is
         // normal: as two halves times 10^(r/per) it rounded three times, so −20 dB of power gave 0.010000000000000002 and
-        // 247 decades were an ulp or two off. A subnormal 10^q is taken in two halves so it rounds once, at the end. A whole
-        // decade, r = 0, is 10^q from a table rounded exactly: Math.Pow(10, q) is not correctly rounded on either runtime,
-        // so 230 dB of power gave 1.0000000000000001e23 (nine decades on .NET Framework, four on .NET Core).
+        // 247 decades were an ulp or two off. Below 10^-307 it comes from a table kept times 2^600 so it stays normal, and
+        // the product is scaled back by 2^-600 (exact, or the one rounding onto the subnormal grid): as three Math.Pow
+        // results multiplied, 6% of results there were 1 to 3 ulps off (−3070.54283238507 dB of power gave
+        // 8.825041604580939e-308, for …942e-308; round 371). A whole decade, r = 0, is 10^q from a table rounded exactly:
+        // Math.Pow(10, q) is not correctly rounded on either runtime, so 230 dB of power gave 1.0000000000000001e23 (nine
+        // decades on .NET Framework, four on .NET Core).
         private static double FromDb(double db, double per)
         {
             if (!(Math.Abs(db) >= 2 * per && Math.Abs(db) <= 400 * per)) return Math.Pow(10.0, db / per); // small, huge or NaN
             double q = Math.Floor(db / per), r = db - per * q;
             if (r == 0) return Decades[(int)q + 400];
             if (q >= -307) return Math.Pow(10.0, r / per) * Math.Pow(10.0, q);
-            double half = Math.Floor(q / 2);
-            return Math.Pow(10.0, r / per) * Math.Pow(10.0, half) * Math.Pow(10.0, q - half);
+            return Math.Pow(10.0, r / per) * TinyDecades[(int)q + 400] * 2.4099198651028841E-181;   // 2^-600
         }
 
         // 10^q for q = −400..400, each rounded once to the nearest double (subnormal, 0 and ∞ included).
         private static readonly double[] Decades = BuildDecades();
 
-        private static double[] BuildDecades()
+        // 10^q·2^600 for q = −400..−308, each rounded once (all normal).
+        private static readonly double[] TinyDecades = BuildDecades(600, -308);
+
+        // 10^q·2^scale for q = −400..last, at index q + 400.
+        private static double[] BuildDecades(int scale = 0, int last = 400)
         {
-            var table = new double[801];
-            for (int q = -400; q <= 400; q++)
+            var table = new double[last + 401];
+            for (int q = -400; q <= last; q++)
             {
                 BigInteger p = BigInteger.Pow(10, Math.Abs(q));
-                if (q >= 0) { table[q + 400] = ToDouble(p, 0); continue; }
+                if (q >= 0) { table[q + 400] = ToDouble(p, scale); continue; }
                 // 2^s / 10^-q to at least 64 bits, and a sticky bit for the remainder (never a tie: 10^q is not dyadic).
                 int s = BitLength(p) + 64;
                 BigInteger quotient = BigInteger.DivRem(BigInteger.One << s, p, out BigInteger remainder);
-                table[q + 400] = ToDouble(quotient * 2 + (remainder.IsZero ? 0 : 1), -s - 1);
+                table[q + 400] = ToDouble(quotient * 2 + (remainder.IsZero ? 0 : 1), scale - s - 1);
             }
             return table;
         }

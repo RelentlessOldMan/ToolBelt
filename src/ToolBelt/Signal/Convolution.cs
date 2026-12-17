@@ -11,8 +11,10 @@ namespace ToolBelt.Signal
     /// overflows, is summed exactly and rounded once; any other carries only a plain sum's rounding, within about n·2^-42 of
     /// it relatively for an overlap of n terms. Rounding once costs time: a difference or high-pass kernel over a smooth
     /// signal cancels at every element and takes several times as long as over noise, as does a signal whose every element
-    /// lies below 2^-970 (5 to 7 times as long near 1e-300 as near 1e-290; the ratio varies with the processor), or whose
-    /// sums overflow (inputs near 1e154, about 6 times as long as near 1).
+    /// lies below 2^-970 (with kernels of 1 to 3 taps, near 1e-306, 1e-300 or 1e-310 about 3 to 7 times as long as
+    /// near 1e-290, and up to about 11 times on .NET Framework, where products are split without a fused multiply-add:
+    /// such an element is summed twice, plainly and then scaled up; the ratio varies with the processor), or whose sums
+    /// overflow (inputs near 1e154, about 6 times as long as near 1).
     /// </summary>
     public static class Convolution
     {
@@ -56,7 +58,7 @@ namespace ToolBelt.Signal
                 long[]? scratch = null;
                 for (int k = 0; k < tiny.Length; k++)
                     tiny[k] = Exact(a, b, k, Math.Max(0, k - (b.Length - 1)), Math.Min(a.Length - 1, k), ref scratch, ref subnormals,
-                        k > 0 && Math.Abs(tiny[k - 1]) >= MinNormal);
+                        k > 0 && Math.Abs(tiny[k - 1]) >= MinNormal, false);
                 return tiny;
             }
 
@@ -122,10 +124,14 @@ namespace ToolBelt.Signal
         // subnormal result has so few bits that a plain sum with an error bound nearly always settles it.
         // A result likely normal (a plain sum or the last element at or above 2^-1022) tries the scaled sum before the
         // subnormal one, which cannot settle it: that pass cost a fifth of the time for a signal near 1e-300. Either order
-        // gives the same result.
-        private static double Exact(double[] a, double[] b, int k, int from, int to, ref long[]? digits, ref int subnormals, bool normal = false)
+        // gives the same result. plain is false where every product is known to be under 2^-900, so the sum at scale 1 can
+        // only refuse: tried anyway, a gain of 0.0123 over samples near 1e-306 took 11 to 25 times as long as over 1e-290
+        // (round 371).
+        private static double Exact(double[] a, double[] b, int k, int from, int to, ref long[]? digits, ref int subnormals, bool normal = false, bool plain = true)
         {
-            if (TrySum(a, b, k, from, to, 1, out double sum, out bool tiny, out bool huge)) return sum;
+            double sum = 0;
+            bool tiny = true, huge = false;
+            if (plain && TrySum(a, b, k, from, to, 1, out sum, out tiny, out huge)) return sum;
             // Products past 2^1000, or a sum past double.MaxValue, are worked 2^600 down (each on its larger factor, exact
             // there): left to the exact sum, inputs near 1e154 took 24 times as long as near 1.
             if (huge && TrySum(a, b, k, from, to, Down, out sum, out _, out _)) return sum * Up;
@@ -136,7 +142,7 @@ namespace ToolBelt.Signal
                 if (normal
                         ? TrySum(a, b, k, from, to, Up, out sum, out _, out _) || TrySubnormal(a, b, k, from, to, some, out sum)
                         : TrySubnormal(a, b, k, from, to, some, out sum) || TrySum(a, b, k, from, to, Up, out sum, out _, out _))
-                    return sum * Down;
+                    return ScaleDown(sum);
             }
             return ExactSum(a, b, k, from, to, ref digits);
         }
@@ -166,8 +172,9 @@ namespace ToolBelt.Signal
                 }
             if (double.IsInfinity(size) || double.IsNaN(size)) return false;
             int n = to - from + 1;
-            double bound = size * (2 * n + 2) * 1.1102230246251565E-16 + n * double.Epsilon;
-            double Quantum = Up * double.Epsilon;                           // 2^-474
+            // n·2^-1074 from its bits, and the quantum a constant: as products with ε, each was a microcode assist.
+            double bound = size * (2 * n + 2) * 1.1102230246251565E-16 + BitConverter.Int64BitsToDouble(n);
+            double Quantum = UpEpsilon;                                     // 2^-474
             if (!(Math.Abs(s) + bound < 1.7210290925524478E-127)) return false;   // 1.86·2^-422, under 2^-421
             // s/Quantum is exact and under 2^52; s − r is exact (both on s's grid, and under Quantum apart)
             double r = Math.Round(s / Quantum) * Quantum;
@@ -179,6 +186,15 @@ namespace ToolBelt.Signal
         }
 
         private static readonly double Up = Math.Pow(2, 600), Down = Math.Pow(2, -600), UpEpsilon = Math.Pow(2, -474);
+
+        // x·2^-600 rounded once (ties to even), as the multiplication would: a subnormal result is built from its bits, as
+        // the multiplication cost an assist (round 371). x need not be on the grid: TrySum keeps an exact sum unrounded.
+        private static double ScaleDown(double x)
+        {
+            if (!(Math.Abs(x) < 1.7210290925524478E-127) || x == 0) return x * Down;   // 1.86·2^-422, under 2^-421
+            long units = (long)Math.Round(Math.Abs(x) / UpEpsilon);         // the quotient exact, under 2^53
+            return BitConverter.Int64BitsToDouble(x < 0 ? units | long.MinValue : units);
+        }
 
         private static bool HasSubnormal(double[] x)
         {
@@ -295,14 +311,30 @@ namespace ToolBelt.Signal
             }
             long bits = BitConverter.DoubleToInt64Bits(w);
             double gap = Math.Min(Math.Abs(BitConverter.Int64BitsToDouble(bits + 1) - w), Math.Abs(w - BitConverter.Int64BitsToDouble(bits - 1)));
-            double quantum = scale == 1 ? double.Epsilon : scale * double.Epsilon;
+            // scale·2^-1074 (0 scaled down, where the result is normal), not worked out: the product with ε was an assist.
+            double quantum = scale == 1 ? double.Epsilon : scale > 1 ? UpEpsilon : 0;
             if (gap < quantum)
             {
-                // w/quantum is exact and under 2^53 here; w − r is exact (both on w's grid, and under quantum apart)
+                // w/quantum is exact and under 2^53 here; w − r is exact (both on w's grid, and under 2 quanta apart). A w
+                // exactly on a half quantum is rounded to even, maybe away from d: r then moves a quantum towards it, as in
+                // Quantizer.TryCenter (1561 of 10,201 single subnormal products went exact; round 371).
                 double r = Math.Round(w / quantum) * quantum, off = (w - r) + d;
-                if (!(Math.Abs(off) + bound < 0.5 * quantum * (1 - 1.0 / (1 << 20)))) return false;
+                if (off > 0.5 * quantum) { r += quantum; off = (w - r) + d; }
+                else if (off < -0.5 * quantum) { r -= quantum; off = (w - r) + d; }
+                // With no bound, w + d is the sum exactly and off its distance from r rounded once (monotone), so under half a
+                // quantum it is truly under: the margin sent products just past a midpoint (by 2^-32 of a quantum) exact,
+                // 4 times as long as products on one (round 371).
+                if (!(Math.Abs(off) + bound < 0.5 * quantum * (bound == 0 ? 1 : 1 - 1.0 / (1 << 20)))) return false;
                 if (r == 0 && !(Math.Abs(w) > Math.Abs(d) + bound)) return false;    // ±0 takes the exact sum's sign
                 result = r;
+                return true;
+            }
+            // With no bound, w + d is the sum exactly and w is it rounded once (ties to even): kept. A sum of two terms of
+            // one binade lies on a midpoint half the time, and those went exact: [1, 1] over samples near 1e-300 took 17
+            // times as long as near 1e-290 (round 371).
+            if (bound == 0)
+            {
+                result = w;
                 return true;
             }
             // Each side against its own gap: at a power of two the gap away from 0 is twice the one towards it, and the
