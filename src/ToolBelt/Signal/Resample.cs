@@ -211,8 +211,15 @@ namespace ToolBelt.Signal
             // A block under 2^-900 skips the plain try, whose mean is under 2^-900 too and never kept: worked on subnormal
             // samples, every step of it cost a microcode assist (as did scaling them up), and blocks near 1e-310 took 5
             // times as long as near 1e-300. The peak takes only comparisons.
-            double mean = 0;
-            bool tiny = !(Peak(samples, start, count) >= 1.1830521861667747E-271);   // 2^-900
+            double mean = 0, peak = Peak(samples, start, count);
+            bool tiny = !(peak >= 1.1830521861667747E-271);                // 2^-900
+            // A block past 2^300 is tried 2^64 down when every sample stays normal and exact there (at or above 2^-958): its
+            // mean is then under 2^959, and a block's under 2^990/count (count under 2^31). A mean past 2^990/count failed
+            // the plain try and went exact (by 2, blocks near 1e300 took 2.5 times as long as near 1e297, by 16 3.2 times).
+            if (peak > 2.0370359763344861E+90                               // 2^300
+                && Least(samples, start, count) >= 4.1045368012983762E-289  // 2^-958; 2^-64
+                && (TryMean(samples, start, count, 5.421010862427522E-20, out mean) || TryExactMidpoint(samples, start, count, 5.421010862427522E-20, out mean)))
+                return mean * 18446744073709551616.0;                       // 2^64
             if (!tiny && TryMean(samples, start, count, 1, out mean)) return mean;
             // A mean exactly on a midpoint never clears TryMean's bound: by 2, a third of the blocks of random samples went
             // exact (11 times as long as by 3). Where every step is exact, the midpoint is decided in doubles.
@@ -225,6 +232,18 @@ namespace ToolBelt.Signal
             else if (TryMean(samples, start, count, Up, out mean) || TryExactMidpoint(samples, start, count, Up, out mean))
                 return ScaleDown(mean);                                     // on the subnormal grid: exact
             return ExactMean(samples, start, count);
+        }
+
+        // The smallest nonzero |sample| in the block (double.MaxValue if none).
+        private static double Least(double[] samples, int start, int count)
+        {
+            double least = double.MaxValue;
+            for (int j = 0; j < count; j++)
+            {
+                double a = Math.Abs(samples[start + j]);
+                if (a != 0 && a < least) least = a;
+            }
+            return least;
         }
 
         // The largest |sample| in the block, NaN not counted.
@@ -271,7 +290,7 @@ namespace ToolBelt.Signal
             double s = -0.0, c = 0, d = 0, size = 0;                         // from −0: a sum of −0 entries is −0 ([−0] gave +0)
             for (int j = 0; j < count; j++)
             {
-                double x = scale == 1 ? samples[start + j] : ScaleUp(samples[start + j]), sum = s + x, v = sum - s, e = (s - (sum - v)) + (x - v);
+                double x = scale == 1 ? samples[start + j] : scale > 1 ? ScaleUp(samples[start + j]) : samples[start + j] * scale, sum = s + x, v = sum - s, e = (s - (sum - v)) + (x - v);
                 s = sum;
                 double c1 = c + e, v1 = c1 - c, e1 = (c - (c1 - v1)) + (e - v1);
                 c = c1;
@@ -297,7 +316,7 @@ namespace ToolBelt.Signal
             // (2^-474 at 2^600), the grid there, which is even up to 2^-421. Such means were never kept, and every block of
             // samples near 1e-310 went exact, 8 to 16 times as long as near 1e-300.
             double quantum = 0;
-            if (scale != 1 && Math.Abs(q) < 1.7210290925524478E-127)
+            if (scale > 1 && Math.Abs(q) < 1.7210290925524478E-127)
             {
                 quantum = UpEpsilon;                                        // scale is 2^600 here
                 q = Math.Round(q / quantum) * quantum;                      // q/quantum is exact and under 2^52
@@ -343,7 +362,7 @@ namespace ToolBelt.Signal
             double s = 0, c = 0;
             for (int j = 0; j < count; j++)
             {
-                double x = scale == 1 ? samples[start + j] : ScaleUp(samples[start + j]), sum = s + x, v = sum - s, e = (s - (sum - v)) + (x - v);
+                double x = scale == 1 ? samples[start + j] : scale > 1 ? ScaleUp(samples[start + j]) : samples[start + j] * scale, sum = s + x, v = sum - s, e = (s - (sum - v)) + (x - v);
                 s = sum;
                 if (!AddExact(ref c, e)) return false;
             }
@@ -352,7 +371,7 @@ namespace ToolBelt.Signal
             // On the subnormal grid as in TryMean (a subnormal mean on a midpoint went exact: by 2, half of the blocks of
             // samples near 1e-310), its ties to the even multiple, and a 0 signed as the sum is.
             double quantum = 0;
-            if (scale != 1 && Math.Abs(q) < 1.7210290925524478E-127)
+            if (scale > 1 && Math.Abs(q) < 1.7210290925524478E-127)
             {
                 quantum = UpEpsilon;                                        // scale is 2^600 here
                 q = Math.Round(q / quantum) * quantum;                      // q/quantum is exact and under 2^52

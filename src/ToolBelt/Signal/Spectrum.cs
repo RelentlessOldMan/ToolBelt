@@ -64,6 +64,7 @@ namespace ToolBelt.Signal
 
             int n = fft.Length;
             var result = new double[n / 2 + 1];
+            double[]? scratch = null;                                       // TieSign's expansion, made at the first tie
             for (int k = 0; k < result.Length; k++)
             {
                 bool edge = k == 0 || (n % 2 == 0 && k == n / 2);
@@ -76,15 +77,18 @@ namespace ToolBelt.Signal
                     result[k] = amplitude * amplitude;                      // ∞ or NaN, as the amplitude is
                 }
                 else if (re == 0 && im == 0) result[k] = 0;
-                else result[k] = PowerOf(re, im, n, edge);
+                else result[k] = PowerOf(re, im, n, edge, ref scratch);
             }
             return result;
         }
 
         // (re² + im²)/d² rounded once, d = n at the edges and n/2 inside: the parts taken to a peak in [1, 2) by a power of two,
         // the sum of squares and its quotient by d² worked in double-doubles (within 2^-100), and a result too near a
-        // rounding boundary to tell, or past the normal range at the ends, worked exactly.
-        private static double PowerOf(double re, double im, int n, bool edge)
+        // rounding boundary to tell, or past the normal range at the ends, worked exactly. A result exactly on a midpoint
+        // never clears the bound: those went exact, about 100 times as long (2 to 5% of the bins of a float32 spectrum,
+        // which then took 1.65 to 2.5 times as long as a double one). Near a midpoint its side is now taken exactly in
+        // doubles (TieSign) when the squares split exactly.
+        private static double PowerOf(double re, double im, int n, bool edge, ref double[]? scratch)
         {
             int e = Exponent(Math.Max(Math.Abs(re), Math.Abs(im)));
             double x = Scale(re, -e), y = Scale(im, -e);                    // y may lose bits below ε: charged in the bound
@@ -105,6 +109,16 @@ namespace ToolBelt.Signal
                 double above = BitConverter.Int64BitsToDouble(bits + 1) - qh, below = qh - BitConverter.Int64BitsToDouble(bits - 1);
                 double margin = 0.5 * (1 - 1.0 / (1 << 20));
                 if (ql2 + bound < margin * above && bound - ql2 < margin * below) return Scale(qh, 2 * e);
+                if (top > -1022 && Exact(y))
+                {
+                    // the midpoint qh + half, half the gap towards the side in doubt (a power of two, so exact); above the
+                    // smallest normal exponent, so a neighbour scales back exactly too
+                    bool up = ql2 + bound >= margin * above;
+                    double half = up ? 0.5 * above : -0.5 * below, next = up ? qh + above : qh - below;
+                    int side = TieSign(x1, x2, y1, y2, d1, d2, qh, half, ref scratch);
+                    double r = side == 0 ? ((bits & 1) == 0 ? qh : next) : (side > 0) == up ? next : qh;
+                    return Scale(r, 2 * e);
+                }
             }
             else if (top < -1080) return 0;                                 // under ε/4 even rounded up
             else if (top < -1022)
@@ -113,9 +127,54 @@ namespace ToolBelt.Signal
                 double quantum = PowerOfTwo(-1074 - 2 * e), u = qh / quantum, whole = Math.Floor(u);   // u < 2^52, exact
                 double rem = (u - whole) + ql2 / quantum;
                 if (Math.Abs(rem - 0.5) > bound / quantum + 1.0 / (1L << 50)) return (rem > 0.5 ? whole + 1 : whole) * double.Epsilon;
+                if (Exact(y))
+                {
+                    int side = TieSign(x1, x2, y1, y2, d1, d2, (whole + 0.5) * quantum, 0, ref scratch);   // whole < 2^52: exact
+                    double r = side > 0 ? whole + 1 : side < 0 ? whole : whole + (whole % 2);
+                    return r * double.Epsilon;
+                }
             }
             else if (top > 1025) return double.PositiveInfinity;
             return ExactPower(re, im, n, edge);
+        }
+
+        // Whether y (the smaller part, scaled) is 0 or large enough that y² splits exactly: it may have lost bits below ε.
+        private static bool Exact(double y) => y == 0 || Math.Abs(y) >= 3.8725919148493183e-121;   // 2^-400
+
+        // The sign of (x1 + x2 + y1 + y2) − (m + h)·(d1 + d2), exactly: x² + y² against the midpoint m + h times d², each
+        // product split exactly (Dekker; h is a power of two or 0, so h·d1 and h·d2 are exact), the ten parts grown into an
+        // expansion of parts that do not overlap (Shewchuk), whose largest part carries the sign.
+        private static int TieSign(double x1, double x2, double y1, double y2, double d1, double d2, double m, double h, ref double[]? scratch)
+        {
+            if (scratch == null) scratch = new double[10];
+            TwoProduct(m, d1, out double p1, out double e1);
+            TwoProduct(m, d2, out double p2, out double e2);
+            int length = 0;
+            Grow(scratch, ref length, x1);
+            Grow(scratch, ref length, x2);
+            Grow(scratch, ref length, y1);
+            Grow(scratch, ref length, y2);
+            Grow(scratch, ref length, -p1);
+            Grow(scratch, ref length, -e1);
+            Grow(scratch, ref length, -p2);
+            Grow(scratch, ref length, -e2);
+            Grow(scratch, ref length, -(h * d1));
+            Grow(scratch, ref length, -(h * d2));
+            return length == 0 ? 0 : Math.Sign(scratch[length - 1]);
+        }
+
+        // Adds t to the expansion parts[0 .. length), smallest first, dropping zero parts.
+        private static void Grow(double[] parts, ref int length, double t)
+        {
+            int k = 0;
+            for (int i = 0; i < length; i++)
+            {
+                double s = t + parts[i], v = s - t, err = (t - (s - v)) + (parts[i] - v);
+                if (err != 0) parts[k++] = err;
+                t = s;
+            }
+            if (t != 0) parts[k++] = t;
+            length = k;
         }
 
         // (re² + im²)/d² exactly, rounded once.

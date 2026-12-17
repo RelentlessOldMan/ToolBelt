@@ -20,7 +20,9 @@ namespace ToolBelt.Signal
         private readonly double _scale;
         // min and max − min in units of 2^-1074, made once for the exact comparisons.
         private readonly BigInteger _exactMin, _exactRange;
-        // min and max times _fast, a power of two that brings the larger into [1, 2), for the checks in doubles. Unscaled, a
+        // min and max times _fast, a power of two that brings the larger into [1, 2) (into [0.5, 1) at 2^1023 and up, where
+        // 2^-1023 is subnormal: every value's product was a microcode assist, edges over [0, 1.7e308] 4 times as long as
+        // over [0, 1.7e300]), for the checks in doubles. Unscaled, a
         // range outside [2^-400, 2^400] (±1e125, ±1e-125) sent every value to BigIntegers, 9 to 33 times as long as over
         // [−1, 1]. A smaller end below 2^-400 there (where its splits are not exact) is taken as 0, and its products, under
         // 2^32 times it, go into the error bounds as _tinyBound (an edge the rest puts exactly on 0 is then on the side its
@@ -34,6 +36,8 @@ namespace ToolBelt.Signal
         // When the step is exact and min a whole number of steps (M), edge c is exactly (c + M)·step: _gridStep is the step
         // then (else 0) and _gridOrigin is M.
         private readonly double _gridStep, _gridOrigin;
+        // _fastMin and _fastMax split into halves (Dekker), and the largest |v|·_fast NearSign takes (0 with a tiny end).
+        private readonly double _minHi, _minLo, _maxHi, _maxLo, _nearLimit;
 
         /// <summary>Number of bits of resolution.</summary>
         public int Bits { get; }
@@ -64,20 +68,28 @@ namespace ToolBelt.Signal
             _exactMin = Exact(min);
             _exactRange = Exact(max) - _exactMin;
             long top = (BitConverter.DoubleToInt64Bits(Math.Max(Math.Abs(min), Math.Abs(max))) >> 52) & 0x7FF;
-            double fast = Math.Pow(2, 1023 - top);                         // the larger is normal: the range is at least 2^-500
-            double fastMin = min * fast, fastMax = max * fast, tiny = 0;   // the larger scales exactly into [1, 2)
+            int shift = Math.Max(1023 - (int)top, -1022);                   // the larger is normal: the range is at least 2^-500
+            double fast = Math.Pow(2, shift);
+            double fastMin = min * fast, fastMax = max * fast, tiny = 0;   // the larger scales exactly into [0.5, 2)
             if (!(Splittable(fastMin) && fastMin / fast == min)) { tiny = Math.Abs(fastMin) + double.Epsilon; fastMin = 0; _tinyMinSign = Math.Sign(min); }
             if (!(Splittable(fastMax) && fastMax / fast == max)) { tiny = Math.Abs(fastMax) + double.Epsilon; fastMax = 0; _tinyMaxSign = Math.Sign(max); }
             _fast = fast;
-            _centerExponent = -(bits + 1) - (_scale == 1 ? 0 : 600) - (1023 - (int)top);
+            _centerExponent = -(bits + 1) - (_scale == 1 ? 0 : 600) - shift;
             _centerScale1 = Math.Pow(2, _centerExponent / 2);
             _centerScale2 = Math.Pow(2, _centerExponent - _centerExponent / 2);
             int quantum = -1074 - _centerExponent;
             if (quantum >= -1022 && quantum <= 1023) _quantum = Math.Pow(2, quantum);
             _fastMin = fastMin;
             _fastMax = fastMax;
+            double split = 134217729.0 * fastMin;                           // 2^27 + 1
+            _minHi = split - (split - fastMin);
+            _minLo = fastMin - _minHi;
+            split = 134217729.0 * fastMax;
+            _maxHi = split - (split - fastMax);
+            _maxLo = fastMax - _maxHi;
+            _nearLimit = tiny == 0 ? 8.452712498170644e+270 : 0;           // 2^900
             _tinyBound = tiny * 4294967296.0;                               // 2^32
-            int under = (int)top - 2045;
+            int under = -1022 - shift;
             if (under >= -1074) _under = BitConverter.Int64BitsToDouble(under >= -1022 ? (long)(under + 1023) << 52 : 1L << (under + 1074));
             // max − min exact, so step = (max − min)/2ᴺ is (a power of two, step normal); min/step a whole M under 2^52 with
             // M·step exactly min. A step up to 2^900 keeps the split of (c + M)·step and its remainder exact (it is at least
@@ -101,10 +113,15 @@ namespace ToolBelt.Signal
         {
             if (double.IsNaN(value)) throw new ArgumentOutOfRangeException(nameof(value), value, "NaN has no quantizer code.");
             // Clamp before the cast: an out-of-range double → int conversion is undefined (int.MinValue on x64 before .NET 9).
-            value *= _scale;
-            double offset = value - _min;
+            if (_scale != 1) value *= _scale;
+            // A subnormal value (only with _scale 1, the range at least 2^-500) is placed as 0: it is under 2^-492 of a step
+            // from it, so its code is 0's unless 0 is near an edge, and then Side takes the value itself. Every product,
+            // difference and quotient of a subnormal was a microcode assist: subnormal values over [0, 1] took 9 times as
+            // long as ordinary ones, and multiplied by a _scale of 1 alone 5 times over [−0.7, 0.71].
+            double at = Math.Abs(value) < 2.2250738585072014E-308 ? 0 : value;   // 2^-1022
+            double offset = at - _min;
             // value − min overflows for a range near ±double.MaxValue; halved, it can't (an infinite value stays infinite).
-            double ratio = double.IsInfinity(offset) && !double.IsInfinity(value) ? (value / 2 - _min / 2) / (_step / 2) : offset / _step;
+            double ratio = double.IsInfinity(offset) && !double.IsInfinity(at) ? (at / 2 - _min / 2) / (_step / 2) : offset / _step;
             double code = Math.Floor(ratio);
             if (!(code > 0)) code = 0;
             if (code >= _levels - 1) code = _levels - 1;
@@ -114,11 +131,13 @@ namespace ToolBelt.Signal
             // That was done in BigIntegers every time, so a value on an edge (every 16-bit PCM sample, and 0) took 54 times as
             // long as one off it: the side of the edge is now decided in doubles when that is certain.
             double frac = ratio - code;
-            // Near the lower edge only that edge is in doubt, near the upper one only that one.
+            // Near the lower edge only that edge is in doubt, near the upper one only that one, and the code moves at most
+            // one: c is the edge if v is at or past it, else the code below. Taken without a branch on the side (values on
+            // edges fall either way at random, and the mispredictions were much of their cost).
             if (!double.IsInfinity(value) && !(frac > 1e-5 && frac < 1 - 1e-5))
             {
-                if (frac <= 1e-5) { while (c > 0 && Side(value, c) < 0) c--; }
-                else { while (c < _levels - 1 && Side(value, c + 1) >= 0) c++; }
+                int edge = frac <= 1e-5 ? c : c + 1;
+                if (edge > 0 && edge < _levels) c = edge - (Side(value, edge) < 0 ? 1 : 0);
             }
             return c;
         }
@@ -130,15 +149,45 @@ namespace ToolBelt.Signal
         // least |p|/2, far past e, so its rounding cannot change the comparison.
         private int Side(double v, int edge)
         {
-            if (_gridStep == 0) return EdgeSign(v, edge);
+            if (_gridStep == 0) return NearSign(v, edge);
             double k = edge + _gridOrigin;
 #if NET
-            return Math.Sign(Math.FusedMultiplyAdd(-k, _gridStep, v));
+            double g = Math.FusedMultiplyAdd(-k, _gridStep, v);
+            return (g > 0 ? 1 : 0) - (g < 0 ? 1 : 0);
 #else
             TwoProduct(k, _gridStep, out double p, out double e);
             double d = v - p;
             return d > e ? 1 : d < e ? -1 : 0;
 #endif
+        }
+
+        // EdgeSign's sign for a range off the grid with no tiny end, in a small frame of plain locals: through EdgeSign's
+        // out parameters, values on or an ulp or so from code edges of [−0.7, 0.71] at 16 bits took 8 to 9 times as long as
+        // values inside a code. The edge's part p1 + p2 = u + ue is found apart from v, then z = (L·w + u) + (ue + e1 + e2).
+        // The parts' sum rounds by under 2^-52 of their size, and L·w + u by under 2^-53 of itself: past 4 sizes it carries
+        // z, below that its rounding is under 2^-51 of the size. So a z past 2^-50 of the size has the exact sum's sign.
+        private int NearSign(double v, int edge)
+        {
+            if (Math.Abs(v) < _under) return EdgeSign(v, edge);             // before scaling: a subnormal product is slow
+            double w = v * _fast;                                           // exact: normal, and under 2^900
+            if (!(Math.Abs(w) < _nearLimit)) return EdgeSign(v, edge);
+            double x1 = edge - (double)_levels, x2 = -(double)edge;
+            double p1 = x1 * _fastMin, p2 = x2 * _fastMax;
+#if NET
+            double e1 = Math.FusedMultiplyAdd(x1, _fastMin, -p1), e2 = Math.FusedMultiplyAdd(x2, _fastMax, -p2);
+#else
+            double t = 134217729.0 * x1, xh = t - (t - x1), xl = x1 - xh;
+            double e1 = ((xh * _minHi - p1) + xh * _minLo + xl * _minHi) + xl * _minLo;
+            t = 134217729.0 * x2;
+            xh = t - (t - x2);
+            xl = x2 - xh;
+            double e2 = ((xh * _maxHi - p2) + xh * _maxLo + xl * _maxHi) + xl * _maxLo;
+#endif
+            double u = p1 + p2, b = u - p1, ue = (p1 - (u - b)) + (p2 - b);
+            double a = w * _levels, d = a + u, z = d + ((ue + e1) + e2);
+            double size = Math.Abs(ue) + Math.Abs(e1) + Math.Abs(e2);
+            if (Math.Abs(z) * 1125899906842624.0 > size || size == 0) return (z > 0 ? 1 : 0) - (z < 0 ? 1 : 0);   // 2^50
+            return ExactSign(a, u, ue, e1, e2);
         }
 
         // The sign of (v − min)·2ᴺ − edge·(max − min): whether v is at or past the edge-th bin edge. In doubles, 2ᴺ·v is
@@ -172,18 +221,11 @@ namespace ToolBelt.Signal
                     int sign = ExactSign(s2, t2, t1, e1, e2);
                     return sign != 0 ? sign : Math.Sign(v);
                 }
-                // exactly 0 without the tiny end: the sign is its term's, (edge − 2ᴺ)·min or −edge·max
+                // Past here there is a tiny end (NearSign takes the rest). Exactly 0 without it: the sign is its term's,
+                // (edge − 2ᴺ)·min or −edge·max.
                 if (size == 0 && z == 0)
                     return edge == _levels ? -_tinyMaxSign : edge == 0 ? -_tinyMinSign : -(_tinyMinSign + _tinyMaxSign);
-                if (_tinyBound == 0)
-                {
-                    if (size == 0 || Math.Abs(z) * 562949953421312.0 > size) return Math.Sign(z);   // 2^49
-                }
-                else if (Math.Abs(z) > 2 * (size * 8.881784197001252e-16 + _tinyBound)) return Math.Sign(z);   // 2^-50
-                // s2 + t2 + t1 + e1 + e2 is the sum exactly: with no tiny end its sign is taken exactly. A value on an edge
-                // whose parts were inexact (the sum exactly 0) went to BigIntegers: Code there took 12.7 times as long as
-                // inside a code.
-                if (_tinyBound == 0) return ExactSign(s2, t2, t1, e1, e2);
+                if (Math.Abs(z) > 2 * (size * 8.881784197001252e-16 + _tinyBound)) return Math.Sign(z);   // 2^-50
             }
             return ((Exact(v) - _exactMin) * _levels - _exactRange * edge).Sign;
         }

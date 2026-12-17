@@ -283,8 +283,9 @@ namespace ToolBelt.Tests.Signal
 
         private const double BoundCode = 3;
 
-        // Beyond the grid path (a step past 2^900, so the edges above scaled by 2^930) an edge's sign is taken from the
-        // five-part sum: still about 12 times as long as inside a code (queued), but not the 92 of BigIntegers.
+        // Beyond the grid path (a step past 2^900, so the edges above scaled by 2^930) an edge's sign was taken from the
+        // five-part sum, about 12 times as long as inside a code but not the 92 of BigIntegers. Round 369's NearSign
+        // takes them now (SignalReview369Tests times it closer).
         public void Code_EdgesBeyondTheGrid_AreBounded()
         {
             var rng = new Random(3702);
