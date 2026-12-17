@@ -99,7 +99,9 @@ namespace ToolBelt.Signal
                     // r is finite, so every term is, and only the sum of their magnitudes over 1024 can have overflowed (past
                     // 2^1034), which is cancellation too. The magnitude is scaled down, not r up: 1024·|r| overflowed from
                     // 2^1014, and ∞ > ∞ is false, so such an element kept its plain sum.
-                    if (magnitude[k] > Math.Abs(r)) result[k] = Exact(a, b, k, from, to, ref digits, ref subnormals);
+                    // The hint too: without it an element under 2^-900 that cancels tried the subnormal sum first, which
+                    // cannot settle a normal one ([1, −1] over a sine of 2^-900 took 4 times as long as of 2^-890).
+                    if (magnitude[k] > Math.Abs(r)) result[k] = Exact(a, b, k, from, to, ref digits, ref subnormals, Math.Abs(r) >= MinNormal);
                     continue;
                 }
                 if (!checkedPeaks)
@@ -166,7 +168,7 @@ namespace ToolBelt.Signal
             int n = to - from + 1;
             double bound = size * (2 * n + 2) * 1.1102230246251565E-16 + n * double.Epsilon;
             double Quantum = Up * double.Epsilon;                           // 2^-474
-            if (!(Math.Abs(s) + bound < 1.7210290925524478E-127)) return false;   // 2^-422
+            if (!(Math.Abs(s) + bound < 1.7210290925524478E-127)) return false;   // 1.86·2^-422, under 2^-421
             // s/Quantum is exact and under 2^52; s − r is exact (both on s's grid, and under Quantum apart)
             double r = Math.Round(s / Quantum) * Quantum;
             if (!(Math.Abs(s - r) + bound < 0.5 * Quantum * (1 - 1.0 / (1 << 20)))) return false;
@@ -264,8 +266,10 @@ namespace ToolBelt.Signal
                 return false;
             }
             // Every product and addition exact (a difference kernel on a smooth signal, by Sterbenz): s is the sum. The
-            // checks below cost twice the loop, so [1, −1] over a sine took 2.5 times as long as over noise.
-            if (c == 0 && size == 0 && s != 0 && scale == 1)
+            // checks below cost twice the loop, so [1, −1] over a sine took 2.5 times as long as over noise. Scaled too: the
+            // caller's scaling back by a power of two rounds the exact sum once (to the subnormal grid, or ∞). Taken only at
+            // scale 1, [1, −1] over a sine of 2^-900 took 2.7 times as long as of 2^-890.
+            if (c == 0 && size == 0 && s != 0)
             {
                 result = s;
                 return true;

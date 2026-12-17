@@ -82,6 +82,7 @@ namespace ToolBelt.Signal
                 }
                 double sum = 0;
                 if (smallCount > 0 && largeCount == 0) sum = ScaledUp(centre, data, start);
+                else if (smallCount > 0) sum = Mixed(centre, data, start, small);
                 else
                 {
                     for (int k = 0; k < windowSize; k++) sum += centre[k] * data[start + k];
@@ -262,6 +263,24 @@ namespace ToolBelt.Signal
             double s = 0;
             for (int k = 0; k < c.Length; k++) s += c[k] * ScaleUp(data[start + k]);
             return s * Down;
+        }
+
+        // A window with samples whose weighted values can be subnormal beside samples at or above 2^-400: summed plainly,
+        // each such product was a microcode assist, and alternating samples near 0.5 and 1e-310 at w = 31 took 5.4 times
+        // as long as near 0.5 and 1e-300 (3.4 times as long as all-subnormal windows, which are summed 2^600 up). The small
+        // ones are summed 2^600 up apart and added once (about twice as long now); a sum that is not finite is redone as
+        // before.
+        private static double Mixed(double[] c, IReadOnlyList<double> data, int start, double small)
+        {
+            double sum = 0, tiny = 0;
+            for (int k = 0; k < c.Length; k++)
+            {
+                double x = data[start + k];
+                if (IsSmall(x, small)) tiny += c[k] * ScaleUp(x);
+                else sum += c[k] * x;
+            }
+            if (double.IsInfinity(sum) || double.IsNaN(sum)) return Rescaled(c, data, start, sum);
+            return tiny == 0 ? sum : sum + tiny * Down;
         }
 
         // x·2^600, exactly: a subnormal x is taken from its integer mantissa, as multiplying one cost a microcode assist,

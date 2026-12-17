@@ -91,7 +91,7 @@ namespace ToolBelt.Signal
         private static double PowerOf(double re, double im, int n, bool edge, ref double[]? scratch)
         {
             int e = Exponent(Math.Max(Math.Abs(re), Math.Abs(im)));
-            double x = Scale(re, -e), y = Scale(im, -e);                    // y may lose bits below ε: charged in the bound
+            double x = Scale(re, -e), y = Scale(im, -e);                    // the smaller may lose bits below ε: charged in the bound
             TwoProduct(x, x, out double x1, out double x2);
             TwoProduct(y, y, out double y1, out double y2);
             double h = x1 + y1, v = h - x1, l = ((x1 - (h - v)) + (y1 - v)) + (x2 + y2);   // x² + y² = h + l, nearly
@@ -103,13 +103,16 @@ namespace ToolBelt.Signal
             double qh = q + ql, ql2 = ql - (qh - q);                        // |q| ≥ |ql|: qh + ql2 = q + ql exactly
             double bound = Math.Abs(qh) * 7.8886090522101181E-31 + 4 * double.Epsilon;   // 2^-100
             int top = Exponent(qh) + 2 * e;
-            if (top >= -1022 && top < 1023)
+            // Results from 2^1023 up went exact, 21 times as long: the rounding there is the same, and Scale is exact (a
+            // neighbour past double.MaxValue is ∞, as the exact rounding gives). From 2^1024 the power is within 2^-100 of
+            // qh, past MaxValue's midpoint 2^1024 − 2^970: ∞.
+            if (top >= -1022 && top < 1024)
             {
                 long bits = BitConverter.DoubleToInt64Bits(qh);
                 double above = BitConverter.Int64BitsToDouble(bits + 1) - qh, below = qh - BitConverter.Int64BitsToDouble(bits - 1);
                 double margin = 0.5 * (1 - 1.0 / (1 << 20));
                 if (ql2 + bound < margin * above && bound - ql2 < margin * below) return Scale(qh, 2 * e);
-                if (top > -1022 && Exact(y))
+                if (top > -1022 && Exact(re, x) && Exact(im, y))
                 {
                     // the midpoint qh + half, half the gap towards the side in doubt (a power of two, so exact); above the
                     // smallest normal exponent, so a neighbour scales back exactly too
@@ -127,19 +130,22 @@ namespace ToolBelt.Signal
                 double quantum = PowerOfTwo(-1074 - 2 * e), u = qh / quantum, whole = Math.Floor(u);   // u < 2^52, exact
                 double rem = (u - whole) + ql2 / quantum;
                 if (Math.Abs(rem - 0.5) > bound / quantum + 1.0 / (1L << 50)) return (rem > 0.5 ? whole + 1 : whole) * double.Epsilon;
-                if (Exact(y))
+                if (Exact(re, x) && Exact(im, y))
                 {
                     int side = TieSign(x1, x2, y1, y2, d1, d2, (whole + 0.5) * quantum, 0, ref scratch);   // whole < 2^52: exact
                     double r = side > 0 ? whole + 1 : side < 0 ? whole : whole + (whole % 2);
                     return r * double.Epsilon;
                 }
             }
-            else if (top > 1025) return double.PositiveInfinity;
+            else if (top >= 1024) return double.PositiveInfinity;
             return ExactPower(re, im, n, edge);
         }
 
-        // Whether y (the smaller part, scaled) is 0 or large enough that y² splits exactly: it may have lost bits below ε.
-        private static bool Exact(double y) => y == 0 || Math.Abs(y) >= 3.8725919148493183e-121;   // 2^-400
+        // Whether a part (scaled to y) is 0 or large enough that y² splits exactly: the smaller part may have lost bits
+        // below ε, or all of them. Only the imaginary part was checked, and a part scaled to 0 was taken as exact, so a
+        // tiny real part, or one lost entirely, was left out of the tie: (1e-200 + 94906267i), whose power is just past
+        // the midpoint 94906267², was rounded to even, down.
+        private static bool Exact(double part, double y) => part == 0 || Math.Abs(y) >= 3.8725919148493183e-121;   // 2^-400
 
         // The sign of (x1 + x2 + y1 + y2) − (m + h)·(d1 + d2), exactly: x² + y² against the midpoint m + h times d², each
         // product split exactly (Dekker; h is a power of two or 0, so h·d1 and h·d2 are exact), the ten parts grown into an

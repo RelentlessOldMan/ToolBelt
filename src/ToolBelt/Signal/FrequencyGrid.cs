@@ -145,6 +145,22 @@ namespace ToolBelt.Signal
         // The exponent of a normal x > 0 (x in [2^e, 2^(e+1))); −1023 for a subnormal.
         private static int Exponent(double x) => (int)((BitConverter.DoubleToInt64Bits(x) >> 52) & 0x7FF) - 1023;
 
+        // v·2^k (k in −1023 .. 1023, v at or above 2^-35 of 2^-k, so the result is normal or 0), and whether it is finite:
+        // a normal v in two normal steps, a subnormal one (k then at least 989) from its mantissa, neither a subnormal
+        // operand.
+        private static bool ScaleBy(double v, int k, out double result)
+        {
+            long bits = BitConverter.DoubleToInt64Bits(v);
+            if (((bits >> 52) & 0x7FF) == 0)
+            {
+                long mantissa = bits & 0xFFFFFFFFFFFFFL;
+                result = (bits < 0 ? -mantissa : mantissa) * PowerOfTwo(k - 1074);   // under 2^52 times a normal 2^(k − 1074)
+                return true;
+            }
+            result = v * PowerOfTwo(k / 2) * PowerOfTwo(k - k / 2);         // the first step is towards the result: no overflow early
+            return !double.IsInfinity(result);
+        }
+
         // 2^e for e in −1074 .. 1023.
         private static double PowerOfTwo(int e) =>
             BitConverter.Int64BitsToDouble(e >= -1022 ? (long)(e + 1023) << 52 : 1L << (e + 1074));
@@ -193,9 +209,29 @@ namespace ToolBelt.Signal
         {
             ValidateArgs(fftLength, sampleRate);
             if (double.IsNaN(frequency)) throw new ArgumentOutOfRangeException(nameof(frequency), frequency, "Frequency must not be NaN.");
-            double ratio = frequency * fftLength / sampleRate;
+            // Outside 2^±900 every midpoint went to BigIntegers (16 times as long at 1e271 Hz): both sides are scaled by the
+            // same power of two, which leaves the comparison's sign alone, the rate into [1, 2) (a subnormal one to normal).
+            // A frequency outside them at a rate inside (rates just above 2^-899, frequencies under 2^-900) is scaled the same
+            // way: it went to BigIntegers, 9 to 11 times as long as at 48 kHz. Scaled in two normal halves, and a subnormal
+            // from its mantissa, before f·N/fs is formed: a rate in [2^1023, 2^1024) was scaled by 2^-1023, a subnormal (3.4
+            // times as long), and a subnormal rate or frequency was multiplied and divided as it stood, each a microcode
+            // assist (8 times as long at a rate of 2^-1000 and frequencies near 2^-1040, 5 to 7 at 2^-1030). A frequency
+            // under 2^-34 of the rate is bin 0 (f·N/fs < 2^-3), taken from the exponents first: f·N/fs was subnormal there
+            // past 2^1000 (2^-40 Hz at 2^1000 Hz), and the scaling then never gives a subnormal, so it is exact.
+            if (Exponent(frequency) < Exponent(sampleRate) - 34) return 0;    // a subnormal's −1023 is under its exponent
+            double x = frequency, y = sampleRate;
+            if (!InSplitRange(y) || !InSplitRange(x))
+            {
+                int k = -Exponent(y);                                       // −1023 to 1023 (a subnormal rate gives 1023)
+                if (ScaleBy(x, k, out double sx) && ScaleBy(y, k, out double sy))
+                {
+                    x = sx;
+                    y = sy;
+                }
+            }
+            double ratio = x * fftLength / y;
             // f·N overflowed for a huge in-range frequency, giving N/2.
-            if (double.IsInfinity(ratio) && !double.IsInfinity(frequency)) ratio = frequency / sampleRate * fftLength;
+            if (double.IsInfinity(ratio) && !double.IsInfinity(x)) ratio = x / y * fftLength;
             // Clamped as a double: the int cast overflows. Ties went to the even bin (2.5 to 2, 3.5 to 4).
             double bin = Math.Round(ratio, MidpointRounding.AwayFromZero);
             int max = fftLength / 2;
@@ -204,19 +240,6 @@ namespace ToolBelt.Signal
             // f·N/fs rounded twice (the product, then the quotient), so a frequency just off a midpoint went to the far bin
             // (3099.659649122807 Hz, N 2850, 8020 Hz gave 1102 for 1101): the bin is corrected against the exact midpoints
             // f·2N = (2b ± 1)·fs.
-            // Outside 2^±900 every midpoint went to BigIntegers (16 times as long at 1e271 Hz): both sides are scaled by the
-            // same power of two, which leaves the comparison's sign alone, the rate to near 1, when the frequency scales exactly.
-            double x = frequency, y = sampleRate;
-            if (!InSplitRange(y))
-            {
-                int k = -Exponent(y);                                       // −1023 to 1023 (a subnormal rate gives 1023)
-                double sx = x * PowerOfTwo(k);
-                if (!double.IsInfinity(sx) && sx * PowerOfTwo(-k) == x)
-                {
-                    x = sx;
-                    y *= PowerOfTwo(k);
-                }
-            }
             while (b < max && CompareMidpoint(x, 2L * fftLength, y, 2L * b + 1) >= 0) b++;
             while (b > 0 && CompareMidpoint(x, 2L * fftLength, y, 2L * b - 1) < 0) b--;
             return b;

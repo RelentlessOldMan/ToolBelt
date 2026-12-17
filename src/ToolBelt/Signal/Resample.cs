@@ -213,13 +213,22 @@ namespace ToolBelt.Signal
             // times as long as near 1e-300. The peak takes only comparisons.
             double mean = 0, peak = Peak(samples, start, count);
             bool tiny = !(peak >= 1.1830521861667747E-271);                // 2^-900
-            // A block past 2^300 is tried 2^64 down when every sample stays normal and exact there (at or above 2^-958): its
-            // mean is then under 2^959, and a block's under 2^990/count (count under 2^31). A mean past 2^990/count failed
-            // the plain try and went exact (by 2, blocks near 1e300 took 2.5 times as long as near 1e297, by 16 3.2 times).
-            if (peak > 2.0370359763344861E+90                               // 2^300
-                && Least(samples, start, count) >= 4.1045368012983762E-289  // 2^-958; 2^-64
-                && (TryMean(samples, start, count, 5.421010862427522E-20, out mean) || TryExactMidpoint(samples, start, count, 5.421010862427522E-20, out mean)))
-                return mean * 18446744073709551616.0;                       // 2^64
+            // A block past 2^300 whose peak is past 2^990/count is tried at the largest power of two that brings the peak (so
+            // the mean) to half that or under, when every sample stays normal and exact there. A mean past 2^990/count
+            // failed the plain try and went exact (by 2, blocks near 1e300 took 2.5 times as long as near 1e297, by 16 3.2
+            // times). A fixed 2^-64, tried only when every sample was at or above 2^-958, still sent blocks with samples
+            // near 1e-290 exact (8 to 13 times as long), though 2^-10 was enough for them by 2.
+            if (peak > 2.0370359763344861E+90)                              // 2^300
+            {
+                double room = 1.0463951242053392E+298 / count / peak;       // 2^990 / count / peak, at least 2^-65
+                if (room < 2)
+                {
+                    double scale = BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(room) & 0x7FF0000000000000L) * 0.5;
+                    if (Least(samples, start, count) * scale >= 2.2250738585072014E-308   // 2^-1022
+                        && (TryMean(samples, start, count, scale, out mean) || TryExactMidpoint(samples, start, count, scale, out mean)))
+                        return mean / scale;                                // exact: a normal mean, a power of two
+                }
+            }
             if (!tiny && TryMean(samples, start, count, 1, out mean)) return mean;
             // A mean exactly on a midpoint never clears TryMean's bound: by 2, a third of the blocks of random samples went
             // exact (11 times as long as by 3). Where every step is exact, the midpoint is decided in doubles.
@@ -271,7 +280,7 @@ namespace ToolBelt.Signal
         // cost an assist.
         private static double ScaleDown(double x)
         {
-            if (!(Math.Abs(x) < 1.7210290925524478E-127) || x == 0) return x * Down;   // 2^-422
+            if (!(Math.Abs(x) < 1.7210290925524478E-127) || x == 0) return x * Down;   // 1.86·2^-422, under 2^-421
             long units = (long)(Math.Abs(x) / UpEpsilon);                   // exact, under 2^52
             return BitConverter.Int64BitsToDouble(x < 0 ? units | long.MinValue : units);
         }

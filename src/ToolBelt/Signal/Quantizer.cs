@@ -36,8 +36,9 @@ namespace ToolBelt.Signal
         // When the step is exact and min a whole number of steps (M), edge c is exactly (c + M)·step: _gridStep is the step
         // then (else 0) and _gridOrigin is M.
         private readonly double _gridStep, _gridOrigin;
-        // _fastMin and _fastMax split into halves (Dekker), and the largest |v|·_fast NearSign takes (0 with a tiny end).
-        private readonly double _minHi, _minLo, _maxHi, _maxLo, _nearLimit;
+        // _fastMin and _fastMax split into halves (Dekker), and _tinyBound·2^50 for NearSign's filter (0 with no tiny end;
+        // normal, where _tinyBound itself can be subnormal).
+        private readonly double _minHi, _minLo, _maxHi, _maxLo, _nearTiny;
 
         /// <summary>Number of bits of resolution.</summary>
         public int Bits { get; }
@@ -87,7 +88,7 @@ namespace ToolBelt.Signal
             split = 134217729.0 * fastMax;
             _maxHi = split - (split - fastMax);
             _maxLo = fastMax - _maxHi;
-            _nearLimit = tiny == 0 ? 8.452712498170644e+270 : 0;           // 2^900
+            _nearTiny = tiny * 4835703278458516698824704.0;                 // 2^82
             _tinyBound = tiny * 4294967296.0;                               // 2^32
             int under = -1022 - shift;
             if (under >= -1074) _under = BitConverter.Int64BitsToDouble(under >= -1022 ? (long)(under + 1023) << 52 : 1L << (under + 1074));
@@ -113,7 +114,9 @@ namespace ToolBelt.Signal
         {
             if (double.IsNaN(value)) throw new ArgumentOutOfRangeException(nameof(value), value, "NaN has no quantizer code.");
             // Clamp before the cast: an out-of-range double → int conversion is undefined (int.MinValue on x64 before .NET 9).
-            if (_scale != 1) value *= _scale;
+            // A subnormal value under a _scale of 2^600 (a range under 2^-500) is scaled from its mantissa: multiplied, it
+            // was a microcode assist, Code over [0, 1e-310] 7.8 times as long as over [0, 1e-200].
+            if (_scale != 1) value = Math.Abs(value) < 2.2250738585072014E-308 ? ScaledSubnormal(value) : value * _scale;
             // A subnormal value (only with _scale 1, the range at least 2^-500) is placed as 0: it is under 2^-492 of a step
             // from it, so its code is 0's unless 0 is near an edge, and then Side takes the value itself. Every product,
             // difference and quotient of a subnormal was a microcode assist: subnormal values over [0, 1] took 9 times as
@@ -161,16 +164,19 @@ namespace ToolBelt.Signal
 #endif
         }
 
-        // EdgeSign's sign for a range off the grid with no tiny end, in a small frame of plain locals: through EdgeSign's
-        // out parameters, values on or an ulp or so from code edges of [−0.7, 0.71] at 16 bits took 8 to 9 times as long as
-        // values inside a code. The edge's part p1 + p2 = u + ue is found apart from v, then z = (L·w + u) + (ue + e1 + e2).
-        // The parts' sum rounds by under 2^-52 of their size, and L·w + u by under 2^-53 of itself: past 4 sizes it carries
-        // z, below that its rounding is under 2^-51 of the size. So a z past 2^-50 of the size has the exact sum's sign.
+        // EdgeSign's sign for a range off the grid, in a small frame of plain locals: through EdgeSign's out parameters,
+        // values on or an ulp or so from code edges of [−0.7, 0.71] at 16 bits took 8 to 9 times as long as values inside a
+        // code. The edge's part p1 + p2 = u + ue is found apart from v, then z = (L·w + u) + (ue + e1 + e2). The parts' sum
+        // rounds by under 2^-52 of their size, and L·w + u by under 2^-53 of itself: past 4 sizes it carries z, below that
+        // its rounding is under 2^-51 of the size. So a z past 2^-50 of the size has the exact sum's sign. A tiny end, taken
+        // as 0, leaves out a term under _tinyBound, which the filter adds; when it fails, EdgeSign settles it. Ranges with a
+        // tiny end went to EdgeSign for every value near an edge: [1e-130, 1] 5.6 times as long as inside values, and
+        // [1e-300, 2^1022], whose _tinyBound is subnormal, 14 times.
         private int NearSign(double v, int edge)
         {
             if (Math.Abs(v) < _under) return EdgeSign(v, edge);             // before scaling: a subnormal product is slow
             double w = v * _fast;                                           // exact: normal, and under 2^900
-            if (!(Math.Abs(w) < _nearLimit)) return EdgeSign(v, edge);
+            if (!(Math.Abs(w) < 8.452712498170644e+270)) return EdgeSign(v, edge);   // 2^900
             double x1 = edge - (double)_levels, x2 = -(double)edge;
             double p1 = x1 * _fastMin, p2 = x2 * _fastMax;
 #if NET
@@ -185,9 +191,9 @@ namespace ToolBelt.Signal
 #endif
             double u = p1 + p2, b = u - p1, ue = (p1 - (u - b)) + (p2 - b);
             double a = w * _levels, d = a + u, z = d + ((ue + e1) + e2);
-            double size = Math.Abs(ue) + Math.Abs(e1) + Math.Abs(e2);
+            double size = Math.Abs(ue) + Math.Abs(e1) + Math.Abs(e2) + _nearTiny;
             if (Math.Abs(z) * 1125899906842624.0 > size || size == 0) return (z > 0 ? 1 : 0) - (z < 0 ? 1 : 0);   // 2^50
-            return ExactSign(a, u, ue, e1, e2);
+            return _nearTiny == 0 ? ExactSign(a, u, ue, e1, e2) : EdgeSign(v, edge);
         }
 
         // The sign of (v − min)·2ᴺ − edge·(max − min): whether v is at or past the edge-th bin edge. In doubles, 2ᴺ·v is
@@ -324,15 +330,28 @@ namespace ToolBelt.Signal
             double gap = Math.Min(Math.Abs(BitConverter.Int64BitsToDouble(bits + 1) - w), Math.Abs(w - BitConverter.Int64BitsToDouble(bits - 1)));
             if (_quantum != 0 && Math.Abs(w) < _quantum * 4503599627370496.0)     // 2^52 quanta: the centre is subnormal
             {
-                // w/_quantum is exact and under 2^52; w − r is exact (both on w's grid, and under _quantum apart)
-                double r = Math.Round(w / _quantum) * _quantum, off = (w - r) + d;
+                // w/_quantum is exact and under 2^52; w − r is exact (both on w's grid, and under 2 quanta apart). A w
+                // exactly on a half quantum is rounded to even, maybe away from d: r then moves a quantum towards it
+                // (refused, 6078 of the 65536 centres over [0, 4e-308] at 16 bits went exact, 12 times as long).
+                double units = Math.Round(w / _quantum), r = units * _quantum, off = (w - r) + d;
+                if (off > 0.5 * _quantum) { units++; off = (w - (r + _quantum)) + d; }
+                else if (off < -0.5 * _quantum) { units--; off = (w - (r - _quantum)) + d; }
                 if (!(Math.Abs(off) + bound < 0.5 * _quantum * (1 - 1.0 / (1 << 20)))) return false;
-                center = r * _centerScale1 * _centerScale2;
+                // the centre is units·2^-1074, built from its bits (−0 kept): scaled down, the subnormal product was an assist
+                double size = BitConverter.Int64BitsToDouble((long)Math.Abs(units));
+                center = BitConverter.DoubleToInt64Bits(units) < 0 ? -size : size;
                 return true;
             }
             if (!(Math.Abs(d) + bound < 0.5 * gap * (1 - 1.0 / (1 << 20)))) return false;
             center = w * _centerScale1 * _centerScale2;                     // the first step stays normal: no rounding
             return Math.Abs(center) >= 2.2250738585072014e-308 && !double.IsInfinity(center);
+        }
+
+        // A subnormal v times 2^600, exactly: its mantissa times 2^-474.
+        private static double ScaledSubnormal(double v)
+        {
+            long bits = BitConverter.DoubleToInt64Bits(v), mantissa = bits & 0xFFFFFFFFFFFFFL;
+            return (bits < 0 ? -mantissa : mantissa) * 2.0501330894674953E-143;   // 2^-474
         }
 
         // m·2^e (m ≥ 0) rounded once to the nearest double (ties to even), subnormals included.
