@@ -379,7 +379,7 @@ src/
       PhaseUnwrap.cs        removes 2π jumps from wrapped phase (NumPy/MATLAB tolerance semantics); group delay −dφ/dω; exact Wrap
       PulseMeasurements.cs  rise/fall time, pulse width, duty cycle (histogram state levels, sub-sample crossings)
       Quantizer.cs          uniform ADC model + ideal 6.02N+1.76 dB SNR
-      Resample.cs           linear resample / rate conversion (exact on input points) / anti-aliased decimation
+      Resample.cs           linear resample / rate conversion (rounded once; exact on input points) / anti-aliased decimation
       SavitzkyGolay.cs      polynomial smoothing (preserves peaks; polynomials pass through)
       Spectrum.cs           one-sided amplitude / power / dB spectra
       TimeDelayEstimate.cs  cross-correlation & GCC-PHAT lag estimation
@@ -898,6 +898,7 @@ tests/
       SignalReview372Tests.cs (round 372: Window.CoherentGain, Spectrum.Amplitude, Hilbert's frequencies and ZeroCrossing on tiny or integer values)
       SignalReview373Tests.cs (round 373: Window.CoherentGain's exact sum, Spectrum.Amplitude at 2^-1022, PhaseUnwrap.Wrap at whole turns, Goertzel on subnormal signals)
       SignalReview374Tests.cs (round 374: Spectrum.Amplitude's double-double route; subnormal records in Resample, PulseMeasurements, CycleMeasurements, Rms, Fft, Goertzel and EquivalentNoiseBandwidth; .NET Framework's Math.Round on 0.5000000000000001)
+      SignalReview375Tests.cs (round 375: Resample.Linear and ToRate rounded once, exact ties to even, against BigInteger references)
     Objects/
       ActivatorUtilsTests.cs
       AttributeCacheTests.cs

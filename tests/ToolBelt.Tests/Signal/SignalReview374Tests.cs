@@ -347,7 +347,16 @@ namespace ToolBelt.Tests.Signal
         }
 
         // Interpolated 2^600 up and scaled back, a tiny record must give what the record 2^1000 up gives scaled back, once
-        // rounded (both work in normal numbers there).
+        // rounded (both work in normal numbers there). Since round 375 the tiny record's value is rounded once on the
+        // subnormal grid, and the record 2^1000 up rounded to 53 bits first: the two agree wherever scaling back is exact,
+        // and elsewhere within a unit of 2^-1074 (SignalReview375Tests checks the values against an exact reference).
+        private static void SameOnce(double got, double up, string what)
+        {
+            double back = TimesPow2(up, -1000);
+            if (TimesPow2(back, 1000) == up) Same(got, back, what);
+            else Check.True(Math.Abs(got - back) <= double.Epsilon, what + ": " + got.ToString("R") + " for about " + back.ToString("R"));
+        }
+
         public void Resample_TinyRecords_MatchScaledRecords()
         {
             var rng = new Random(3745);
@@ -359,11 +368,11 @@ namespace ToolBelt.Tests.Signal
                 var up = new double[n];
                 for (int i = 0; i < n; i++) up[i] = x[i] * Math.Pow(2, 1000);
                 double[] got = Resample.Linear(x, length), want = Resample.Linear(up, length);
-                for (int k = 0; k < length; k++) Same(got[k], TimesPow2(want[k], -1000), "Linear, trial " + trial + ", point " + k);
+                for (int k = 0; k < length; k++) SameOnce(got[k], want[k], "Linear, trial " + trial + ", point " + k);
                 double target = 1 + rng.Next(20);
                 got = Resample.ToRate(x, 7, target);
                 want = Resample.ToRate(up, 7, target);
-                for (int k = 0; k < got.Length; k++) Same(got[k], TimesPow2(want[k], -1000), "ToRate, trial " + trial + ", point " + k);
+                for (int k = 0; k < got.Length; k++) SameOnce(got[k], want[k], "ToRate, trial " + trial + ", point " + k);
             }
         }
 

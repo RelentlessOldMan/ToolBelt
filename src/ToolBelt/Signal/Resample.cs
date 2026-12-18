@@ -1,5 +1,6 @@
 // ToolBelt drop-in — fully self-contained (BCL only).
 using System;
+using System.Numerics;
 
 namespace ToolBelt.Signal
 {
@@ -21,7 +22,7 @@ namespace ToolBelt.Signal
 
         /// <summary>
         /// Resamples <paramref name="samples"/> to exactly <paramref name="newLength"/> points by linear
-        /// interpolation, holding the endpoints fixed.
+        /// interpolation, holding the endpoints fixed. Each point is the exact interpolation rounded once (ties to even).
         /// </summary>
         public static double[] Linear(double[] samples, int newLength)
         {
@@ -39,6 +40,7 @@ namespace ToolBelt.Signal
 
             // The position i·(L − 1)/(N − 1) in integers, whole part and remainder: i times a rounded scale missed input
             // points (3 to 99 points put output 49 a few ulps before input 1, interpolated, and NaN from a NaN input 0).
+            double inv = 1.0 / (newLength - 1);
             for (int i = 0; i < newLength; i++)
             {
                 long num = (long)i * (samples.Length - 1);
@@ -46,9 +48,9 @@ namespace ToolBelt.Signal
                 // The last point is the last input: i·scale can round just below it ([0, 1] to 50 points ended at
                 // 0.9999999999999999, and [NaN, 1] at NaN).
                 if (lo >= samples.Length - 1 || i == newLength - 1) { result[i] = samples[samples.Length - 1]; continue; }
-                double frac = (double)(num % (newLength - 1)) / (newLength - 1);
+                long rem = num % (newLength - 1);
                 // On an input point, take it as is: 0 × a NaN or ∞ neighbour is NaN.
-                result[i] = frac == 0 ? samples[lo] : Lerp(samples[lo], samples[lo + 1], frac);
+                result[i] = rem == 0 ? samples[lo] : Between(samples[lo], samples[lo + 1], rem, 0, 0, newLength - 1, inv, rem, 0, 1, newLength - 1);
             }
             return result;
         }
@@ -57,7 +59,7 @@ namespace ToolBelt.Signal
         /// Resamples from <paramref name="sourceRate"/> to <paramref name="targetRate"/> (Hz) by linear interpolation. Output
         /// sample k is at time k/<paramref name="targetRate"/>, the same start as the input; the output covers the input's
         /// duration (length round(N·target/source), a half rounded up, and at least 1), and points past the last input sample
-        /// hold its value.
+        /// hold its value. Each point is the exact interpolation at the exact position rounded once (ties to even).
         /// </summary>
         public static double[] ToRate(double[] samples, double sourceRate, double targetRate)
         {
@@ -82,28 +84,42 @@ namespace ToolBelt.Signal
             int newLength = Math.Max(1, (int)length);
 
             // Not Linear(samples, newLength): that pins both endpoints, which stretches the spacing away from the target rate.
+            // Output i is at i·source/target input samples: input lo plus the fraction w/target, w = i·source − lo·target,
+            // worked with the rates scaled so the larger is in [1, 2) (their ratio is under 2^32 wherever a position is
+            // inside the record).
+            // (2^1072 for rates near 2^-1074 is past PowerOfTwo's range: Times splits it, and takes a subnormal rate whole.)
             double step = sourceRate / targetRate;
+            int scale = -Exponent(Math.Max(sourceRate, targetRate));
+            double s1 = Times(sourceRate, scale), t1 = Times(targetRate, scale), inv1 = 1 / t1;
             var result = new double[newLength];
             int last = samples.Length - 1;
-            for (int i = 0; i < newLength; i++)
+            result[0] = samples[0];
+            for (int i = 1; i < newLength; i++)
             {
-                // i·source / target, rounded once: i times the rounded step put output 294 of 1 Hz to 49 Hz 6 ulps off input 6
-                // (and NaN from a NaN input 5), though both are at 6 s. Where i·source overflows, the step is used.
                 double scaled = i * sourceRate;
                 double pos = double.IsInfinity(scaled) ? i * step : scaled / targetRate; // step = ∞ made 0·∞ = NaN, then an index out of range
-                // That is two roundings, the product's and the quotient's: output 1122 of s to 2s Hz came out 560.9999999999999,
-                // so input 561 (or a NaN there) was missed though the output sits on it. Near an input point the exact
-                // products decide whether it is on it.
-                double near = Math.Round(pos);
-                if (near <= last && Math.Abs(pos - near) <= near * 1e-15 && CompareProducts(targetRate, (long)near, sourceRate, i) == 0)
+                if (!(pos < last + 1.0)) { result[i] = samples[last]; continue; }
+                // pos is rounded twice (the product's and the quotient's), so its whole part can be one off the true one:
+                // output 1122 of s to 2s Hz came out 560.9999999999999, so input 561 (or a NaN there) was missed though the
+                // output sits on it. The signs of w and of w − target settle it, exactly where they are close.
+                int lo = (int)pos, side = 1;
+                double wh, wl, we, frac = pos - lo;
+                // pos is within 2^-51 of the true position, under 2^31: a fraction this far inside (0, 1) is on the right side.
+                if (frac > 1E-6 && frac < 1 - 1E-6) Offset(i, lo, s1, t1, out wh, out wl, out we);
+                else while (true)
                 {
-                    result[i] = samples[(int)near];                         // k·t = i·s
-                    continue;
+                    Offset(i, lo, s1, t1, out wh, out wl, out we);
+                    side = Sign(wh, wl, we);
+                    if (side == Doubt) side = -CompareProducts(targetRate, lo, sourceRate, i);
+                    if (side < 0) { lo--; continue; }
+                    double beyond = wh - t1;                                // rounded: its error goes in the bound
+                    int over = Sign(beyond, wl, we + Math.Abs(beyond) * 2.2204460492503131E-16);
+                    if (over == Doubt) over = -CompareProducts(targetRate, lo + 1L, sourceRate, i);
+                    if (over >= 0) { lo++; continue; }
+                    break;
                 }
-                if (!(pos < last)) { result[i] = i == 0 ? samples[0] : samples[last]; continue; }
-                int lo = (int)pos;
-                double frac = pos - lo;
-                result[i] = frac == 0 ? samples[lo] : Lerp(samples[lo], samples[lo + 1], frac);
+                if (lo >= last) result[i] = samples[last];
+                else result[i] = side == 0 ? samples[lo] : Between(samples[lo], samples[lo + 1], wh, wl, we, t1, inv1, i, lo, sourceRate, targetRate);
             }
             return result;
         }
@@ -148,21 +164,265 @@ namespace ToolBelt.Signal
             return result;
         }
 
-        // The difference form returns a constant signal exactly (a·(1 − t) + b·t rippled by an ulp); the weighted form is
-        // the fallback where b − a overflows. Equal ends are returned as they are (two +∞ samples gave ∞ − ∞ = NaN between
-        // them). Subnormal ends rounded d·t and then the sum (Linear([ε, 2ε], 3) had ε for 1.5ε, so 2ε): they are
-        // interpolated scaled up by 2^600 (exact) and scaled back, one rounding. Both scalings go through ScaleUp and
-        // ScaleDown: multiplying subnormals cost microcode assists, and a signal near 2^-1040 took 10 times as long as one
-        // near 1e-300 (round 374).
-        private static double Lerp(double a, double b, double t)
+        // Between a and b at the fraction f = w/t, w = i·s − lo·t = wh + wl within we (0 < f < 1; i, lo under 2^31; s and
+        // t in [2^-33, 2), or s = 1 and t under 2^31), a + (b − a)·f rounded once. A plain a + (b − a)·f rounded f, the product and the sum: about one
+        // output in five was an ulp off, and near a zero crossing the result was off by more than itself (Linear([0.1,
+        // −0.5], 7)[1] was 1.39e-17 for 4.63e-18). The value is worked in double-double with a bound on its error, at the
+        // power of two that puts the larger end in [1, 2) (a subnormal end taken from its mantissa, as multiplying one cost a
+        // microcode assist). It is kept when the bound leaves no doubt which way it rounds, and otherwise found exactly
+        // (near ties, and results far smaller than the ends). rate and rateTo are s and t unscaled, for the exact path.
+        // Ends that are equal, NaN or infinite are taken as before (round 375).
+        private static double Between(double a, double b, double wh, double wl, double we, double t, double inv, long i, long lo, double rate, double rateTo)
         {
-            if (a == b) return a;
-            if (Math.Abs(a) < Small && Math.Abs(b) < Small) return ScaleDown(Lerp(ScaleUp(a), ScaleUp(b), t));
-            double d = b - a;
-            return double.IsInfinity(d) ? a * (1 - t) + b * t : a + d * t;
+            // Equal ends are returned as they are (two +∞ samples gave ∞ − ∞ = NaN between them); between −0 and 0 is 0, as
+            // a + (b − a)·f gives.
+            if (a == b) return a + b == 0 ? a + b : a;
+            if (double.IsNaN(a) || double.IsNaN(b) || double.IsInfinity(a) || double.IsInfinity(b))
+            {
+                double f = (wh + wl) / t, d = b - a;
+                return double.IsInfinity(d) ? a * (1 - f) + b * f : a + d * f;
+            }
+            // f = fh + fl, within fe.
+            double fh = wh / t;
+            TwoProduct(fh, t, out double m, out double me);
+            double rem = (wh - m - me) + wl;                                // wh − fh·t is exact; adding wl rounds
+            double fl = rem * inv;                                          // inv = 1/t rounded: fl within 2.0001 ulps
+            double fe = (Math.Abs(fl) * 4.4408920985006262E-16 + (we == 0 ? 0 : we / t)) * (1 + 1E-15);
+            if (Math.Abs(a) < 1E290 && Math.Abs(b) < 1E290)
+            {
+                // Most outputs: c = a + (b − a)·f in doubles, and its distance from the value, res, worked to a bound e far
+                // under c's ulp. c is the value rounded once when res stays inside c's rounding cell by more than e. Every
+                // step is inside the normal range (1e290: Dekker's split on netstandard2.0 multiplies by 2^27) but for
+                // products of small terms, each off by at most 2^-1075, in the last term of e.
+                TwoSum(b, -a, out double dh0, out double dl0);
+                TwoProduct(dh0, fh, out double p0, out double pe0);
+                TwoSum(a, p0, out double c0, out double ce);
+                double x0 = dh0 * fl, y0 = dl0 * fh, res0 = (ce + pe0) + (x0 + y0);
+                double c1 = c0 + res0, step0 = c0 - c1, res = step0 + res0;    // the low parts can carry c0 an ulp
+                double e0 = 4.4408920985006262E-16 * (Math.Abs(ce) + Math.Abs(pe0) + Math.Abs(x0) + Math.Abs(y0) + Math.Abs(res0)
+                    + Math.Abs(step0) + Math.Abs(res)) + Math.Abs(dl0) * (Math.Abs(fl) + fe) + Math.Abs(dh0) * fe + 1.0E-320;
+                c0 = c1;
+                double ac0 = Math.Abs(c0);
+                if (ac0 > 1E-290)
+                {
+                    double half0 = (ac0 - BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(ac0) - 1)) * 0.5;
+                    if (Math.Abs(res) * (1 + 1E-15) + e0 < half0) return c0;
+                }
+            }
+
+            int k = -Exponent(Math.Max(Math.Abs(a), Math.Abs(b)));
+            double a1 = Times(a, k), b1 = Times(b, k);                      // the larger exact; the smaller within 2^-1075
+            TwoSum(b1, -a1, out double dh, out double dl);
+            TwoProduct(dh, fh, out double p, out double pe);
+            TwoSum(a1, p, out double vh, out double ve);
+            TwoProduct(dh, fl, out double x, out double xe);
+            TwoProduct(dl, fh, out double y, out double ye);
+            TwoSum(ve, pe, out double s1, out double r1);
+            TwoSum(s1, x, out double s2, out double r2);
+            TwoSum(s2, y, out double s3, out double r3);
+            TwoSum(r1, r2, out double q1, out double z1);
+            TwoSum(q1, r3, out double q2, out double z2);
+            TwoSum(q2, xe, out double q3, out double z3);
+            TwoSum(q3, ye, out double rest, out double z4);
+            TwoSum(s3, rest, out double vl, out double z5);
+            // vh + vl is the value but for z1..z5 (exact), dl·fl and f's error, and a few units of 2^-1074 where a step
+            // could have underflowed. Where every one is 0, c below is the value rounded once, ties included; Tie settles
+            // the exact ties f's error leaves in doubt. A tie between doubles is common (records on a grid, f a fraction
+            // like 41/80): for 44100 to 48000 Hz one output in 18, and every one went exact, each 4 µs.
+            double err = (Math.Abs(z1) + Math.Abs(z2) + Math.Abs(z3) + Math.Abs(z4) + Math.Abs(z5) + Math.Abs(dl * fl)
+                + (Math.Abs(dh) + Math.Abs(dl)) * fe) * (1 + 4.4408920985006262E-16);
+            if (Tiny(a, a1) || Tiny(b, b1) || Tiny(dh, dh) || Tiny(dl, dl)) err += 8.6516952031207368E-320;
+            double c = vh + vl;
+            if (c != 0 && Exponent(Math.Abs(c)) - k >= -1022)
+            {
+                // A normal result, c·2^-k: kept when the error leaves it inside c's rounding cell (the half gap below |c|,
+                // the narrower one).
+                double ac = Math.Abs(c);
+                double half = (ac - BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(ac) - 1)) * 0.5;
+                double off = (vh - c) + vl;
+                if (err == 0 || Math.Abs(off) * (1 + 1E-15) + err < half) return Times(c, -k);
+                if (!Tiny(a, a1) && !Tiny(b, b1) && Tie(c, vh, vl, err, a1, b1, rate, rateTo, out double even)) return Times(even, -k);
+            }
+            else if (k - 1074 >= -1022)
+            {
+                // A subnormal result: a whole number of units of 2^-1074 (2^(k − 1074) here), built from its bits.
+                double g = PowerOfTwo(k - 1074);
+                long n = RoundUnits(Math.Abs(c) / g);
+                double cand = c < 0 ? -(n * g) : n * g;
+                double off = (vh - cand) + vl;
+                // A result that rounds to 0 takes the value's sign, which the bound must settle too (an exact 0 is +0).
+                int sign = n != 0 ? Math.Sign(c) : Sign(vh, vl, err);
+                if ((sign == 1 || sign == -1) && Math.Abs(off) * (1 + 1E-15) + err < g * 0.5)
+                    return BitConverter.Int64BitsToDouble(sign < 0 ? n | long.MinValue : n);
+            }
+            return ExactBetween(a, b, i, lo, rate, rateTo);
         }
 
-        private static readonly double Up = Math.Pow(2, 600), Down = Math.Pow(2, -600), Small = Math.Pow(2, -400);
+        // Whether the value, within err of vh + vl and near the midpoint between c and its neighbour toward it, is that
+        // midpoint exactly; r is then the even one of the two. The value v is a multiple of 2^p/odd (v·t = a1·(t − w) + b1·w,
+        // the ends multiples of their lowest bit and w, t of the rates'; odd is t's odd part), the midpoint a multiple of
+        // half the gap, so a nonzero difference is at least 2^min/odd: a bound under that leaves only the tie. f inexact
+        // (41/80 for 44100 to 48000 Hz) leaves err nonzero though the tie is exact.
+        private static bool Tie(double c, double vh, double vl, double err, double a1, double b1, double rate, double rateTo, out double r)
+        {
+            r = 0;
+            TwoSum(vh, -c, out double u1, out double u2);
+            TwoSum(u1, vl, out double oh, out double ol1);
+            double ol = ol1 + u2;                                           // vh + vl − c = oh + ol, but for ol's rounding
+            if (oh == 0) return false;
+            long bits = BitConverter.DoubleToInt64Bits(c);
+            double n = BitConverter.Int64BitsToDouble(bits + ((oh > 0) == (c > 0) ? 1 : -1));
+            double hd = (n - c) * 0.5;                                      // exact: adjacent normals
+            double dist = Math.Abs((oh - hd) + ol);                         // oh − hd exact where they are close
+            int g = Math.Min(a1 != 0 ? LowBit(a1) : int.MaxValue, b1 != 0 ? LowBit(b1) : int.MaxValue);
+            int lt = LowBit(rateTo), unit = Math.Min(g + Math.Min(LowBit(rate) - lt, 0), Exponent(Math.Abs(hd)));
+            if (unit < -1000) return false;
+            double odd = Times(rateTo, -lt);
+            if (!(dist * (1 + 1E-15) + Math.Abs(ol) * 2.3E-16 + err < PowerOfTwo(unit) / odd * 0.999)) return false;
+            r = (bits & 1) == 0 ? c : n;
+            return true;
+        }
+
+        // The place of x's lowest set bit (x finite, nonzero).
+        private static int LowBit(double x)
+        {
+            long bits = BitConverter.DoubleToInt64Bits(x);
+            int e = (int)(bits >> 52) & 0x7FF;
+            long m = bits & 0xFFFFFFFFFFFFFL;
+            if (e != 0) m |= 1L << 52; else e = 1;
+            int place = e - 1075;
+            for (; (m & 1) == 0; m >>= 1) place++;
+            return place;
+        }
+
+        // x nonzero and its scaled value under 2^-700 (0 included, where it underflowed): the scaling or a product with it
+        // could have rounded.
+        private static bool Tiny(double x, double scaled) => x != 0 && Math.Abs(scaled) < 1.9055595316456977E-211;
+
+        // w = i·s − lo·t as wh + wl, within we (i, lo under 2^31; s, t as Between takes them, so each product and its error
+        // are exact as doubles).
+        private static void Offset(long i, long lo, double s, double t, out double wh, out double wl, out double we)
+        {
+            TwoProduct(i, s, out double ph, out double pl);
+            TwoProduct(lo, t, out double qh, out double ql);
+            TwoSum(ph, -qh, out double h1, out double e1);
+            TwoSum(h1, pl, out double h2, out double e2);
+            TwoSum(h2, -ql, out wh, out double e3);
+            wl = (e1 + e2) + e3;
+            we = (Math.Abs(e1) + Math.Abs(e2) + Math.Abs(e3)) * 4.4408920985006262E-16;
+        }
+
+        // The sign of h + l, given within e: Doubt when e leaves it in doubt. With e = 0 it is h + l's own sign (a sum of two
+        // doubles rounds to 0 only when it is exactly 0), l the larger part included.
+        private static int Sign(double h, double l, double e)
+        {
+            if (h - Math.Abs(l) - e > 0) return 1;
+            if (h + Math.Abs(l) + e < 0) return -1;
+            return e == 0 ? Math.Sign(h + l) : Doubt;
+        }
+
+        private const int Doubt = 2;
+
+        // a + (b − a)·w/t, w = i·s − lo·t, rounded once: [a·(t − w) + b·w]/t in integers.
+        private static double ExactBetween(double a, double b, long i, long lo, double s, double t)
+        {
+            var (ms, es) = Decompose(s);
+            var (mt, et) = Decompose(t);
+            int f = Math.Min(es, et);
+            BigInteger bs = new BigInteger(ms) << (es - f), bt = new BigInteger(mt) << (et - f);
+            BigInteger w = i * bs - lo * bt;
+            var (ma, ea) = Decompose(a);
+            var (mb, eb) = Decompose(b);
+            int e = Math.Min(ea, eb);
+            BigInteger num = (new BigInteger(ma) << (ea - e)) * (bt - w) + (new BigInteger(mb) << (eb - e)) * w;
+            if (num.IsZero) return 0;
+            BigInteger n = BigInteger.Abs(num);
+            int shift = Math.Max(0, BitLength(bt) - BitLength(n)) + 66;   // the bits past 66 folded into a sticky last bit
+            BigInteger q = BigInteger.DivRem(n << shift, bt, out BigInteger r);
+            if (!r.IsZero) q |= BigInteger.One;
+            double v = ToDouble(q, e - shift);
+            return num.Sign < 0 ? -v : v;
+        }
+
+        // m·2^e (m > 0) rounded once to the nearest double (ties to even), subnormals included.
+        private static double ToDouble(BigInteger m, int e)
+        {
+            int top = BitLength(m) + e - 1;                                 // the exponent of the leading bit
+            if (top > 1023) return double.PositiveInfinity;
+            int ulp = Math.Max(top - 52, -1074), shift = ulp - e;
+            BigInteger q;
+            if (shift <= 0) q = m << -shift;
+            else
+            {
+                q = m >> shift;
+                BigInteger rest = m - (q << shift), half = BigInteger.One << (shift - 1);
+                if (rest > half || (rest == half && !q.IsEven)) q++;
+            }
+            return (double)q * PowerOfTwo(ulp);                             // q ≤ 2^53: exact
+        }
+
+        private static int BitLength(BigInteger v)
+        {
+            byte[] bytes = v.ToByteArray();                                 // little-endian two's complement; v > 0 here
+            int top = bytes.Length - 1;
+            while (top > 0 && bytes[top] == 0) top--;
+            int bits = top * 8;
+            for (int x = bytes[top]; x != 0; x >>= 1) bits++;
+            return bits;
+        }
+
+        // The exponent of x's leading bit (x > 0 finite), subnormals included.
+        private static int Exponent(double x)
+        {
+            long bits = BitConverter.DoubleToInt64Bits(x);
+            int e = (int)(bits >> 52) & 0x7FF;
+            if (e != 0) return e - 1023;
+            int n = -1075;
+            for (long m = bits & 0xFFFFFFFFFFFFFL; m != 0; m >>= 1) n++;
+            return n;
+        }
+
+        // 2^e for −1074 ≤ e ≤ 1023.
+        private static double PowerOfTwo(int e) =>
+            BitConverter.Int64BitsToDouble(e >= -1022 ? (long)(e + 1023) << 52 : 1L << (e + 1074));
+
+        // x·2^k, exact when the result is normal; a subnormal x is taken from its mantissa.
+        private static double Times(double x, int k)
+        {
+            if (x == 0) return x;
+            if (Math.Abs(x) < 2.2250738585072014E-308)
+            {
+                long bits = BitConverter.DoubleToInt64Bits(x), mantissa = bits & 0xFFFFFFFFFFFFFL;
+                double m = bits < 0 ? -mantissa : mantissa;
+                if (k - 1074 >= -1022) return m * PowerOfTwo(k - 1074);
+                return k - 52 >= -1074 ? m * PowerOfTwo(-1022) * PowerOfTwo(k - 52) : m * 0.0;
+            }
+            return k >= -1022 && k <= 1023 ? x * PowerOfTwo(k) : x * PowerOfTwo(k / 2) * PowerOfTwo(k - k / 2);
+        }
+
+        private static void TwoSum(double x, double y, out double s, out double e)
+        {
+            s = x + y;
+            double z = s - x;
+            e = (x - (s - z)) + (y - z);
+        }
+
+        // x·y = p + e exactly, for x·y and its halves well inside the normal range.
+        private static void TwoProduct(double x, double y, out double p, out double e)
+        {
+            p = x * y;
+#if NETSTANDARD2_0
+            const double Split = 134217729.0;                               // 2^27 + 1
+            double t = Split * x, xh = t - (t - x), xl = x - xh;
+            t = Split * y;
+            double yh = t - (t - y), yl = y - yh;
+            e = ((xh * yh - p) + xh * yl + xl * yh) + xl * yl;
+#else
+            e = Math.FusedMultiplyAdd(x, y, -p);
+#endif
+        }
+
+        private static readonly double Up = Math.Pow(2, 600), Down = Math.Pow(2, -600);
         // The sign of x·a − y·b, exactly (x, y finite and ≥ 0; a, b ≥ 0). Each product is under 2^116, so it is compared as a
         // 128-bit integer: as BigIntegers, resampling at an equal or whole-ratio rate (every output on an input point) took
         // 20 times as long as at a rate a hair off.
