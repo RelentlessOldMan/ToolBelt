@@ -65,15 +65,62 @@ namespace ToolBelt.Signal
             var result = new double[ResultLength(a, b)];
             // From −0, which adds nothing: from +0, a sum of −0 products ([−0] ∗ [1]) gave +0.
             for (int k = 0; k < result.Length; k++) result[k] = -0.0;
+            // A subnormal input beside normal ones made every product with it an assist, and its magnitude term another: a
+            // subnormal tail on a normal head, through a 64-tap kernel, took 44 times as long as the same tail 2^80 up (round
+            // 375). The plain pass then works on copies 2^up up (exact, with room left under 2^1000 for every product and sum),
+            // its thresholds scaled with it; an element it settles is at least 2^-970 unscaled, so scaling it back is exact,
+            // and every other is summed exactly from the inputs as they are.
+            int up = 0;
+            double[] pa = a, pb = b;
+            if (peakA > 0 && peakB > 0 && AllFinite(a) && AllFinite(b))
+            {
+                bool subA = HasSubnormal(a), subB = HasSubnormal(b);
+                if (subA || subB)
+                {
+                    // Each product under 2^(ea + eb + 2 + up) and a sum of fewer than 2^bits of them, each input under
+                    // 2^1000 too, and up at most 1000 (2^-up and the scaled thresholds stay normal). Two subnormal inputs
+                    // share the room, each 2^64 up at least where it allows: the first took it all, and the second's
+                    // subnormals made it 3.6 times as long at peaks of 2^300 (round 376).
+                    int ea = Exponent(peakA), eb = Exponent(peakB);
+                    int room = Math.Min(1000, 990 - (ea + eb + 2 + BitLength(Math.Min(a.Length, b.Length))));
+                    int upA = subA ? Math.Min(Math.Min(600, subB && room >= 128 ? room / 2 : room), 999 - ea) : 0;
+                    int upB = subB ? Math.Min(Math.Min(600, room - Math.Max(upA, 0)), 999 - eb) : 0;
+                    if (upA >= 64 || upB >= 64)
+                    {
+                        upA = upA >= 64 ? upA : 0;
+                        upB = upB >= 64 ? upB : 0;
+                        pa = upA > 0 ? Scaled(a, upA) : a;
+                        pb = upB > 0 ? Scaled(b, upB) : b;
+                        up = upA + upB;
+                    }
+                    else if (subA != subB)
+                    {
+                        // No room up (peaks whose product is near 2^920 or more: 10 to 37 times as long, round 376): the
+                        // subnormal input goes 2^u up and the other 2^u down, its smallest entry staying normal. Both exact,
+                        // so every product, and so the whole pass, is the same but for the assists.
+                        double[] other = subA ? b : a;
+                        int u = Math.Min(Math.Min(600, 999 - (subA ? ea : eb)), 1022 + Exponent(SmallestNonzero(other)));
+                        if (u >= 64)
+                        {
+                            pa = subA ? Scaled(a, u) : Halved(a, u);
+                            pb = subA ? Halved(b, u) : Scaled(b, u);
+                        }
+                    }
+                }
+            }
+            double down = PowerOfTwo(-up), tinyResult = TinyResult * PowerOfTwo(up), normalUp = MinNormal * PowerOfTwo(up);
+            // Every product under 2^-900 when the magnitude is under 2^-910 (scaled): each one from 2^-900 adds at least
+            // 2^-910 to it, exactly. The sum at scale 1 can only refuse then, at an assist and a call a term.
+            double magnitudeFloor = 1.155324400553491E-274 * PowerOfTwo(up);   // 2^-910
             // The sum of each element's |terms| over 1024, kept so: summed whole, it overflowed for inputs near 1e154 (32
             // products near 1e308), and ∞ > |r| sent every such element to the exact sum, 7 times as long as near 1.
             var magnitude = new double[result.Length];
-            for (int i = 0; i < a.Length; i++)
+            for (int i = 0; i < pa.Length; i++)
             {
-                double ai = a[i];
-                for (int j = 0; j < b.Length; j++)
+                double ai = pa[i];
+                for (int j = 0; j < pb.Length; j++)
                 {
-                    double p = ai * b[j];
+                    double p = ai * pb[j];
                     result[i + j] += p;
                     magnitude[i + j] += Math.Abs(p) * 0.0009765625;            // 2^-10
                 }
@@ -95,15 +142,16 @@ namespace ToolBelt.Signal
                 double r = result[k];
                 bool nonFinite = double.IsInfinity(r) || double.IsNaN(r);
                 int from = Math.Max(0, k - (b.Length - 1)), to = Math.Min(a.Length - 1, k);
-                if (!nonFinite && Math.Abs(r) >= TinyResult)
+                if (!nonFinite && Math.Abs(r) >= tinyResult)
                 {
+                    if (up != 0) result[k] = r * down;                      // exact: at least 2^-970
                     // Terms that cancel leave their rounding as the answer: [2^60, 1, −2^60] ∗ [1, 200, 1] gave 256 for 200.
                     // r is finite, so every term is, and only the sum of their magnitudes over 1024 can have overflowed (past
                     // 2^1034), which is cancellation too. The magnitude is scaled down, not r up: 1024·|r| overflowed from
                     // 2^1014, and ∞ > ∞ is false, so such an element kept its plain sum.
                     // The hint too: without it an element under 2^-900 that cancels tried the subnormal sum first, which
                     // cannot settle a normal one ([1, −1] over a sine of 2^-900 took 4 times as long as of 2^-890).
-                    if (magnitude[k] > Math.Abs(r)) result[k] = Exact(a, b, k, from, to, ref digits, ref subnormals, Math.Abs(r) >= MinNormal);
+                    if (magnitude[k] > Math.Abs(r)) result[k] = Exact(a, b, k, from, to, ref digits, ref subnormals, Math.Abs(r) >= normalUp);
                     continue;
                 }
                 if (!checkedPeaks)
@@ -113,7 +161,7 @@ namespace ToolBelt.Signal
                 }
                 if (!anyProduct) continue;                                  // every product is 0 or non-finite
                 if (nonFinite && HasNonFinite(a, b, k, from, to)) continue;
-                result[k] = Exact(a, b, k, from, to, ref digits, ref subnormals, Math.Abs(r) >= MinNormal);
+                result[k] = Exact(a, b, k, from, to, ref digits, ref subnormals, Math.Abs(r) >= normalUp, !(magnitude[k] < magnitudeFloor));
             }
             return result;
         }
@@ -203,6 +251,55 @@ namespace ToolBelt.Signal
         {
             long whole = (long)Math.Round(u);
             return whole < u - 0.5 ? whole + 1 : whole;
+        }
+
+        // x·2^up for 64 ≤ up ≤ 600, exactly (no entry overflows: the caller leaves room), a subnormal from its mantissa.
+        private static double[] Scaled(double[] x, int up)
+        {
+            var r = new double[x.Length];
+            double scale = PowerOfTwo(up), unit = PowerOfTwo(up - 1074);
+            for (int i = 0; i < x.Length; i++)
+            {
+                double v = x[i];
+                if (Math.Abs(v) >= MinNormal || v == 0) r[i] = v * scale;
+                else
+                {
+                    long bits = BitConverter.DoubleToInt64Bits(v), mantissa = bits & 0xFFFFFFFFFFFFFL;
+                    r[i] = (bits < 0 ? -mantissa : mantissa) * unit;
+                }
+            }
+            return r;
+        }
+
+        // x·2^-down for 0 ≤ down ≤ 1022, exact: the caller keeps every nonzero entry normal.
+        private static double[] Halved(double[] x, int down)
+        {
+            var r = new double[x.Length];
+            double scale = PowerOfTwo(-down);
+            for (int i = 0; i < x.Length; i++) r[i] = x[i] * scale;
+            return r;
+        }
+
+        // The smallest |x[i]| other than 0 (x holds one).
+        private static double SmallestNonzero(double[] x)
+        {
+            double m = double.MaxValue;
+            foreach (double v in x) if (v != 0 && Math.Abs(v) < m) m = Math.Abs(v);
+            return m;
+        }
+
+        // 2^e for −1022 ≤ e ≤ 1023, from its bits.
+        private static double PowerOfTwo(int e) => BitConverter.Int64BitsToDouble((long)(e + 1023) << 52);
+
+        // floor(log2 |x|) for a finite x ≠ 0, −1023 for a subnormal (|x| < 2^(e + 1) either way).
+        private static int Exponent(double x) => (int)((BitConverter.DoubleToInt64Bits(x) >> 52) & 0x7FF) - 1023;
+
+        // The number of bits in n ≥ 1 (n < 2^BitLength(n)).
+        private static int BitLength(int n)
+        {
+            int bits = 0;
+            while (n > 0) { bits++; n >>= 1; }
+            return bits;
         }
 
         private static bool HasSubnormal(double[] x)

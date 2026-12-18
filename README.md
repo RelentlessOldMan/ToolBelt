@@ -899,6 +899,7 @@ tests/
       SignalReview373Tests.cs (round 373: Window.CoherentGain's exact sum, Spectrum.Amplitude at 2^-1022, PhaseUnwrap.Wrap at whole turns, Goertzel on subnormal signals)
       SignalReview374Tests.cs (round 374: Spectrum.Amplitude's double-double route; subnormal records in Resample, PulseMeasurements, CycleMeasurements, Rms, Fft, Goertzel and EquivalentNoiseBandwidth; .NET Framework's Math.Round on 0.5000000000000001)
       SignalReview375Tests.cs (round 375: Resample.Linear and ToRate rounded once, exact ties to even, against BigInteger references)
+      SignalReview376Tests.cs (round 376: Convolve, EquivalentNoiseBandwidth and pulse levels on subnormal records, timed and against exact references)
     Objects/
       ActivatorUtilsTests.cs
       AttributeCacheTests.cs

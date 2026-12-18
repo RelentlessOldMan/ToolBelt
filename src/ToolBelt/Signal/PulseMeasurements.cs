@@ -30,13 +30,21 @@ namespace ToolBelt.Signal
 
         // A subnormal record lost bits in every halved difference and level (a rise time of 1 for 1.4667, a pulse width of
         // 3.5 for 3.25), so one whose peak is below 2^-1000 is measured scaled up by 2^600, which is exact. Times and
-        // fractions don't depend on scale.
+        // fractions don't depend on scale. So is one holding a sample under 2^-938 (not 0), with room under 2^1023 (peak
+        // below 2^423): each subnormal operand was an assist, and a record with a subnormal tail took 14 times as long as
+        // with the tail 2^80 up (round 375), its tail levels rounded besides. A mean's step (v − mean)/count, at least an ulp
+        // of 2^-938 over 2^31 where every sample is larger, could be subnormal only below that.
         private static double[] Scaled(double[] samples)
         {
             if (samples is null) throw new ArgumentNullException(nameof(samples));
             double peak = 0;
-            foreach (double v in samples) peak = Math.Max(peak, Math.Abs(v));
-            if (!(peak < Tiny) || peak == 0) return samples;                // NaN and ∞ are refused by Levels
+            bool small = false;
+            foreach (double v in samples)
+            {
+                peak = Math.Max(peak, Math.Abs(v));
+                small |= Math.Abs(v) < 4.303918780958246E-283 && v != 0;   // 2^-938
+            }
+            if (peak == 0 || !(peak < Tiny || small && peak < 2.1661481985318866E+127)) return samples;   // 2^423; NaN and ∞ are refused by Levels
             var up = new double[samples.Length];
             for (int i = 0; i < up.Length; i++) up[i] = ScaleUp(samples[i]);
             return up;
@@ -71,9 +79,14 @@ namespace ToolBelt.Signal
             if (!(halfRange > 0)) return (lo, hi);   // a denormal range halves to 0: the bin index was NaN and indexed out of range
             var counts = new int[Bins];
             var means = new double[Bins];
+            // A sample under 2^-60 of the range above lo is in bin 0 (its fraction times 100 is under 1): the fraction and
+            // its product could be subnormal, each an assist, and a record whose tail lay 2^-1022 of its range from lo took 5
+            // times as long as one 2^80 further (round 376).
+            double first = halfRange * 8.6736173798840355E-19;              // 2^-60
             foreach (double v in samples)
             {
-                int b = (int)Math.Min(Bins - 1, Math.Floor((v / 2 - lo / 2) / halfRange * Bins));
+                double d = v / 2 - lo / 2;
+                int b = d < first ? 0 : (int)Math.Min(Bins - 1, Math.Floor(d / halfRange * Bins));
                 counts[b]++;
                 means[b] += (v - means[b]) / counts[b];
             }

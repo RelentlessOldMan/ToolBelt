@@ -353,7 +353,8 @@ namespace ToolBelt.Signal
             double s = 0, c = 0, magnitude = 0;
             foreach (var v in window)
             {
-                double x = scale == Up ? ScaleUp(v) : v * scale, t = s + x;   // a subnormal from its mantissa (round 374)
+                // A subnormal from its mantissa (round 374); at scale 1 taken as it is: times 1 was an assist (round 376).
+                double x = scale == 1 ? v : scale == Up ? ScaleUp(v) : v * scale, t = s + x;
                 if (double.IsInfinity(t)) return double.NaN;
                 c += Math.Abs(s) >= Math.Abs(x) ? (s - t) + x : (x - t) + s;
                 s = t;
@@ -365,10 +366,15 @@ namespace ToolBelt.Signal
 
         private static double SumOfSquares(double[] window, double scale)
         {
-            double s = 0, c = 0;
+            double s = 0, c = 0, skip = 1.4916681462400413E-154 / scale;    // 2^-511, unscaled
             foreach (var v in window)
             {
-                double u = scale == Up ? ScaleUp(v) : v * scale, x = u * u, t = s + x;
+                // A square under 2^-1022 (scaled) is skipped: the caller's scale leaves the largest square at least 2^-400, so n
+                // of them move the sum by under 2^-591 of it, and each was an assist (a subnormal, or a normal entry whose
+                // square underflowed): a window with a subnormal tail took 12 times as long as with the tail 2^80 up (round
+                // 375), one with a tail near 2^-530 7 times (round 376).
+                if (Math.Abs(v) < skip) continue;
+                double u = scale == 1 ? v : scale == Up ? ScaleUp(v) : v * scale, x = u * u, t = s + x;
                 c += s >= x ? (s - t) + x : (x - t) + s;
                 s = t;
             }
@@ -391,7 +397,8 @@ namespace ToolBelt.Signal
             if (max == 0) throw new ArgumentException("The window is all zeros.", nameof(window));
             // Up, a subnormal entry is taken from its mantissa: times 2^600 each was a microcode assist, and a window times
             // 2^-1040 took 16 times as long as at 1 (round 374).
-            double scale = max > 3.1217485503159922e144 ? Math.Pow(2, -600) : max < 3.2033329522929615e-145 ? Math.Pow(2, 600) : 1;   // 2^±480
+            // Up from under 2^-200 (not 2^-480), so the largest square is at least 2^-400 at every scale (SumOfSquares).
+            double scale = max > 3.1217485503159922e144 ? Math.Pow(2, -600) : max < 6.2230152778611417E-61 ? Math.Pow(2, 600) : 1;   // 2^480, 2^-200
             double sum = Sum(window, scale), sumSq = SumOfSquares(window, scale), m;
             int e;
             // A cancelling window's sum can be tiny, and its square underflowed: [2^-30, −2^-30, 2^-540] gave ∞ for 6.7e307.
