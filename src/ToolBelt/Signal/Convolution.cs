@@ -192,8 +192,17 @@ namespace ToolBelt.Signal
         private static double ScaleDown(double x)
         {
             if (!(Math.Abs(x) < 1.7210290925524478E-127) || x == 0) return x * Down;   // 1.86·2^-422, under 2^-421
-            long units = (long)Math.Round(Math.Abs(x) / UpEpsilon);         // the quotient exact, under 2^53
+            long units = RoundUnits(Math.Abs(x) / UpEpsilon);               // the quotient exact, under 2^53
             return BitConverter.Int64BitsToDouble(x < 0 ? units | long.MinValue : units);
+        }
+
+        // u (0 ≤ u < 2^53) to the nearest whole number, half to even. Math.Round alone isn't: on .NET Framework it is
+        // floor(u + 0.5) less 1 on an odd tie, and 0.5000000000000001 + 0.5 rounds to 1, so it gave 0 (round 374). The
+        // nearest is never under u − 0.5 (exact from 0.5 to 2^52), so a result under it is that miss.
+        private static long RoundUnits(double u)
+        {
+            long whole = (long)Math.Round(u);
+            return whole < u - 0.5 ? whole + 1 : whole;
         }
 
         private static bool HasSubnormal(double[] x)

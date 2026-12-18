@@ -353,7 +353,7 @@ namespace ToolBelt.Signal
             double s = 0, c = 0, magnitude = 0;
             foreach (var v in window)
             {
-                double x = v * scale, t = s + x;
+                double x = scale == Up ? ScaleUp(v) : v * scale, t = s + x;   // a subnormal from its mantissa (round 374)
                 if (double.IsInfinity(t)) return double.NaN;
                 c += Math.Abs(s) >= Math.Abs(x) ? (s - t) + x : (x - t) + s;
                 s = t;
@@ -368,7 +368,7 @@ namespace ToolBelt.Signal
             double s = 0, c = 0;
             foreach (var v in window)
             {
-                double u = v * scale, x = u * u, t = s + x;
+                double u = scale == Up ? ScaleUp(v) : v * scale, x = u * u, t = s + x;
                 c += s >= x ? (s - t) + x : (x - t) + s;
                 s = t;
             }
@@ -389,6 +389,8 @@ namespace ToolBelt.Signal
             double max = 0;
             foreach (var v in window) max = Math.Max(max, Math.Abs(v));
             if (max == 0) throw new ArgumentException("The window is all zeros.", nameof(window));
+            // Up, a subnormal entry is taken from its mantissa: times 2^600 each was a microcode assist, and a window times
+            // 2^-1040 took 16 times as long as at 1 (round 374).
             double scale = max > 3.1217485503159922e144 ? Math.Pow(2, -600) : max < 3.2033329522929615e-145 ? Math.Pow(2, 600) : 1;   // 2^±480
             double sum = Sum(window, scale), sumSq = SumOfSquares(window, scale), m;
             int e;

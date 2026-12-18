@@ -119,10 +119,19 @@ namespace ToolBelt.Signal
                 for (int k = 0; k < n; k++) max = Math.Max(max, Math.Max(Math.Abs(data[k].Real), Math.Abs(data[k].Imaginary)));
                 double down = max > 0 && max < 3.054936363499605e-151 ? Math.Pow(2, 600)                // 2^-500
                     : max >= 1.3407807929942597e154 && !double.IsInfinity(max) ? Math.Pow(2, -512) : 1;  // 2^512
-                if (down != 1) for (int k = 0; k < n; k++) data[k] = Scale(data[k], down);
+                // A subnormal times 2^600, and a result rounded to a subnormal by the scale-back, were microcode assists: a
+                // record near 2^-1040 took 4 times as long as one near 1e-300 (round 374). Both are done from the bits.
+                bool tiny = down > 1;
+                if (tiny) for (int k = 0; k < n; k++) data[k] = new Complex(Up(data[k].Real, UpUnit, down, 1), Up(data[k].Imaginary, UpUnit, down, 1));
+                else if (down != 1) for (int k = 0; k < n; k++) data[k] = Scale(data[k], down);
                 Radix2(data, inverse);
                 double back = 1 / down * post;                                          // exact: powers of two
-                if (back != 1) for (int k = 0; k < n; k++) data[k] = Scale(data[k], back);
+                if (tiny)
+                {
+                    double toUnits = post * 4.877732109868738E+142;                          // back·2^1074: post·2^474
+                    for (int k = 0; k < n; k++) data[k] = new Complex(Down(data[k].Real, toUnits, back, 1), Down(data[k].Imaginary, toUnits, back, 1));
+                }
+                else if (back != 1) for (int k = 0; k < n; k++) data[k] = Scale(data[k], back);
                 if (at != null) AddNonFinite(data, at, odd!, inverse ? 1 : -1, post);
                 return;
             }
@@ -219,8 +228,12 @@ namespace ToolBelt.Signal
             double downHalf = Math.Pow(2, -(exponent / 2)), downRest = Math.Pow(2, -(exponent - exponent / 2));
             double upHalf = Math.Pow(2, exponent / 2), upRest = Math.Pow(2, exponent - exponent / 2);
 
+            // A tiny record is scaled up, and its results back down, from the bits (subnormals were microcode assists, round 374).
+            double unit = exponent < 0 ? Math.Pow(2, -1074 - exponent) : 0, toUnits = exponent < 0 ? Math.Pow(2, 1074 + exponent) : 0;
             var a = new Complex[m];
-            for (int k = 0; k < n; k++) a[k] = Scale(Scale(data[k], downHalf), downRest) * chirp[k];
+            for (int k = 0; k < n; k++)
+                a[k] = (exponent < 0 ? new Complex(Up(data[k].Real, unit, downHalf, downRest), Up(data[k].Imaginary, unit, downHalf, downRest))
+                    : Scale(Scale(data[k], downHalf), downRest)) * chirp[k];
 
             var b = new Complex[m];
             b[0] = Complex.Conjugate(chirp[0]);
@@ -243,7 +256,8 @@ namespace ToolBelt.Signal
             {
                 var v = Scale(a[k], scale) * chirp[k];
                 if (post != 1) v = Scale(v, post);
-                data[k] = new Complex(Back(v.Real, upHalf, upRest), Back(v.Imaginary, upHalf, upRest));
+                data[k] = exponent < 0 ? new Complex(Down(v.Real, toUnits, upHalf, upRest), Down(v.Imaginary, toUnits, upHalf, upRest))
+                    : new Complex(Back(v.Real, upHalf, upRest), Back(v.Imaginary, upHalf, upRest));
             }
             if (at != null) AddNonFinite(data, at, odd!, dir, post);
         }
@@ -284,6 +298,37 @@ namespace ToolBelt.Signal
         // The scaled part times 2^e. A bin whose value is the largest double came back a rounding error over it, and the
         // scale-back overflowed: Forward([Max, 0, 0]) gave ∞ in bins 1 and 2. Within 2^-40 of it, the part is taken as the
         // largest double; one truly past it is still ∞.
+        private const double UpUnit = 2.0501330894674953E-143;                        // 2^-474: 2^-1074 times 2^600
+
+        // x·s1·s2 (powers of two whose product is 2^-1074 / unit, so the result is exact): a subnormal x as its integer
+        // mantissa times unit, without the assist of a subnormal operand.
+        private static double Up(double x, double unit, double s1, double s2)
+        {
+            if (x == 0 || !(Math.Abs(x) < 2.2250738585072014E-308)) return x * s1 * s2;   // 2^-1022
+            long bits = BitConverter.DoubleToInt64Bits(x), mantissa = bits & 0xFFFFFFFFFFFFFL;
+            return (bits < 0 ? -mantissa : mantissa) * unit;
+        }
+
+        // v·s1·s2 (powers of two, the first product exact, toUnits = s1·s2·2^1074) rounded once, half to even: a result under
+        // 2^-1021 is built from its bits (|v|·toUnits is exact, and bits under 2^53 count units of 2^-1074 straight through
+        // 2^-1022), without the assist of rounding to a subnormal.
+        private static double Down(double v, double toUnits, double s1, double s2)
+        {
+            double u = Math.Abs(v) * toUnits;
+            if (!(u < 9007199254740992.0)) return v * s1 * s2;                   // 2^53; NaN and ∞ too
+            long units = RoundUnits(u);
+            return BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(v) < 0 ? units | long.MinValue : units);   // −0 kept
+        }
+
+        // u (0 ≤ u < 2^53) to the nearest whole number, half to even. Math.Round alone isn't: on .NET Framework it is
+        // floor(u + 0.5) less 1 on an odd tie, and 0.5000000000000001 + 0.5 rounds to 1, so it gave 0 (round 374). The
+        // nearest is never under u − 0.5 (exact from 0.5 to 2^52), so a result under it is that miss.
+        private static long RoundUnits(double u)
+        {
+            long whole = (long)Math.Round(u);
+            return whole < u - 0.5 ? whole + 1 : whole;
+        }
+
         private static double Back(double s, double upHalf, double upRest)
         {
             double r = s * upHalf * upRest;

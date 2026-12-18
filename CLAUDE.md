@@ -65,6 +65,8 @@ table, round log). Unreleased bugs are tracked in [BUGLIST.md](BUGLIST.md).
   `Thread.Sleep` in library code, no sync-over-async. A wait the caller asked for waits on a cancellation token's
   handle. The one allowed `Thread.Sleep` is a short bounded retry inside a synchronous Win32 wrapper that takes no
   token (ClipboardUtils' open retry, SingleInstanceApp's connect retry), with a comment saying so.
+- Plain `Math.Round(double)` is wrong on .NET Framework for one input: 0.5000000000000001 gives 0 (it computes
+  floor(x + 0.5)). Where that value can arise, round with a private half-to-even helper (Fft's `RoundUnits`).
 - Differential tests are house style: grade against a naive or independent reference over randomized trials, not
   hand-computed literals. Edge cases go in a `*HardeningTests` or `*Review<N>Tests` file next to the type's tests.
 - Update the README (Layout, and the discovery tables when a capability is new) whenever the public API changes.

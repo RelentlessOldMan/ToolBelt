@@ -303,8 +303,13 @@ namespace ToolBelt.Signal
             TwoProduct(q, divisor, out p, out pe);
             double ql = (((y - p) - pe) + yl) / divisor;                    // units ≈ q + ql; y − p exact
             double g = Math.Round(q), d = (q - g) + ql;                     // q − g exact
+            // ql can pass 1 (a² + b² rounded in sh), so d's own nearest whole number moves g: one step left the reviewer's
+            // 4503599627370230.498 units at …231 (round 374). d − k is exact, both under 4.
+            double k = Math.Round(d);
+            g += k;
+            d -= k;
             if (Math.Abs(Math.Abs(d) - 0.5) > q * 8.0779356694631609E-28) // 2^-90
-                return Subnormal(d > 0.5 ? g + 1 : d < -0.5 ? g - 1 : g);
+                return Subnormal(g);
             double twice = 2 * divisor;
             while (true)
             {

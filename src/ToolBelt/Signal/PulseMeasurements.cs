@@ -38,8 +38,17 @@ namespace ToolBelt.Signal
             foreach (double v in samples) peak = Math.Max(peak, Math.Abs(v));
             if (!(peak < Tiny) || peak == 0) return samples;                // NaN and ∞ are refused by Levels
             var up = new double[samples.Length];
-            for (int i = 0; i < up.Length; i++) up[i] = samples[i] * Up;
+            for (int i = 0; i < up.Length; i++) up[i] = ScaleUp(samples[i]);
             return up;
+        }
+
+        // x·2^600, exactly: a subnormal x from its integer mantissa, as multiplying one cost a microcode assist (a record near
+        // 2^-1040 took 5 times as long as one near 1e-300, round 374).
+        private static double ScaleUp(double x)
+        {
+            if (!(Math.Abs(x) < 2.2250738585072014E-308) || x == 0) return x * Up;   // 2^-1022
+            long bits = BitConverter.DoubleToInt64Bits(x), mantissa = bits & 0xFFFFFFFFFFFFFL;
+            return (bits < 0 ? -mantissa : mantissa) * 2.0501330894674953E-143;        // 2^-474: 2^-1074 times 2^600
         }
 
         private static (double Low, double High) Levels(double[] samples)

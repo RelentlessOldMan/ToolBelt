@@ -897,6 +897,7 @@ tests/
       SignalReview371Tests.cs (round 371: TimeDelayEstimate's peak on ulp noise, FromDb below 10^-307; Quantizer, Convolution, Spectrum.Power and Decimate on tiny values)
       SignalReview372Tests.cs (round 372: Window.CoherentGain, Spectrum.Amplitude, Hilbert's frequencies and ZeroCrossing on tiny or integer values)
       SignalReview373Tests.cs (round 373: Window.CoherentGain's exact sum, Spectrum.Amplitude at 2^-1022, PhaseUnwrap.Wrap at whole turns, Goertzel on subnormal signals)
+      SignalReview374Tests.cs (round 374: Spectrum.Amplitude's double-double route; subnormal records in Resample, PulseMeasurements, CycleMeasurements, Rms, Fft, Goertzel and EquivalentNoiseBandwidth; .NET Framework's Math.Round on 0.5000000000000001)
     Objects/
       ActivatorUtilsTests.cs
       AttributeCacheTests.cs

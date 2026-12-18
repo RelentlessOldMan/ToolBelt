@@ -45,13 +45,18 @@ namespace ToolBelt.Signal
             double downHalf = Math.Pow(2, -(exponent / 2)), downRest = Math.Pow(2, -(exponent - exponent / 2));
             // Scaled up, a subnormal sample is its mantissa times 2^(-1074 - exponent), the same value: times the powers of
             // two each was a microcode assist, and a subnormal signal took 4.7 times as long as one near 1e-300 (round 373).
+            // A peak in range leaves every sample as it is: times 1·1, a subnormal sample was still two assists, and 0.5·sin with
+            // a subnormal tail took 6.4 times as long as with a tail of zeros; scaled down from a loud peak it was 7 times, and
+            // rounded twice (round 374). A sample whose scaled value is subnormal is now built from its bits, rounded once.
             double unit = exponent < 0 ? Math.Pow(2, -1074 - exponent) : 0;
+            double cut = exponent > 0 ? Math.Pow(2, exponent - 1022) : 2.2250738585072014E-308;   // 2^-1022
 
             double s0, s1 = 0, s2 = 0;
             for (int n = 0; n < samples.Count; n++)
             {
                 double x = samples[n];
-                x = unit != 0 && Math.Abs(x) < 2.2250738585072014E-308 ? Mantissa(x) * unit : x * downHalf * downRest;   // 2^-1022
+                if (exponent != 0)
+                    x = Math.Abs(x) >= cut ? x * downHalf * downRest : exponent < 0 ? Mantissa(x) * unit : ScaleDown(x, exponent);
                 s0 = x + coeff * s1 - s2;
                 s2 = s1;
                 s1 = s0;
@@ -77,6 +82,23 @@ namespace ToolBelt.Signal
         {
             long bits = BitConverter.DoubleToInt64Bits(x), mantissa = bits & 0xFFFFFFFFFFFFFL;
             return bits < 0 ? -mantissa : mantissa;
+        }
+
+        // x·2^-e (e > 0, |x| under 2^(e − 1022), so the result is subnormal) rounded once, half to even, from x's bits.
+        private static double ScaleDown(double x, int e)
+        {
+            long bits = BitConverter.DoubleToInt64Bits(x), m = bits & 0xFFFFFFFFFFFFFL;
+            int biased = (int)((bits >> 52) & 0x7FF);
+            if (biased == 0) biased = 1; else m |= 1L << 52;                // |x| = m·2^(biased − 1075)
+            int shift = e + 1 - biased;                                     // at least 1; units of 2^-1074: m / 2^shift
+            long units = 0;
+            if (shift < 62)
+            {
+                long half = 1L << (shift - 1), rest = m & ((half << 1) - 1);
+                units = m >> shift;
+                if (rest > half || (rest == half && (units & 1) != 0)) units++;
+            }
+            return BitConverter.Int64BitsToDouble(bits < 0 ? units | long.MinValue : units);
         }
 
         // √(a² + b²) without squaring the larger: four samples of 1e200 gave a magnitude of ∞, four of 1e-170 one of 0.

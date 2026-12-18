@@ -151,11 +151,13 @@ namespace ToolBelt.Signal
         // The difference form returns a constant signal exactly (a·(1 − t) + b·t rippled by an ulp); the weighted form is
         // the fallback where b − a overflows. Equal ends are returned as they are (two +∞ samples gave ∞ − ∞ = NaN between
         // them). Subnormal ends rounded d·t and then the sum (Linear([ε, 2ε], 3) had ε for 1.5ε, so 2ε): they are
-        // interpolated scaled up by 2^600 (exact) and scaled back, one rounding.
+        // interpolated scaled up by 2^600 (exact) and scaled back, one rounding. Both scalings go through ScaleUp and
+        // ScaleDown: multiplying subnormals cost microcode assists, and a signal near 2^-1040 took 10 times as long as one
+        // near 1e-300 (round 374).
         private static double Lerp(double a, double b, double t)
         {
             if (a == b) return a;
-            if (Math.Abs(a) < Small && Math.Abs(b) < Small) return Lerp(a * Up, b * Up, t) * Down;
+            if (Math.Abs(a) < Small && Math.Abs(b) < Small) return ScaleDown(Lerp(ScaleUp(a), ScaleUp(b), t));
             double d = b - a;
             return double.IsInfinity(d) ? a * (1 - t) + b * t : a + d * t;
         }
@@ -298,13 +300,22 @@ namespace ToolBelt.Signal
             return (bits < 0 ? -mantissa : mantissa) * UpEpsilon;
         }
 
-        // x·2^-600, exactly, for x a multiple of 2^-474: a subnormal result is built from its bits, as the multiplication
-        // cost an assist.
+        // x·2^-600 rounded once (half to even; exact for x a multiple of 2^-474): a subnormal result is built from its bits,
+        // as the multiplication cost an assist. Bits under 2^53 count units of 2^-1074 straight through 2^-1022.
         private static double ScaleDown(double x)
         {
             if (!(Math.Abs(x) < 1.7210290925524478E-127) || x == 0) return x * Down;   // 1.86·2^-422, under 2^-421
-            long units = (long)(Math.Abs(x) / UpEpsilon);                   // exact, under 2^52
+            long units = RoundUnits(Math.Abs(x) / UpEpsilon);              // the quotient exact, under 2^53
             return BitConverter.Int64BitsToDouble(x < 0 ? units | long.MinValue : units);
+        }
+
+        // u (0 ≤ u < 2^53) to the nearest whole number, half to even. Math.Round alone isn't: on .NET Framework it is
+        // floor(u + 0.5) less 1 on an odd tie, and 0.5000000000000001 + 0.5 rounds to 1, so it gave 0 (round 374). The
+        // nearest is never under u − 0.5 (exact from 0.5 to 2^52), so a result under it is that miss.
+        private static long RoundUnits(double u)
+        {
+            long whole = (long)Math.Round(u);
+            return whole < u - 0.5 ? whole + 1 : whole;
         }
 
         private static readonly double UpEpsilon = Math.Pow(2, -474);     // 2^-1074 times 2^600

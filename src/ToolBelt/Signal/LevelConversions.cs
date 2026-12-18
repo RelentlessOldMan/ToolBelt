@@ -110,9 +110,30 @@ namespace ToolBelt.Signal
                 if (a > scale) scale = a;
             }
             if (scale == 0 || double.IsInfinity(scale)) return scale;
-            double sum = 0;
-            for (int i = 0; i < samples.Count; i++) { double r = samples[i] / scale; sum += r * r; }
+            // Each subnormal sample over the peak was a microcode assist: a subnormal signal took 5 times as long as one near
+            // 1e-300, and 0.5·sin with a subnormal tail 4.6 times as long as with zeros (round 374). Over a peak of at least
+            // 2^-484 such a sample is at most 2^-538 and its square 0, so it is skipped; under it, both are taken 2^600 up
+            // from their mantissas first, which leaves every quotient as it was.
+            double sum = 0, up = scale < 2.002083095183101E-146 ? ScaleUp(scale) : 0;   // 2^-484
+            for (int i = 0; i < samples.Count; i++)
+            {
+                double x = samples[i], r;
+                if (x != 0 && Math.Abs(x) < 2.2250738585072014E-308)          // 2^-1022
+                {
+                    if (up == 0) continue;
+                    r = ScaleUp(x) / up;
+                }
+                else r = x / scale;
+                sum += r * r;
+            }
             return scale * Math.Sqrt(sum / samples.Count);
+        }
+
+        // |x|·2^600, exactly: a subnormal x from its integer mantissa (the sign is dropped: only squares are taken).
+        private static double ScaleUp(double x)
+        {
+            if (!(Math.Abs(x) < 2.2250738585072014E-308) || x == 0) return Math.Abs(x) * 4.149515568880993E+180;   // 2^600
+            return (BitConverter.DoubleToInt64Bits(x) & 0xFFFFFFFFFFFFFL) * 2.0501330894674953E-143;   // 2^-474: 2^-1074 times 2^600
         }
 
         /// <summary>
