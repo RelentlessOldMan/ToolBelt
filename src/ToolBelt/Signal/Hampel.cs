@@ -19,6 +19,11 @@ namespace ToolBelt.Signal
         /// window spanning ±<paramref name="halfWindow"/> samples around it. NaN samples (dropouts) are left out of the
         /// window statistics and replaced by the median too; a window with no other values leaves them NaN.
         /// </summary>
+        /// <remarks>
+        /// The median of an even count is the mean of the middle two rounded to a double, and the deviations and their MAD
+        /// are taken from it, so a sample whose verdict hangs on the last bit follows that rounding: [1, 1 + 3·2^-52] at
+        /// <paramref name="nSigmas"/> 0.5 replaces only the first (by the exact midpoint both lie 1.5·2^-52 from it).
+        /// </remarks>
         public static double[] Filter(double[] samples, int halfWindow, double nSigmas = 3.0)
             => Run(samples, halfWindow, nSigmas, out _);
 
@@ -74,17 +79,18 @@ namespace ToolBelt.Signal
                     // decision for a sample that stays finite all hold; otherwise the window is worked at scale 1, where the
                     // median, the MAD or the sample (at least 2^424, far past any threshold tiny values could move) is too large
                     // for tiny values to matter.
-                    window.Scale = 1;
+                    window.Scaled = false;
                     double largest = Largest(window, count);
                     double up = largest > 0 && (largest < Tiny || SmallestNonzero(window, count) < Near) ? Up : 1;
-                    window.Scale = up;
+                    window.Scaled = up != 1;
 
                     double median = Median(window, count);
                     double mad = Mad(window, count, median);
                     if (up != 1 && !(Math.Abs(median) <= Limit && mad <= Limit
-                        && (!double.IsInfinity(samples[i] * up) || double.IsInfinity(samples[i]))))
+                        && (!double.IsInfinity(ScaleUp(samples[i])) || double.IsInfinity(samples[i]))))
                     {
-                        window.Scale = up = 1;
+                        window.Scaled = false;
+                        up = 1;
                         median = Median(window, count);
                         mad = Mad(window, count, median);
                     }
@@ -92,7 +98,7 @@ namespace ToolBelt.Signal
                     // it — so any point that differs from the median is (correctly) flagged as an outlier.
                     // A NaN whose median is NaN too (a window of −∞ and +∞) is left as it is, and not counted: CountOutliers
                     // reported a replacement that changed nothing.
-                    if (double.IsNaN(samples[i]) ? !double.IsNaN(median) : Outlier(samples[i] * up, median, mad, nSigmas))
+                    if (double.IsNaN(samples[i]) ? !double.IsNaN(median) : Outlier(up == 1 ? samples[i] : ScaleUp(samples[i]), median, mad, nSigmas))
                     {
                         result[i] = up == 1 ? median : median / up;
                         replaced++;
@@ -102,7 +108,8 @@ namespace ToolBelt.Signal
             return result;
         }
 
-        // Within 53 bits of the subnormal range: below it the median of two values or a deviation can round.
+        // Within 53 bits of the subnormal range: below it the median of two values or a deviation can round on the subnormal
+        // grid, losing bits (even to 0) that it keeps at scale 2^600 (elsewhere it rounds only to its own 53 bits).
         private const double Near = 2.004168360008973e-292;   // 2^-969
 
         // The smallest nonzero |value| in the window (∞ if none): the values nearest 0 sit either side of it.
@@ -117,6 +124,17 @@ namespace ToolBelt.Signal
         }
 
         private const double Up = 4.149515568880993e180;                   // 2^600
+
+        // x·2^600, exactly as the product rounds (∞ past double.MaxValue). A subnormal times 2^600 was a microcode assist on
+        // every read of a tiny window, 2 times as long as the same record 2^80 up (round 378): it is built from its mantissa,
+        // an integer times 2^-474.
+        private static double ScaleUp(double x)
+        {
+            if (!(Math.Abs(x) < 2.2250738585072014E-308)) return x * Up;                // 2^-1022
+            long bits = BitConverter.DoubleToInt64Bits(x);
+            double mantissa = bits & 0xFFFFFFFFFFFFFL;
+            return (bits < 0 ? -mantissa : mantissa) * 2.0501330894674953E-143;       // 2^-474
+        }
         private const double Limit = 2.247116418577895e307;                // 2^1021
 
         private static double Median(RankWindow sorted, int count)
@@ -220,6 +238,7 @@ namespace ToolBelt.Signal
         {
             private readonly double[] _samples;
             private readonly long[] _keys;
+            private readonly double[] _value, _valueUp;
             private readonly int[] _order, _rank, _tree;
             private int _start, _size, _top;
 
@@ -230,12 +249,15 @@ namespace ToolBelt.Signal
                 _order = new int[span];
                 _rank = new int[span];
                 _tree = new int[span + 1];
+                _value = new double[span];
+                _valueUp = new double[span];
             }
 
             public int Count { get; private set; }
 
-            // What every value read from the window is multiplied by.
-            public double Scale { get; set; } = 1;
+            // Whether values are read 2^600 up. Each is kept both ways, by rank: a multiply on every read made a subnormal one
+            // an assist each time, even times 1.
+            public bool Scaled { get; set; }
 
             // Ranks samples[start..end) and empties the window.
             public void Load(int start, int end)
@@ -251,7 +273,13 @@ namespace ToolBelt.Signal
                     _order[m++] = i - start;
                 }
                 Array.Sort(_keys, _order, 0, m);
-                for (int r = 0; r < m; r++) _rank[_order[r]] = r;
+                for (int r = 0; r < m; r++)
+                {
+                    _rank[_order[r]] = r;
+                    double x = _samples[start + _order[r]];
+                    _value[r] = x;
+                    _valueUp[r] = ScaleUp(x);
+                }
                 _size = m;
                 Array.Clear(_tree, 0, m + 1);
                 Count = 0;
@@ -279,7 +307,7 @@ namespace ToolBelt.Signal
                     int pos = 0;
                     for (int step = _top; step > 0; step >>= 1)
                         if (pos + step <= _size && _tree[pos + step] <= k) { pos += step; k -= _tree[pos]; }
-                    return _samples[_start + _order[pos]] * Scale;
+                    return Scaled ? _valueUp[pos] : _value[pos];
                 }
             }
         }

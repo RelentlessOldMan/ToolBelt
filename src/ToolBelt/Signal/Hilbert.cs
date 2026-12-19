@@ -37,11 +37,16 @@ namespace ToolBelt.Signal
             // most 1 by a power of two (exact) and scale the analytic signal back.
             // A subnormal signal is scaled up by 2^600 the same way: its spectrum lost bits ([3, 0, −3, 0, 5, 7, −2]·ε gave −2ε
             // for −1.475ε).
-            int exponent = max > 1 ? (int)Math.Ceiling(Math.Log(max, 2)) : max > 0 && max < 3.054936363499605e-151 ? -600 : 0;   // 2^-500
-            double down = Math.Pow(2, -exponent), upHalf = Math.Pow(2, exponent / 2), upRest = Math.Pow(2, exponent - exponent / 2);
+            // Only a peak from 2^960 needs scaling down: below it the spectrum (at most n ≤ 2^30 times the peak) and its double
+            // stay finite. Every record went to at most 1 until round 378, which halved a subnormal tail beside a peak of 1.1 (a
+            // microcode assist each: the envelope took 1.5 times as long as the tail 2^80 up). Subnormal samples and results are
+            // scaled from the bits.
+            int exponent = max >= 9.7453140114e288 ? (int)Math.Ceiling(Math.Log(max, 2))                       // 2^960
+                : max > 0 && max < 3.054936363499605e-151 ? -600 : 0;                                      // 2^-500
             int n = samples.Length;
             var scaled = new double[n];
-            for (int i = 0; i < n; i++) scaled[i] = samples[i] * down;
+            if (exponent == 0) Array.Copy(samples, scaled, n);
+            else for (int i = 0; i < n; i++) scaled[i] = Times(samples[i], -exponent);
             var spectrum = Fft.Forward(scaled);
 
             // Zero the negative frequencies and double the positive ones (leave DC and Nyquist alone).
@@ -57,8 +62,35 @@ namespace ToolBelt.Signal
             var analytic = Fft.Inverse(spectrum);
             // The real part is the input itself: taken from the transform, its rounding scaled back by 2^1024 overflowed
             // ([double.MaxValue, 0, 0] had a real part of ∞, and so an envelope of ∞).
-            for (int i = 0; i < n; i++) analytic[i] = new Complex(samples[i], analytic[i].Imaginary * upHalf * upRest);
+            for (int i = 0; i < n; i++) analytic[i] = new Complex(samples[i], exponent == 0 ? analytic[i].Imaginary : Times(analytic[i].Imaginary, exponent));
             return analytic;
+        }
+
+        // x·2^e (53 ≤ |e| ≤ 1024) rounded once, half to even. A subnormal operand or result is taken from the bits, without
+        // the microcode assist either is: x's integer mantissa times 2^(e − 1074), or a result under 2^-1022 counted in units
+        // of 2^-1074 (|x|·2^(e + 1074) is exact).
+        private static double Times(double x, int e)
+        {
+            double a = Math.Abs(x);
+            if (a == 0) return x;
+            if (a < 2.2250738585072014E-308)                                                                  // 2^-1022
+            {
+                long bits = BitConverter.DoubleToInt64Bits(x), mantissa = bits & 0xFFFFFFFFFFFFFL;
+                if (e < 0) return x < 0 ? -0.0 : 0.0;                                     // under 2^-1075: rounds to 0
+                return (bits < 0 ? -mantissa : mantissa) * PowerOfTwo(e - 1074);
+            }
+            if (e > 0 || a >= PowerOfTwo(-1022 - e)) return x * PowerOfTwo(e / 2) * PowerOfTwo(e - e / 2);   // exact unless ∞
+            long units = RoundUnits(a * PowerOfTwo(e + 1074));
+            return BitConverter.Int64BitsToDouble(x < 0 ? units | long.MinValue : units);
+        }
+
+        // u (0 ≤ u < 2^53) to the nearest whole number, half to even. Math.Round alone isn't on .NET Framework: it is
+        // floor(u + 0.5) less 1 on an odd tie, and 0.5000000000000001 + 0.5 rounds to 1, so it gave 0. The nearest is never
+        // under u − 0.5 (exact from 0.5 to 2^52), so a result under it is that miss.
+        private static long RoundUnits(double u)
+        {
+            long whole = (long)Math.Round(u);
+            return whole < u - 0.5 ? whole + 1 : whole;
         }
 
         /// <summary>The amplitude envelope: the magnitude of the <see cref="Analytic"/> signal.</summary>
@@ -81,7 +113,46 @@ namespace ToolBelt.Signal
             // Taken only for a larger part from 2^-962, so its 2^-60 is normal too (a subnormal operand is an assist itself).
             if (im >= 2.5653355008114852E-290 && re < im * 8.6736173798840355E-19) return im;   // 2^-962, 2^-60
             if (re >= 2.5653355008114852E-290 && im < re * 8.6736173798840355E-19) return re;
+            // A subnormal part was an operand of the ratio and the product, and a subnormal result their rounding, microcode
+            // assists: the envelope of a subnormal record took 1.8 times as long as the record 2^80 up, its magnitudes 13
+            // times (round 378). Such parts (both under 2^-962 here) go 2^600 up, exactly, through the same formula.
+            if (re != 0 && re < 2.2250738585072014E-308 || im != 0 && im < 2.2250738585072014E-308) return TinyMagnitude(re, im);
             return z.Magnitude;
+        }
+
+        // Complex.Magnitude's large·√(1 + (small/large)²) for parts under 2^-962, one subnormal, without an assist: the
+        // ratio and root are the same 2^600 up, and the product is rounded once onto the subnormal grid (units of 2^-1074,
+        // the product 2^474 up) with its rounding error from Dekker's split deciding a tie, so the result is the same bits.
+        private static double TinyMagnitude(double re, double im)
+        {
+            double a = Up600(re), b = Up600(im);
+            double large = Math.Max(a, b), small = Math.Min(a, b);
+            if (small == 0) return large * 2.4099198651028841E-181;                          // 2^-600, exact (the part itself)
+            double ratio = small / large, root = Math.Sqrt(1.0 + ratio * ratio), p = large * root;
+            if (p >= 9.232978617785736E-128) return p * 2.4099198651028841E-181;   // 2^-422: normal, exact
+            double lh = Split(large), rh = Split(root), ll = large - lh, rl = root - rh;
+            double e = ((lh * rh - p) + lh * rl + ll * rh) + ll * rl;                          // large·root − p, exactly
+            const double ToUnits = 4.877732109868738E+142;                                    // 2^474
+            double units = p * ToUnits, error = e * ToUnits;                                   // exact
+            long whole = RoundUnits(units);
+            double rest = units - whole;                                                       // exact
+            if (rest == 0.5 && error > 0) whole++;                                             // a tie that was not one
+            else if (rest == -0.5 && error < 0) whole--;
+            return BitConverter.Int64BitsToDouble(whole);
+        }
+
+        // x·2^600, exactly: a subnormal x as its integer mantissa times 2^-474.
+        private static double Up600(double x)
+        {
+            if (!(x < 2.2250738585072014E-308)) return x * 4.1495155688809929E+180;
+            return (BitConverter.DoubleToInt64Bits(x) & 0xFFFFFFFFFFFFFL) * 2.0501330894674953E-143;   // 2^-474
+        }
+
+        // The high 26 bits of x (Dekker: x = high + low, each half fits 26 or 27 bits, so their products are exact).
+        private static double Split(double x)
+        {
+            double t = 134217729.0 * x;                                                        // 2^27 + 1
+            return t - (t - x);
         }
 
         /// <summary>The instantaneous phase (radians, wrapped to (−π, π]) of the analytic signal.</summary>

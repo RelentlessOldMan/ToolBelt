@@ -30,6 +30,11 @@ namespace ToolBelt.Signal
         /// The vertex of the parabola through (−1, <paramref name="left"/>), (0, <paramref name="center"/>), (+1, <paramref name="right"/>):
         /// offset in [−½, ½] relative to the centre sample when the centre is the local maximum, and the peak height.
         /// </summary>
+        /// <remarks>
+        /// The offset is the vertex formula worked in doubles, not the exact vertex rounded once: with random neighbours of a
+        /// centre of 1 about one offset in seven is an ulp off. An offset that underflows can lose its last unit the same
+        /// way: (2^-1073, 1, 0) gives −0 where the exact vertex, just past −2^-1075, rounds to −2^-1074.
+        /// </remarks>
         public static (double Offset, double Peak) Parabolic(double left, double center, double right)
         {
             // Values near ±double.MaxValue overflowed 2·centre or left − right (the offset came out −0 or NaN): the same in
@@ -135,6 +140,10 @@ namespace ToolBelt.Signal
         // to the even one.
         private static double ProductQuotient(double x, double y, long n)
         {
+            // Settled in doubles when that is certain: every call took at least two BigInteger comparisons, 18 times as long
+            // as FrequencyGrid.BinFrequency, which had this fast path. Tried first: x·y/n of a subnormal rate was two microcode
+            // assists, 1.4 times as long as the rate 2^80 up (round 378).
+            if (x > 0 && y > 0 && TryNearest(x, y, n, out double near)) return near;
             double q = x * y / n;
             if (double.IsInfinity(q)) q = x * (y / n);
             if (double.IsNaN(q) || !(x > 0) || !(y > 0)) return q;
@@ -146,9 +155,6 @@ namespace ToolBelt.Signal
                 if (CompareMidpoint(hx, hy, n, double.MaxValue / 2, 8.98846567431158E+307) >= 0) return q;   // 2^1023; a tie goes to ∞, MaxValue is odd
                 q = double.MaxValue;
             }
-            // Settled in doubles when that is certain: every call took at least two BigInteger comparisons, 18 times as long
-            // as FrequencyGrid.BinFrequency, which had this fast path.
-            else if (TryNearest(x, y, n, out double near)) return near;
             for (int i = 0; i < 64; i++)
             {
                 double up = Next(q, 1);
@@ -177,8 +183,8 @@ namespace ToolBelt.Signal
             const double MinNormal = 2.2250738585072014E-308;
             if (!(x > 0 && y > 0 && n < (1L << 53))) return false;
             int ex = 0, ey = 0;
-            if (x < MinNormal) { x *= PowerOfTwo(600); ex = -600; }
-            if (y < MinNormal) { y *= PowerOfTwo(600); ey = -600; }
+            if (x < MinNormal) { x = Up600(x); ex = -600; }
+            if (y < MinNormal) { y = Up600(y); ey = -600; }
             int fx = Exponent(x), fy = Exponent(y);
             x *= PowerOfTwo(-fx);
             y *= PowerOfTwo(-fy);
@@ -187,6 +193,29 @@ namespace ToolBelt.Signal
             double m = n;
             TwoProduct(x, y, out double p, out double pe);
             double q = p / m;
+            int e = ex + ey, grid = -1074 - e;
+            // A subnormal result was always refused, so a subnormal sample rate went to the BigInteger comparisons on every
+            // call, 2.1 times as long (round 378). It is the integer k nearest x·y/n·2^1074: k·2^grid is tried against the
+            // scaled quotient the same way, with the gap 2^grid. k is kept only when x·y is within half a gap of n·k·2^grid, so
+            // within a factor 2 of it (k ≥ 1), where p − s is exact; outside, |p − s| is at least that half gap, so it cannot
+            // be taken for less. k = 0 (s = 0) leaves p itself. Until round 378 k had to be at least 2, so a frequency under
+            // 1.5·2^-1074 took the BigInteger path, 3.4 times as long.
+            if (grid >= -1022 && grid <= 971 && q < PowerOfTwo(grid + 52))
+            {
+                double g = PowerOfTwo(grid), k = Math.Floor(q * PowerOfTwo(-grid) + 0.5);   // q·2^-grid is under 2^52: exact
+                for (int i = 0; i < 2 && k >= 0; i++)
+                {
+                    TwoProduct(m, k * g, out double s, out double se);
+                    double residual = (p - s) + (pe - se);
+                    if (Math.Abs(residual) < 0.5 * m * g * (1 - 1.0 / (1L << 40)))
+                    {
+                        result = BitConverter.Int64BitsToDouble((long)k);           // k·2^-1074; 2^52 is the smallest normal
+                        return true;
+                    }
+                    k += residual > 0 ? 1 : -1;
+                }
+                return false;
+            }
             for (int i = 0; i < 4; i++)
             {
                 TwoProduct(m, q, out double s, out double se);
@@ -194,7 +223,7 @@ namespace ToolBelt.Signal
                 double gap = Math.Min(Next(q, 1) - q, q - Next(q, -1));
                 if (Math.Abs(residual) < 0.5 * m * gap * (1 - 1.0 / (1L << 40)))
                 {
-                    int e = ex + ey, half = e / 2;
+                    int half = e / 2;
                     result = q * PowerOfTwo(half) * PowerOfTwo(e - half);   // exact while it stays normal
                     return result >= MinNormal && !double.IsInfinity(result);
                 }
@@ -202,6 +231,9 @@ namespace ToolBelt.Signal
             }
             return false;
         }
+
+        // x·2^600 for a subnormal x > 0, from its mantissa (an integer times 2^-474): the product was a microcode assist.
+        private static double Up600(double x) => (BitConverter.DoubleToInt64Bits(x) & 0xFFFFFFFFFFFFFL) * PowerOfTwo(-474);
 
         // The exponent of a normal x > 0 (x in [2^e, 2^(e+1))).
         private static int Exponent(double x) => (int)((BitConverter.DoubleToInt64Bits(x) >> 52) & 0x7FF) - 1023;

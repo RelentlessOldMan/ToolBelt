@@ -11,18 +11,30 @@ namespace ToolBelt.Tests.Signal
     // tests compare against the same method on an input that never took the slow path, so a loaded machine slows both.
     public sealed class SignalReview360Tests
     {
-        // The best of three runs, after three to warm up (helpers called per element reach optimized code).
-        private static double Time(Action action)
+        // The slow input against the plain one, timed in turns (the best of three runs each, after three of each to warm up:
+        // helpers called per element reach optimized code), so a burst of load slows both; three attempts, since load only
+        // slows code and one pass shows the speed is there. Until round 378 each side was timed apart (one verify timed 18 ms
+        // against 2).
+        private static void CheckFast(Action slow, Action plain, double bound, double slack, string what)
         {
-            for (int i = 0; i < 3; i++) action();
-            double best = double.MaxValue;
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < 3; i++) { slow(); plain(); }
+            string seen = "";
+            for (int attempt = 0; attempt < 3; attempt++)
             {
-                var watch = Stopwatch.StartNew();
-                action();
-                best = Math.Min(best, watch.Elapsed.TotalMilliseconds);
+                double a = double.MaxValue, b = double.MaxValue;
+                for (int i = 0; i < 3; i++)
+                {
+                    var watch = Stopwatch.StartNew();
+                    slow();
+                    a = Math.Min(a, watch.Elapsed.TotalMilliseconds);
+                    watch.Restart();
+                    plain();
+                    b = Math.Min(b, watch.Elapsed.TotalMilliseconds);
+                }
+                if (a < bound * b + slack) return;
+                seen += " " + a + "/" + b + " ms";
             }
-            return best;
+            throw new CheckFailedException(what + ", slow/plain:" + seen);
         }
 
         // ---------- Convolution: the exact path ----------
@@ -33,9 +45,8 @@ namespace ToolBelt.Tests.Signal
         {
             var smooth = new double[400000];
             for (int i = 0; i < smooth.Length; i++) smooth[i] = Math.Sin(i * 0.001);
-            double plain = Time(() => Convolution.Convolve(smooth, new double[] { 1, 1 }));
-            double cancelling = Time(() => Convolution.Convolve(smooth, new double[] { 1, -1 }));
-            Check.True(cancelling < CancelBound * plain + 30, "cancelling " + cancelling + " ms, plain " + plain + " ms");
+            CheckFast(() => Convolution.Convolve(smooth, new double[] { 1, -1 }), () => Convolution.Convolve(smooth, new double[] { 1, 1 }),
+                CancelBound, 30, "cancelling");
         }
 
         // A zero-sum kernel over a constant cancels on every element to a sum the doubles' first-order error bound cannot
@@ -99,12 +110,10 @@ namespace ToolBelt.Tests.Signal
             var ones = new double[200000];
             var tiny = new double[ones.Length];
             for (int i = 0; i < ones.Length; i++) { ones[i] = 1; tiny[i] = 1e-200 * (1 + (i % 5)); }
-            double plain = Time(() => Convolution.Convolve(ones, new double[] { 1, 1, 1, 1 }));
-            double zeros = Time(() => Convolution.Convolve(ones, new double[] { 1, -1, 1, -1 }));
-            Check.True(zeros < ZeroBound * plain + 5, "zero elements " + zeros + " ms, plain " + plain + " ms");
-            double normal = Time(() => Convolution.Convolve(tiny, new double[] { 1, 2, 3, 4 }));
-            double small = Time(() => Convolution.Convolve(tiny, new double[] { 1e-200, 2e-200, 3e-200, 4e-200 }));
-            Check.True(small < TinyBound * normal + 30, "tiny products " + small + " ms, normal " + normal + " ms");
+            CheckFast(() => Convolution.Convolve(ones, new double[] { 1, -1, 1, -1 }), () => Convolution.Convolve(ones, new double[] { 1, 1, 1, 1 }),
+                ZeroBound, 5, "zero elements");
+            CheckFast(() => Convolution.Convolve(tiny, new double[] { 1e-200, 2e-200, 3e-200, 4e-200 }), () => Convolution.Convolve(tiny, new double[] { 1, 2, 3, 4 }),
+                TinyBound, 30, "tiny products");
         }
 
         // Every element whose plain sum lands below 2^-970 is the exact sum rounded once, as the docs say: one that stayed
@@ -214,9 +223,7 @@ namespace ToolBelt.Tests.Signal
             var sine = new double[2000000];
             var offset = new double[sine.Length];
             for (int i = 0; i < sine.Length; i++) { sine[i] = Math.Sin(2 * Math.PI * i / 16); offset[i] = sine[i] + 2; }
-            double plain = Time(() => Resample.Decimate(offset, 16));
-            double cancelling = Time(() => Resample.Decimate(sine, 16));
-            Check.True(cancelling < DecimateBound * plain + 30, "zero-mean " + cancelling + " ms, offset " + plain + " ms");
+            CheckFast(() => Resample.Decimate(sine, 16), () => Resample.Decimate(offset, 16), DecimateBound, 30, "zero-mean against offset");
         }
 
         // The fixed-point mean against the exact mean rounded once: blocks that cancel to near 0, with subnormal and huge
@@ -280,9 +287,9 @@ namespace ToolBelt.Tests.Signal
             var large = new double[small.Length];
             for (int i = 0; i < small.Length; i++) { small[i] = (rng.NextDouble() - 0.5) * 6; large[i] = (rng.NextDouble() - 0.5) * 2e6; }
             double sink = 0;
-            double within = Time(() => { foreach (double x in small) sink += PhaseUnwrap.Wrap(x) + Math.Sin(x); });
-            double past = Time(() => { foreach (double x in large) sink += PhaseUnwrap.Wrap(x) + Math.Sin(x); });
-            Check.True(past < WrapBound * within + 30, "past π " + past + " ms, within " + within + " ms (" + sink + ")");
+            CheckFast(() => { foreach (double x in large) sink += PhaseUnwrap.Wrap(x) + Math.Sin(x); },
+                () => { foreach (double x in small) sink += PhaseUnwrap.Wrap(x) + Math.Sin(x); }, WrapBound, 30, "past π against within");
+            GC.KeepAlive(sink);
         }
 
         // Wrap against the exact remainder modulo 2π (Machin's π to 1,400 bits) rounded once: angles at every scale, and
@@ -348,11 +355,10 @@ namespace ToolBelt.Tests.Signal
             var off = new double[pcm.Length];
             for (int i = 0; i < pcm.Length; i++) { pcm[i] = rng.Next(-32768, 32768) / 32768.0; off[i] = (rng.NextDouble() - 0.5) * 1.9; }
             long sink = 0;
-            double offGrid = Time(() => { foreach (double x in off) sink += q.Code(x); });
-            double onGrid = Time(() => { foreach (double x in pcm) sink += q.Code(x); });
-            Check.True(onGrid < EdgeBound * offGrid + 30, "on the grid " + onGrid + " ms, off " + offGrid + " ms (" + sink + ")");
-            double centres = Time(() => q.Quantize(off));
-            Check.True(centres < CentreBound * offGrid + 30, "Quantize " + centres + " ms, Code " + offGrid + " ms");
+            CheckFast(() => { foreach (double x in pcm) sink += q.Code(x); }, () => { foreach (double x in off) sink += q.Code(x); },
+                EdgeBound, 30, "on the grid against off");
+            CheckFast(() => q.Quantize(off), () => { foreach (double x in off) sink += q.Code(x); }, CentreBound, 30, "Quantize against Code");
+            GC.KeepAlive(sink);
         }
 
         // Code against the exact bin (the largest c with (v − min)·2ᴺ ≥ c·(max − min)) and Quantize against the exact centre
@@ -425,15 +431,13 @@ namespace ToolBelt.Tests.Signal
         public void BinFrequencies_OddLengthsAndExtremeRates_AreFast()
         {
             int n = (1 << 21) + 1;
-            double plain = Time(() =>
+            Action plain = () =>
             {
                 var f = new double[n / 2 + 1];
                 for (int k = 0; k < f.Length; k++) f[k] = k * 0.1 / n;
-            });
-            double odd = Time(() => FrequencyGrid.BinFrequencies(n, 0.1));
-            Check.True(odd < BinBound * plain + 30, "odd length " + odd + " ms, naive " + plain + " ms");
-            double extreme = Time(() => FrequencyGrid.BinFrequencies(n - 1, 1e-160));
-            Check.True(extreme < BinBound * plain + 30, "rate 1e-160 " + extreme + " ms, naive " + plain + " ms");
+            };
+            CheckFast(() => FrequencyGrid.BinFrequencies(n, 0.1), plain, BinBound, 30, "odd length against naive");
+            CheckFast(() => FrequencyGrid.BinFrequencies(n - 1, 1e-160), plain, BinBound, 30, "rate 1e-160 against naive");
         }
 
         // Every bin against the exact quotient rounded once, for lengths not a power of two and rates at every scale.

@@ -15,6 +15,31 @@ namespace ToolBelt.Tests.Signal
     {
         private static bool OnFramework => RuntimeInformation.FrameworkDescription.StartsWith(".NET Framework", StringComparison.Ordinal);
 
+        // The slow input against the plain one, timed in turns (the best of three runs each, after one of each to warm up), so a
+        // burst of load slows both; three attempts, since load only slows code and one pass shows the speed is there. Until
+        // round 378 each side was timed once, apart.
+        private static void CheckFast(Action slow, Action plain, double bound, double slack, string what)
+        {
+            for (int i = 0; i < 1; i++) { slow(); plain(); }
+            string seen = "";
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                double a = double.MaxValue, b = double.MaxValue;
+                for (int i = 0; i < 3; i++)
+                {
+                    var watch = Stopwatch.StartNew();
+                    slow();
+                    a = Math.Min(a, watch.Elapsed.TotalMilliseconds);
+                    watch.Restart();
+                    plain();
+                    b = Math.Min(b, watch.Elapsed.TotalMilliseconds);
+                }
+                if (a < bound * b + slack) return;
+                seen += " " + a + "/" + b + " ms";
+            }
+            throw new CheckFailedException(what + ", slow/plain:" + seen);
+        }
+
         // A list that claims a length without holding it: nothing past the limit is allocated.
         private sealed class Virtual : IReadOnlyList<double>
         {
@@ -71,14 +96,7 @@ namespace ToolBelt.Tests.Signal
             var dc = new double[20000];
             var random = new double[dc.Length];
             for (int i = 0; i < dc.Length; i++) { dc[i] = 1; random[i] = rng.NextDouble() - 0.5; }
-            Convolution.Convolve(random, kernel);                                    // warm up
-            var watch = Stopwatch.StartNew();
-            Convolution.Convolve(random, kernel);
-            var plain = watch.Elapsed;
-            watch.Restart();
-            Convolution.Convolve(dc, kernel);
-            var cancelling = watch.Elapsed;
-            Check.True(cancelling.TotalMilliseconds < 6 * plain.TotalMilliseconds + 100, "cancelling " + cancelling + ", plain " + plain);
+            CheckFast(() => Convolution.Convolve(dc, kernel), () => Convolution.Convolve(random, kernel), 6, 100, "cancelling");
         }
 
         // Convolutions built to cancel (DC against zero-sum kernels, wide exponents, opposite huge terms), against the exact
@@ -177,15 +195,10 @@ namespace ToolBelt.Tests.Signal
             var samples = new double[4000000];
             var rng = new Random(3592);
             for (int i = 0; i < samples.Length; i++) samples[i] = rng.NextDouble();
-            Resample.ToRate(samples, 1, 1.0000001);                                   // warm up
-            var watch = Stopwatch.StartNew();
-            Resample.ToRate(samples, 1, 1.0000001);
-            var off = watch.Elapsed;
-            watch.Restart();
+            CheckFast(() => { Resample.ToRate(samples, 1, 1); Resample.ToRate(samples, 2, 1); }, () => Resample.ToRate(samples, 1, 1.0000001),
+                12, 50, "on the grid");
             var same = Resample.ToRate(samples, 1, 1);
             var half = Resample.ToRate(samples, 2, 1);
-            var on = watch.Elapsed;
-            Check.True(on.TotalMilliseconds < 12 * off.TotalMilliseconds + 50, "on the grid " + on + ", off " + off);
             Check.Equal(samples.Length, same.Length);
             for (int i = 0; i < same.Length; i++) if (same[i] != samples[i]) throw new CheckFailedException("1 → 1 at " + i);
             for (int i = 0; i < half.Length; i++) if (half[i] != samples[2 * i]) throw new CheckFailedException("2 → 1 at " + i);
@@ -231,15 +244,7 @@ namespace ToolBelt.Tests.Signal
             int n = 1 << 21;
             var signal = new Complex[n];
             for (int i = 0; i < n; i++) signal[i] = new Complex(i % 7, 0);
-            FrequencyGrid.BinFrequencies(n, 0.1);                                    // warm up
-            Fft.Forward(signal);
-            var watch = Stopwatch.StartNew();
-            Fft.Forward(signal);
-            var fft = watch.Elapsed;
-            watch.Restart();
-            FrequencyGrid.BinFrequencies(2 * n, 0.1);
-            var bins = watch.Elapsed;
-            Check.True(bins.TotalMilliseconds < 0.6 * fft.TotalMilliseconds + 100, "bins " + bins + ", FFT " + fft);
+            CheckFast(() => FrequencyGrid.BinFrequencies(2 * n, 0.1), () => Fft.Forward(signal), 0.6, 100, "bins against the FFT");
         }
 
         // Every bin k·fs/N, against the exact quotient rounded once, for rates with long mantissas and at the ends of the
