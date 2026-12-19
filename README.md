@@ -900,6 +900,7 @@ tests/
       SignalReview374Tests.cs (round 374: Spectrum.Amplitude's double-double route; subnormal records in Resample, PulseMeasurements, CycleMeasurements, Rms, Fft, Goertzel and EquivalentNoiseBandwidth; .NET Framework's Math.Round on 0.5000000000000001)
       SignalReview375Tests.cs (round 375: Resample.Linear and ToRate rounded once, exact ties to even, against BigInteger references)
       SignalReview376Tests.cs (round 376: Convolve, EquivalentNoiseBandwidth and pulse levels on subnormal records, timed and against exact references)
+      SignalReview377Tests.cs (round 377: Fft and Hilbert on records with tails far below the peak, timed and against the record scaled by a power of two)
     Objects/
       ActivatorUtilsTests.cs
       AttributeCacheTests.cs

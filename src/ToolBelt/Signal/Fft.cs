@@ -113,22 +113,38 @@ namespace ToolBelt.Signal
                 }
                 // Subnormal inputs lost bits in the twiddle products ([7ε, 3ε, 5ε, 0, 0, 0, 0, 0] was 8% off in bins 1 and 7),
                 // so a tiny input is scaled up by 2^600 (exact) and back, as Bluestein does. Huge inputs overflowed the partial
-                // sums (four 1e308s gave NaN in bins that are 0), so from 2^512 they are scaled down by 2^-512 the same way: the
-                // sums then stay under 2^543, and what that flushes to 0 is under 2^-1074 of the largest sample.
-                double max = 0;
-                for (int k = 0; k < n; k++) max = Math.Max(max, Math.Max(Math.Abs(data[k].Real), Math.Abs(data[k].Imaginary)));
-                double down = max > 0 && max < 3.054936363499605e-151 ? Math.Pow(2, 600)                // 2^-500
-                    : max >= 1.3407807929942597e154 && !double.IsInfinity(max) ? Math.Pow(2, -512) : 1;  // 2^512
+                // sums (four 1e308s gave NaN in bins that are 0), so a peak from 2^900 goes down to 2^900: the sums stay under
+                // 2^932 (n ≤ 2^30). It went 2^-512 down from 2^512 until round 377, which lost a tail under 2^-510 to the
+                // subnormal grid (a part of 2^-530 beside two of 2^600 came out 1.7 million ulps off, one of 2^-600 as 0) and made
+                // a normal one slow (6.9 times at 2^-540).
+                double max = 0, least = double.MaxValue;
+                for (int k = 0; k < n; k++) max = Math.Max(max, Least(data[k], ref least));
+                // A part under 2^-960 beside a larger peak made subnormal products in the butterflies, each a microcode assist:
+                // a subnormal tail beside a peak of 1 took 3.7 times as long as the tail 2^80 up, and a tail near 2^-1000 1.5
+                // times (round 377). Such a record goes up too, its peak to about 2^400, or 2^128 up (which keeps a product
+                // with the smallest twiddle part normal) where that is higher, but not past 2^900. So a part 2^1974 below the
+                // peak is still kept (beyond that it can't be: the frame spans 2^900 to 2^-1074).
+                bool finite = max > 0 && !double.IsInfinity(max);
+                int peak = finite ? Exponent(max) : 0;
+                int up = finite && max < 3.054936363499605e-151 ? 600                                     // 2^-500
+                    : finite && least < 1.0261342003245941E-289 ? Math.Min(900, Math.Max(400, peak + 128)) - peak   // 2^-960
+                    : finite && peak >= 900 ? 900 - peak : 0;
+                double down = PowerOfTwo(up);
                 // A subnormal times 2^600, and a result rounded to a subnormal by the scale-back, were microcode assists: a
-                // record near 2^-1040 took 4 times as long as one near 1e-300 (round 374). Both are done from the bits.
-                bool tiny = down > 1;
-                if (tiny) for (int k = 0; k < n; k++) data[k] = new Complex(Up(data[k].Real, UpUnit, down, 1), Up(data[k].Imaginary, UpUnit, down, 1));
+                // record near 2^-1040 took 4 times as long as one near 1e-300 (round 374). Both are done from the bits, from 2^51
+                // up (2^(1074 − up) is then a double); a smaller step is taken by multiplying, which rounds once all the same.
+                bool tiny = up >= 51;
+                if (tiny)
+                {
+                    double unit = PowerOfTwo(up - 1074);
+                    for (int k = 0; k < n; k++) data[k] = new Complex(Up(data[k].Real, unit, down, 1), Up(data[k].Imaginary, unit, down, 1));
+                }
                 else if (down != 1) for (int k = 0; k < n; k++) data[k] = Scale(data[k], down);
                 Radix2(data, inverse);
                 double back = 1 / down * post;                                          // exact: powers of two
                 if (tiny)
                 {
-                    double toUnits = post * 4.877732109868738E+142;                          // back·2^1074: post·2^474
+                    double toUnits = post * PowerOfTwo(1074 - up);                           // back·2^1074
                     for (int k = 0; k < n; k++) data[k] = new Complex(Down(data[k].Real, toUnits, back, 1), Down(data[k].Imaginary, toUnits, back, 1));
                 }
                 else if (back != 1) for (int k = 0; k < n; k++) data[k] = Scale(data[k], back);
@@ -218,21 +234,33 @@ namespace ToolBelt.Signal
             // The convolution's spectra multiply to about n·m times the input, so large inputs overflowed (1e308 at n = 3 gave
             // NaN in every bin) although the transform is representable: the input is scaled to at most 1 by a power of two,
             // which is exact, and scaled back at the end.
-            double max = 0;
-            for (int k = 0; k < n; k++) max = Math.Max(max, Math.Max(Math.Abs(data[k].Real), Math.Abs(data[k].Imaginary)));
+            double max = 0, least = double.MaxValue;
+            for (int k = 0; k < n; k++) max = Math.Max(max, Least(data[k], ref least));
             // Tiny inputs are scaled up the same way: subnormal samples lost bits in the chirp products ([7ε, 3ε, 0] gave
             // 5ε for 6ε). A non-finite maximum is left unscaled: (int)Math.Ceiling(∞) differs between runtimes.
             int exponent = 0;
             if (!double.IsInfinity(max) && !double.IsNaN(max) && (max > 1 || (max > 0 && max < 3.054936363499605e-151)))   // 2^-500
                 exponent = (int)Math.Ceiling(Math.Log(max, 2));
+            // A part under 2^-960 of the scaled peak made subnormal chirp products, each an assist (3 times as long as the
+            // tail 2^80 up, round 377): the record goes to a peak near 2^400, where the spectra and their products stay under
+            // 2^470. The test is on the scaled record: a normal tail 2^-1030 below a peak of 2^200 was 3.1 times as slow.
+            if (max > 0 && !double.IsInfinity(max) && !double.IsNaN(max) && Exponent(least) - exponent < -960)
+                exponent = Exponent(max) - 400;
             double downHalf = Math.Pow(2, -(exponent / 2)), downRest = Math.Pow(2, -(exponent - exponent / 2));
             double upHalf = Math.Pow(2, exponent / 2), upRest = Math.Pow(2, exponent - exponent / 2);
 
-            // A tiny record is scaled up, and its results back down, from the bits (subnormals were microcode assists, round 374).
-            double unit = exponent < 0 ? Math.Pow(2, -1074 - exponent) : 0, toUnits = exponent < 0 ? Math.Pow(2, 1074 + exponent) : 0;
+            // A tiny record is scaled up, and its results back down, from the bits (subnormals were microcode assists, round 374),
+            // for a step from 2^51 (2^(1074 + exponent) is then a double); a smaller one by multiplying, which rounds once too.
+            bool bits = exponent <= -51;
+            if (exponent < 0 && !bits)
+            {
+                upHalf = Math.Pow(2, exponent);                                         // one product: a subnormal result rounds once
+                upRest = 1;
+            }
+            double unit = bits ? Math.Pow(2, -1074 - exponent) : 0, toUnits = bits ? Math.Pow(2, 1074 + exponent) : 0;
             var a = new Complex[m];
             for (int k = 0; k < n; k++)
-                a[k] = (exponent < 0 ? new Complex(Up(data[k].Real, unit, downHalf, downRest), Up(data[k].Imaginary, unit, downHalf, downRest))
+                a[k] = (bits ? new Complex(Up(data[k].Real, unit, downHalf, downRest), Up(data[k].Imaginary, unit, downHalf, downRest))
                     : Scale(Scale(data[k], downHalf), downRest)) * chirp[k];
 
             var b = new Complex[m];
@@ -256,7 +284,7 @@ namespace ToolBelt.Signal
             {
                 var v = Scale(a[k], scale) * chirp[k];
                 if (post != 1) v = Scale(v, post);
-                data[k] = exponent < 0 ? new Complex(Down(v.Real, toUnits, upHalf, upRest), Down(v.Imaginary, toUnits, upHalf, upRest))
+                data[k] = bits ? new Complex(Down(v.Real, toUnits, upHalf, upRest), Down(v.Imaginary, toUnits, upHalf, upRest))
                     : new Complex(Back(v.Real, upHalf, upRest), Back(v.Imaginary, upHalf, upRest));
             }
             if (at != null) AddNonFinite(data, at, odd!, dir, post);
@@ -295,11 +323,33 @@ namespace ToolBelt.Signal
             }
         }
 
+        // The larger magnitude of c's parts; least becomes the smallest nonzero one if smaller.
+        private static double Least(Complex c, ref double least)
+        {
+            double re = Math.Abs(c.Real), im = Math.Abs(c.Imaginary);
+            if (re != 0 && re < least) least = re;
+            if (im != 0 && im < least) least = im;
+            return Math.Max(re, im);
+        }
+
+        // e with 2^e ≤ x < 2^(e + 1), for a positive finite x.
+        private static int Exponent(double x)
+        {
+            long bits = BitConverter.DoubleToInt64Bits(x);
+            int biased = (int)(bits >> 52) & 0x7FF;
+            if (biased != 0) return biased - 1023;
+            int e = -1023;
+            for (long m = bits & 0xFFFFFFFFFFFFFL; m < 1L << 52; m <<= 1) e--;
+            return e + 1;
+        }
+
+        // 2^e, -1074 ≤ e ≤ 1023, from the bits.
+        private static double PowerOfTwo(int e)
+            => e >= -1022 ? BitConverter.Int64BitsToDouble((long)(e + 1023) << 52) : BitConverter.Int64BitsToDouble(1L << (e + 1074));
+
         // The scaled part times 2^e. A bin whose value is the largest double came back a rounding error over it, and the
         // scale-back overflowed: Forward([Max, 0, 0]) gave ∞ in bins 1 and 2. Within 2^-40 of it, the part is taken as the
         // largest double; one truly past it is still ∞.
-        private const double UpUnit = 2.0501330894674953E-143;                        // 2^-474: 2^-1074 times 2^600
-
         // x·s1·s2 (powers of two whose product is 2^-1074 / unit, so the result is exact): a subnormal x as its integer
         // mantissa times unit, without the assist of a subnormal operand.
         private static double Up(double x, double unit, double s1, double s2)

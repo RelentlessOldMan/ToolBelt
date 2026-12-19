@@ -71,7 +71,18 @@ namespace ToolBelt.Signal
         }
 
         // |z| with an infinite part is ∞: Complex.Magnitude of (∞, NaN) is NaN on .NET Core and ∞ on .NET Framework.
-        private static double Magnitude(Complex z) => double.IsInfinity(z.Real) || double.IsInfinity(z.Imaginary) ? double.PositiveInfinity : z.Magnitude;
+        // A part under 2^-60 of the other leaves the larger, exactly (√(1 + r²) rounds to 1 for r under 2^-26): its ratio
+        // and square were subnormal for a subnormal sample, microcode assists that made the envelope of a subnormal tail
+        // beside a normal head 15 times as long to take (round 377).
+        private static double Magnitude(Complex z)
+        {
+            double re = Math.Abs(z.Real), im = Math.Abs(z.Imaginary);
+            if (double.IsInfinity(re) || double.IsInfinity(im)) return double.PositiveInfinity;
+            // Taken only for a larger part from 2^-962, so its 2^-60 is normal too (a subnormal operand is an assist itself).
+            if (im >= 2.5653355008114852E-290 && re < im * 8.6736173798840355E-19) return im;   // 2^-962, 2^-60
+            if (re >= 2.5653355008114852E-290 && im < re * 8.6736173798840355E-19) return re;
+            return z.Magnitude;
+        }
 
         /// <summary>The instantaneous phase (radians, wrapped to (−π, π]) of the analytic signal.</summary>
         public static double[] InstantaneousPhase(double[] samples)
