@@ -1,0 +1,182 @@
+using System;
+using System.Diagnostics;
+using System.Numerics;
+using ToolBelt.Signal;
+using ToolBelt.Tests.Framework;
+
+namespace ToolBelt.Tests.Signal
+{
+    // Regressions from review round 381 (Signal analysis, forty-third pass). Each test failed before its fix, or guards a new
+    // path against an exact reference. Timing tests time the slow and the plain input in turns, so a burst of load slows
+    // both.
+    public sealed class SignalReview381Tests
+    {
+        // The best of five runs of each, in turns, after at least ten of each and 500 ms to warm up: (slow, plain) in ms.
+        private static (double, double) TimePair(Action slow, Action plain)
+        {
+            var warm = Stopwatch.StartNew();
+            for (int i = 0; i < 10 || warm.ElapsedMilliseconds < 500; i++) { slow(); plain(); }
+            double a = double.MaxValue, b = double.MaxValue;
+            for (int i = 0; i < 5; i++)
+            {
+                var watch = Stopwatch.StartNew();
+                slow();
+                a = Math.Min(a, watch.Elapsed.TotalMilliseconds);
+                watch.Restart();
+                plain();
+                b = Math.Min(b, watch.Elapsed.TotalMilliseconds);
+            }
+            return (a, b);
+        }
+
+        // Three attempts: load only slows code, so one pass shows the speed is there.
+        private static void CheckFast(Action slow, Action plain, double bound, double slack, string what)
+        {
+            string seen = "";
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                var (a, b) = TimePair(slow, plain);
+                if (a < bound * b + slack) return;
+                seen += " " + a + "/" + b + " ms";
+            }
+            throw new CheckFailedException(what + ", slow/plain:" + seen);
+        }
+
+        // Value + g·(level − Value) as Next worked it before round 380, with the subnormal arithmetic the hardware does.
+        private static double OldStep(double value, double level, double g)
+        {
+            if (g == 1) return level;
+            double step = level - value;
+            return double.IsInfinity(step) ? (1 - g) * value + g * level : value + g * step;
+        }
+
+        private static double Weight(EnvelopeFollower follower, string name) =>
+            (double)typeof(EnvelopeFollower).GetField(name, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(follower)!;
+
+        // A double of either sign whose size is spread over all of the doubles' exponents, now and then 0, a subnormal or
+        // a few units of 2^-1074.
+        private static double Spread(Random random)
+        {
+            double size;
+            switch (random.Next(6))
+            {
+                case 0: size = BitConverter.Int64BitsToDouble(random.Next(0, 64)); break;
+                case 1: size = BitConverter.Int64BitsToDouble((long)(random.NextDouble() * (1L << 52))); break;
+                default: size = (1 + random.NextDouble()) * Math.Pow(2, random.Next(-1022, 20)); break;
+            }
+            return random.Next(2) == 0 ? -size : size;
+        }
+
+        // R380-1: where an operand, the difference or the product can be subnormal, Next is worked 2^600 up even with the level
+        // or the envelope at or over 2^-900; graded bit for bit against the old arithmetic over weights from 1 down to 0
+        // (τ·fs up to 1e308 and past it), with levels near where the product or the difference turns subnormal, a few ulps
+        // from the envelope (a held level), 0, and anywhere.
+        public void EnvelopeFollower_SubnormalProduct_IsBitForBitTheOldArithmetic()
+        {
+            var random = new Random(381);
+            for (int trial = 0; trial < 800; trial++)
+            {
+                double rate = Math.Pow(10, random.Next(0, 10)), attack = random.Next(6) == 0 ? 0 : Math.Pow(10, random.Next(-6, 309)) / rate;
+                double release = random.Next(6) == 0 ? 0 : Math.Pow(10, random.Next(-6, 309)) / rate;
+                if (random.Next(10) == 0) { rate = 1e308; attack = release = 1e308; }               // weights of 0
+                var follower = new EnvelopeFollower(rate, attack, release);
+                double ga = Weight(follower, "_attack"), gr = Weight(follower, "_release");
+                // sizes near where a weight's product turns subnormal, 2^-1021/g, or the path's bound, 2^-968/g
+                double g = random.Next(2) == 0 ? ga : gr;
+                double centre = (g > 0 ? Math.Log(4.4501477170144028E-308 / g, 2) : -1021) + (random.Next(2) == 0 ? 53 : 0);
+                double expected = random.Next(3) == 0 ? Spread(random) : Near(random, centre);
+                follower.Reset(expected);
+                for (int i = 0; i < 400; i++)
+                {
+                    int kind = random.Next(8);
+                    double sample = kind == 0 ? Spread(random) : kind == 1 ? 0
+                        : kind <= 3 ? Held(random, expected) : Near(random, centre);
+                    if (random.Next(100) == 0)
+                    {
+                        // now and then a huge envelope (past 2^400, where 2^600 up would overflow) or −0
+                        int reset = random.Next(6);
+                        expected = reset == 0 ? (random.Next(2) == 0 ? -1 : 1) * (1 + random.NextDouble()) * Math.Pow(2, random.Next(380, 1024))
+                            : reset == 1 ? -0.0 : Near(random, centre);
+                        follower.Reset(expected);
+                    }
+                    double level = Math.Abs(sample);
+                    expected = OldStep(expected, level, level > expected ? ga : gr);
+                    double got = follower.Next(sample);
+                    if (BitConverter.DoubleToInt64Bits(got) != BitConverter.DoubleToInt64Bits(expected))
+                        throw new CheckFailedException("trial " + trial + " step " + i + ": " + got.ToString("R") + " for " + expected.ToString("R"));
+                }
+            }
+        }
+
+        // A level a few ulps from the envelope, of either sign.
+        private static double Held(Random random, double value)
+        {
+            long bits = BitConverter.DoubleToInt64Bits(Math.Abs(value)) + random.Next(-4, 5);
+            double x = bits < 0 ? 0 : BitConverter.Int64BitsToDouble(bits);
+            return random.Next(2) == 0 ? -x : x;
+        }
+
+        // A double of either sign within about 2^60 of 2^centre (kept in range).
+        private static double Near(Random random, double centre)
+        {
+            double e = Math.Max(-1074, Math.Min(1000, centre + random.Next(-60, 4)));
+            double x = (1 + random.NextDouble()) * Math.Pow(2, e);
+            return random.Next(2) == 0 ? -x : x;
+        }
+
+        // R380-1: subnormal levels after Reset(1e-200) with τ = 1e107 at 1 kHz were 9.1 times as long as the record 2^600 up,
+        // levels near 1e-270 from 0 with τ = 1e37 8.7 times.
+        public void EnvelopeFollower_SubnormalProduct_IsNotSlow()
+        {
+            var random = new Random(3811);
+            var subnormal = new double[200000];
+            for (int i = 0; i < subnormal.Length; i++) subnormal[i] = BitConverter.Int64BitsToDouble((long)(random.NextDouble() * (1L << 52)));
+            Timed(1e107, 1e-200, subnormal, "subnormal levels after Reset(1e-200)");
+            var near = new double[200000];
+            for (int i = 0; i < near.Length; i++) near[i] = (1 + random.NextDouble()) * 1e-270;
+            Timed(1e37, 0, near, "levels near 1e-270");
+        }
+
+        // Round 381's first try at R380-1 tested the size: a held level near 1e-300, its steps a few subnormal ulps, was 11
+        // times as long as before (and 16 times the record 2^600 up), and subnormal noise under a long time constant, whose
+        // products round to 0, 4 to 8 times.
+        public void EnvelopeFollower_HeldTinyLevel_IsNotSlow()
+        {
+            var random = new Random(3812);
+            var held = new double[200000];
+            for (int i = 0; i < held.Length; i++) held[i] = 1e-300 * (1 + random.Next(-4, 5) * 1.1102230246251565E-16);   // 2^-53
+            Timed(0.001, 0, held, "a held level near 1e-300", 48000);
+            var noise = new double[200000];
+            for (int i = 0; i < noise.Length; i++) noise[i] = random.Next(0, 40001) * double.Epsilon;
+            Timed(2, 0, noise, "subnormal noise, τ = 2 s", 48000);
+        }
+
+        // With a weight of 0 (τ·fs past double.MaxValue) round 381's first try tested every ordinary sample out of line, 1.3
+        // times as long; timed against the same record with an ordinary weight.
+        public void EnvelopeFollower_ZeroWeight_OrdinaryRecord_IsNotSlow()
+        {
+            var random = new Random(3813);
+            var levels = new double[200000];
+            for (int i = 0; i < levels.Length; i++) levels[i] = Math.Pow(10, -3 * random.NextDouble());
+            var a = new EnvelopeFollower(1e308, 1e308, 1e308);
+            var b = new EnvelopeFollower(48000, 1, 1);
+            Check.Equal(0.0, Weight(a, "_attack"));
+            double sink = 0;
+            CheckFast(() => { a.Reset(0.5); foreach (double x in levels) a.Next(x); sink += a.Value; },
+                      () => { b.Reset(0.5); foreach (double x in levels) b.Next(x); sink += b.Value; }, 1.25, 0.1, "EnvelopeFollower, a weight of 0");
+            Check.True(!double.IsNaN(sink));
+        }
+
+        private static void Timed(double tau, double start, double[] tiny, string what, double rate = 1000)
+        {
+            var plain = new double[tiny.Length];
+            for (int i = 0; i < tiny.Length; i++) plain[i] = tiny[i] * 4.149515568880993E+180;    // 2^600
+            var a = new EnvelopeFollower(rate, tau, tau);
+            var b = new EnvelopeFollower(rate, tau, tau);
+            double sink = 0;
+            CheckFast(() => { a.Reset(start); foreach (double x in tiny) a.Next(x); sink += a.Value; },
+                      () => { b.Reset(start * 4.149515568880993E+180); foreach (double x in plain) b.Next(x); sink += b.Value; }, 2, 1, "EnvelopeFollower, " + what);
+            Check.True(!double.IsNaN(sink));
+        }
+    }
+}

@@ -16,6 +16,8 @@ namespace ToolBelt.Signal
         // The weights of the new level (1 − a for the pole a), kept rather than a: once τ·fs passed about 2^53, a rounded to 1
         // and the envelope froze (τ·fs = 1e17 left it at 0 after a million samples).
         private readonly double _attack, _release;
+        // Per weight, where Next is worked 2^600 up and the scaled step under which the product rounds to 0 (see Near).
+        private readonly double _attackNear, _attackProduct, _attackZero, _releaseNear, _releaseProduct, _releaseZero, _near;
 
         /// <param name="sampleRate">Samples per second.</param>
         /// <param name="attackSeconds">Rise time constant (0 = follow rises instantly).</param>
@@ -27,6 +29,9 @@ namespace ToolBelt.Signal
             if (!(releaseSeconds >= 0) || double.IsInfinity(releaseSeconds)) throw new ArgumentOutOfRangeException(nameof(releaseSeconds), releaseSeconds, "Must be non-negative and finite.");
             _attack = Coefficient(attackSeconds, sampleRate);
             _release = Coefficient(releaseSeconds, sampleRate);
+            Near(_attack, out _attackNear, out _attackProduct, out _attackZero);
+            Near(_release, out _releaseNear, out _releaseProduct, out _releaseZero);
+            _near = Math.Max(_attackNear, _releaseNear);
         }
 
         /// <summary>The current envelope value.</summary>
@@ -37,12 +42,18 @@ namespace ToolBelt.Signal
         {
             if (double.IsNaN(sample) || double.IsInfinity(sample)) throw new ArgumentOutOfRangeException(nameof(sample), sample, "Samples must be finite.");
             double level = Math.Abs(sample);
-            double g = level > Value ? _attack : _release;
-            // a weight of 1 sets the level, and one under 2^-176 leaves g·step under 2^-1075, so 0: neither does subnormal
-            // arithmetic, and 2^600 up such a product was itself subnormal, 11 times as long (R380)
-            if (level < Tiny && (_scaled || Math.Abs(Value) < Tiny) && g != 1 && g >= 1.044048714879764E-53)
-                return TinyNext(level, g);
+            double size = Math.Abs(Value);
+            // where an operand, the difference or the product can be subnormal (R380-1: with the level or the envelope over
+            // 2^-900 a subnormal product was still 8.7 to 9.1 times as long); two predictable tests are all an ordinary record
+            // or silence pays (choosing between the weights' bounds, or taking the smaller of the two, made a record of random
+            // rises and falls 1.2 times as long)
+            if ((level < _near && level != 0) || (size < _near && size != 0))
+            {
+                double scaled = TinyNext(level, size);
+                if (!double.IsNaN(scaled)) return scaled;
+            }
             _scaled = false;
+            double g = level > Value ? _attack : _release;
             if (g == 1) Value = level;
             else
             {
@@ -53,29 +64,55 @@ namespace ToolBelt.Signal
             return Value;
         }
 
-        private const double Tiny = 1.1830521861667747E-271;                // 2^-900
+        // For the weight g: near, the smaller of the level and |Value| under which Next is worked 2^600 up; product, the size
+        // under which g·size is subnormal; zero, the step 2^600 up under which g·step rounds to 0 (under 2^-476/g, so the
+        // product is under 2^-475, half the grid's unit there). Where the smaller is at least 2^-968/g (and not 0) neither is
+        // subnormal, and the difference is 0 or over the smaller's ulp, over 2^-1021/g, so it and the product are normal: no
+        // subnormal operand anywhere but in a sum that crosses 0 after a Reset to a negative value. A weight of 1 sets the
+        // level, with no arithmetic, and a subnormal weight is a subnormal operand 2^600 up too (R381-1): never.
+        private static void Near(double g, out double near, out double product, out double zero)
+        {
+            if (g == 1 || (g > 0 && g < 2.2250738585072014E-308)) { near = product = zero = 0; return; }   // 2^-1022
+            near = g == 0 ? 4.008336720017946E-292 : 4.008336720017946E-292 / g;              // 2^-968
+            product = g == 0 ? 4.4501477170144028E-308 : 4.4501477170144028E-308 / g;          // 2^-1021
+            zero = 5.1253327236687385E-144 / g;                                                 // 2^-476; ∞ for 0
+        }
+
         private double _up;                                                 // Value·2^600 while _scaled
         private bool _scaled;
 
-        // Next for a level and a value under 2^-900, where the difference, the product and the sum were subnormal or had
-        // subnormal operands, a microcode assist each: a subnormal record took 6.4 times as long as the same 2^600 up (R374-1).
-        // It is worked 2^600 up, where every operand is normal, and the envelope kept there while it stays under 2^-900, so
-        // scaling it is off the chain from step to step: the difference is exact or rounded as it was, the product under
-        // 2^-422 is rounded onto the grid 2^-1074 is there (as a subnormal product rounds, Dekker's error deciding a tie),
+        // Next where an operand, the difference, the product or the sum can be subnormal, a microcode assist each (even for a
+        // product that rounds to 0): a subnormal record took 6.4 times as long as the same 2^600 up (R374-1). It is worked
+        // 2^600 up, where every operand is normal (the sizes are under 2^1000 there), and the envelope kept there while it
+        // stays on this path, so scaling it is off the chain from step to step: the difference is exact or rounded as it
+        // was, a product that rounds to 0 is not formed (2^600 up it could itself be subnormal), one under 2^-422 is
+        // rounded onto the grid 2^-1074 is there (as a subnormal product rounds, Dekker's error deciding a tie),
         // and the sum is then exact or rounded as it was: the same bits. About 1.5 times as long as the record 2^600 up; in
         // one method, as three calls a step and the grid rounding by magnitude and scale left it 2.8 times.
 #if !NETSTANDARD2_0
         // optimized at once: on one busy core the runtime left it at tier 0 for good, 3.3 times as long as the record 2^600 up
         [MethodImpl(MethodImplOptions.AggressiveOptimization)]
 #endif
-        private double TinyNext(double level, double g)
+        private double TinyNext(double level, double size)
         {
+            // NaN where this step is not worked here: where neither level nor size (|Value|) is under the weight's near; with
+            // one of them 0, where the other is 0 or not under product (a record of zeros or an envelope decaying in silence
+            // was 1.5 times as long 2^600 up); and past 2^400, where 2^600 up would overflow. One method with one branch on
+            // the direction, as a second call per step and min/max selects that mispredicted on random rises and falls made
+            // the levels near 1e-270 of SubnormalProduct_IsNotSlow 3 times as long as 2^600 up.
+            double g, near, zero, product;
+            if (level > Value) { g = _attack; near = _attackNear; zero = _attackZero; product = _attackProduct; }
+            else { g = _release; near = _releaseNear; zero = _releaseZero; product = _releaseProduct; }
+            if (!((level < near || size < near) && level < 2.5822498780869086E+120 && size < 2.5822498780869086E+120))
+                return double.NaN;                                                              // 2^400
+            if (level == 0 ? !(size != 0 && size < product) : size == 0 && !(level < product)) return double.NaN;
             double up = level < 2.2250738585072014E-308                     // 2^-1022: a subnormal from its mantissa
                 ? (BitConverter.DoubleToInt64Bits(level) & 0xFFFFFFFFFFFFFL) * 2.0501330894674953E-143   // 2^-474
                 : level * 4.149515568880993E+180;                           // 2^600
             double v = _scaled ? _up : ScaleUp(Value);
-            double step = up - v, p = g * step;
-            if (Math.Abs(p) < 4.616489308892868E-128)                       // 2^-423
+            double step = up - v, p;
+            if (Math.Abs(step) < zero) p = 0;                               // +0: v is ±0 only with a step of +0 or more
+            else if (Math.Abs(p = g * step) < 4.616489308892868E-128)       // 2^-423
             {
                 // (p + c) − c, c = 1.5·2^-422: the sum lies in [2^-422, 2^-421] (an end only for p within 2^-476 of
                 // ±2^-423), where the doubles are the multiples of 2^-474, and c is an even one, so p is rounded to the
@@ -140,9 +177,9 @@ namespace ToolBelt.Signal
             return p < 0 ? -n : n;
         }
 
-        // g·step − p exactly (Dekker): step is under 2^-300 once scaled and g at most 1; where a tie is possible p is at
-        // least 2^-475, so the partial products stay above 2^-600 (a subnormal g or step gives a product too far under
-        // 2^-475 to be a tie), and no split or partial product overflows or underflows where it matters.
+        // g·step − p exactly (Dekker): it is used where p is between 2^-476 and 2^-422, so step is at most 2^-422/g, at most
+        // 2^600 as g is normal, and no split overflows; the partial products are about p·2^-54 at least, so none
+        // underflows (the low half of a g near 2^-1022 is subnormal but exact).
         private static double ProductError(double g, double step, double p)
         {
             const double Split = 134217729;                                 // 2^27 + 1

@@ -904,6 +904,7 @@ tests/
       SignalReview378Tests.cs (round 378: Hampel, SpectralPeak and Hilbert on subnormal records and rates, timed and against the record scaled by a power of two; Hampel's even-window median)
       SignalReview379Tests.cs (round 379: Convolution, PulseMeasurements and CoherentGain on subnormal samples beside peaks, timed and against exact sums and means; Parabolic's subnormal neighbours; Unwrap at a jump of exactly ±π)
       SignalReview380Tests.cs (round 380: EnvelopeFollower on records under 2^-900, bit for bit against the old arithmetic and timed against the record scaled by a power of two)
+      SignalReview381Tests.cs (round 381: EnvelopeFollower where the product is subnormal, bit for bit against the old arithmetic and timed against the record scaled by a power of two)
     Objects/
       ActivatorUtilsTests.cs
       AttributeCacheTests.cs
