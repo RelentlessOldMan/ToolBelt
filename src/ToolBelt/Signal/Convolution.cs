@@ -71,6 +71,7 @@ namespace ToolBelt.Signal
             // its thresholds scaled with it; an element it settles is at least 2^-970 unscaled, so scaling it back is exact,
             // and every other is summed exactly from the inputs as they are.
             int up = 0;
+            bool split = false;
             double[] pa = a, pb = b;
             if (peakA > 0 && peakB > 0 && AllFinite(a) && AllFinite(b))
             {
@@ -85,7 +86,9 @@ namespace ToolBelt.Signal
                     int room = Math.Min(1000, 990 - (ea + eb + 2 + BitLength(Math.Min(a.Length, b.Length))));
                     int upA = subA ? Math.Min(Math.Min(600, subB && room >= 128 ? room / 2 : room), 999 - ea) : 0;
                     int upB = subB ? Math.Min(Math.Min(600, room - Math.Max(upA, 0)), 999 - eb) : 0;
-                    if (upA >= 64 || upB >= 64)
+                    // Both inputs subnormal need both to go up: with one left as it is (room for one only, from peaks whose
+                    // product is near 2^860), every product with its subnormals was an assist, 7 times as long (round 379).
+                    if (subA && subB ? upA >= 64 && upB >= 64 : upA >= 64 || upB >= 64)
                     {
                         upA = upA >= 64 ? upA : 0;
                         upB = upB >= 64 ? upB : 0;
@@ -105,7 +108,9 @@ namespace ToolBelt.Signal
                             pa = subA ? Scaled(a, u) : Halved(a, u);
                             pb = subA ? Halved(b, u) : Scaled(b, u);
                         }
+                        else split = true;
                     }
+                    else split = true;
                 }
             }
             double down = PowerOfTwo(-up), tinyResult = TinyResult * PowerOfTwo(up), normalUp = MinNormal * PowerOfTwo(up);
@@ -115,16 +120,9 @@ namespace ToolBelt.Signal
             // The sum of each element's |terms| over 1024, kept so: summed whole, it overflowed for inputs near 1e154 (32
             // products near 1e308), and ∞ > |r| sent every such element to the exact sum, 7 times as long as near 1.
             var magnitude = new double[result.Length];
-            for (int i = 0; i < pa.Length; i++)
-            {
-                double ai = pa[i];
-                for (int j = 0; j < pb.Length; j++)
-                {
-                    double p = ai * pb[j];
-                    result[i + j] += p;
-                    magnitude[i + j] += Math.Abs(p) * 0.0009765625;            // 2^-10
-                }
-            }
+            if (split) SplitPass(a, b, result, magnitude);
+            else if (up > 0) ScaledPass(pa, pb, result, magnitude);
+            else PlainPass(pa, pb, result, magnitude);
 
             // Products or partial sums overflowed where the true element is representable ([1e200, 1e200] ∗ [1e200, −1e200]
             // gave [∞, NaN, −∞] for [∞, 0, −∞]), subnormal products were each rounded ([2^-537 ×3] ∗ [2^-538 ×3] gave zeros
@@ -164,6 +162,101 @@ namespace ToolBelt.Signal
                 result[k] = Exact(a, b, k, from, to, ref digits, ref subnormals, Math.Abs(r) >= normalUp, !(magnitude[k] < magnitudeFloor));
             }
             return result;
+        }
+
+        // Each element's plain sum, and the sum of its |terms| over 1024.
+        private static void PlainPass(double[] a, double[] b, double[] result, double[] magnitude)
+        {
+            for (int i = 0; i < a.Length; i++)
+            {
+                double ai = a[i];
+                for (int j = 0; j < b.Length; j++)
+                {
+                    double p = ai * b[j];
+                    result[i + j] += p;
+                    magnitude[i + j] += Math.Abs(p) * 0.0009765625;            // 2^-10
+                }
+            }
+        }
+
+        // The plain pass where the subnormal inputs cannot all go up (peaks whose product is near 2^920 or more; two subnormal
+        // inputs from near 2^860): a product with a subnormal factor goes to a second sum 2^600 up, that factor taken from its
+        // bits, so no operand is subnormal (a product of two subnormals is skipped: it is ±0 in doubles, and the sign of a zero
+        // matters only to an element under 2^-970, which is summed exactly). Each sum is a plain sum and the two are added once,
+        // so an element keeps a plain sum's rounding (and one more on the subnormal grid, under 2^-1074); the magnitudes go the
+        // same way. Before, every product with a subnormal was an assist: 7 to 7.7 times as long as the subnormals 2^80 up
+        // (round 379).
+        private static void SplitPass(double[] a, double[] b, double[] result, double[] magnitude)
+        {
+            // One array for both sums, the 2^600 one from L on: each product of b's taps goes to its sum by the tap's offset,
+            // in one loop over b with no operand subnormal (b's subnormal taps 2^600 up, and 0 where the row's factor is
+            // subnormal too). A row against b twice, zeros in place of the other kind, was 1.5 times as long as the
+            // subnormals 2^80 up, and b in runs of each kind twice as long when the runs were short (round 379).
+            int L = result.Length;
+            var sums = new double[2 * L];
+            var sizes = new double[2 * L];
+            double[] all = new double[b.Length], normal = new double[b.Length];
+            var offset = new int[b.Length];
+            for (int j = 0; j < b.Length; j++)
+            {
+                bool sub = b[j] != 0 && Math.Abs(b[j]) < MinNormal;
+                all[j] = sub ? ScaleUp(b[j]) : b[j];
+                normal[j] = sub ? 0 : b[j];
+                offset[j] = sub ? L : 0;
+            }
+            for (int i = 0; i < a.Length; i++)
+            {
+                double ai = a[i];
+                if (ai != 0 && Math.Abs(ai) < MinNormal)
+                {
+                    double factor = ScaleUp(ai);
+                    for (int j = 0; j < normal.Length; j++)
+                    {
+                        double p = factor * normal[j];
+                        sums[L + i + j] += p;
+                        sizes[L + i + j] += Math.Abs(p) * 0.0009765625;     // 2^-10
+                    }
+                    continue;
+                }
+                for (int j = 0; j < all.Length; j++)
+                {
+                    double p = ai * all[j];
+                    int k = offset[j] + i + j;
+                    sums[k] += p;
+                    sizes[k] += Math.Abs(p) * 0.0009765625;                 // 2^-10
+                }
+            }
+            for (int k = 0; k < L; k++)
+            {
+                result[k] += sums[k];
+                result[k] += sums[L + k] * Down;
+                magnitude[k] += sizes[k];
+                magnitude[k] += sizes[L + k] * Down;
+            }
+        }
+
+        // The plain pass on inputs scaled up, without the products of two entries under 2^-511: such a product is subnormal
+        // (an assist), and under 2^-1022 against an element the pass settles, at least 2^-970 times 2^up (64 or more), so
+        // only the plain sum's rounding moves. With each input 2^490 up, the products of a subnormal tail with a kernel's
+        // tail were still subnormal, and took 6.6 times as long as a tail of normal samples under 2^-970 (round 379). A row
+        // under 2^-511 runs over b with its entries under 2^-511 set to 0 (b in runs of each kind was twice as long as
+        // before when the runs were short).
+        private static void ScaledPass(double[] a, double[] b, double[] result, double[] magnitude)
+        {
+            const double Small = 1.4916681462400413E-154;                   // 2^-511
+            var large = new double[b.Length];
+            for (int j = 0; j < b.Length; j++) large[j] = Math.Abs(b[j]) < Small ? 0 : b[j];
+            for (int i = 0; i < a.Length; i++)
+            {
+                double ai = a[i];
+                double[] from = ai != 0 && Math.Abs(ai) < Small ? large : b;
+                for (int j = 0; j < from.Length; j++)
+                {
+                    double p = ai * from[j];
+                    result[i + j] += p;
+                    magnitude[i + j] += Math.Abs(p) * 0.0009765625;         // 2^-10
+                }
+            }
         }
 
         // sum a[i]·b[k − i] over i = from..to rounded once: settled in doubles when that is certain, otherwise summed exactly.
@@ -325,7 +418,8 @@ namespace ToolBelt.Signal
         // with a bound on their rounding (so the bound is near 2^-106 of the terms, not 2^-53: a zero-sum kernel over a
         // constant settles in doubles instead of failing every element). The result is kept when it is further than that bound from a midpoint between doubles, or is exactly 0 with no error
         // at all. Products outside 2^-900 to 2^1000, where the splits are not exact, are left to the exact sum (tiny says one
-        // was under 2^-900, huge that one was past 2^1000 or the sum overflowed). Each product is taken times scale, a power of
+        // was under 2^-900, huge that one was past 2^1000 or the sum overflowed); scaled up, one under 2^-900 is dropped
+        // into the bound instead. Each product is taken times scale, a power of
         // two put on a factor it leaves exact, and the result is rounded to the multiples of scale·2^-1074 (where the
         // subnormal grid lies once scaled back). Scaled down (scale 2^-600), the scaled factor is the larger, at or above
         // 2^-422 for a product that is not refused, and the result is normal: every product is a multiple of its own size
@@ -334,7 +428,8 @@ namespace ToolBelt.Signal
         {
             result = 0;
             tiny = huge = false;
-            double s = 0, c = 0, e = 0, size = 0;
+            double s = 0, c = 0, e = 0, size = 0, dropped = 0;
+            int drops = 0;
             bool any = false, negativeZeros = true;                         // a product with no 0 factor; every one −0
             for (int i = from; i <= to; i++)
             {
@@ -361,6 +456,16 @@ namespace ToolBelt.Signal
                 double p = x * y;
                 if (!(Math.Abs(p) >= 1.1830521861667747E-271 && Math.Abs(p) <= 1.0715086071862673E+301 && Math.Abs(x) < 3.3484643974570854E+299 && Math.Abs(y) < 3.3484643974570854E+299)) // 2^-900, 2^1000, under 2^995
                 {
+                    // Scaled up, a product under 2^-900 (2^-1500 unscaled) is dropped and its size goes into the bound: it
+                    // is far under the grid the sum is rounded to. Refused, one product of two tail samples sent the
+                    // element to the exact sum, and a subnormal tail through a kernel with a tail of its own took 8 times
+                    // as long as through the kernel's head alone (round 379).
+                    if (scale > 1 && Math.Abs(p) < 1.1830521861667747E-271)
+                    {
+                        dropped += Math.Abs(p);
+                        drops++;
+                        continue;
+                    }
                     tiny = Math.Abs(p) < 1.1830521861667747E-271;
                     huge = !tiny;
                     return false;
@@ -391,7 +496,7 @@ namespace ToolBelt.Signal
             // checks below cost twice the loop, so [1, −1] over a sine took 2.5 times as long as over noise. Scaled too: the
             // caller's scaling back by a power of two rounds the exact sum once (to the subnormal grid, or ∞). Taken only at
             // scale 1, [1, −1] over a sine of 2^-900 took 2.7 times as long as of 2^-890.
-            if (c == 0 && size == 0 && s != 0)
+            if (c == 0 && size == 0 && drops == 0 && s != 0)
             {
                 result = s;
                 return true;
@@ -401,8 +506,10 @@ namespace ToolBelt.Signal
             int n = to - from + 1;
             double w0 = s + c, u0 = w0 - s, d0 = (s - (w0 - u0)) + (c - u0);
             double rest = d0 + e;
-            double bound = size == 0 ? 0                                    // no e at all: rest = d0 exactly
-                : WithSubnormals(size * (2 * n + 2) * 2.2204460492503131e-16 + Math.Abs(rest) * 2.2204460492503131e-16, n);
+            // A dropped product is within 2^-1075 of its rounded size, and their sum within n·2^-52 of it relatively.
+            double bound = size == 0 && drops == 0 ? 0                      // no e at all: rest = d0 exactly
+                : WithSubnormals(size * (2 * n + 2) * 2.2204460492503131e-16 + Math.Abs(rest) * 2.2204460492503131e-16
+                    + dropped * (1 + (n + 1.0) * 2.2204460492503131e-16), n);
             double w = w0 + rest, u = w - w0, d = (w0 - (w - u)) + (rest - u);
             if (w == 0)
             {

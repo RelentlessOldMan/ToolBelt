@@ -157,18 +157,29 @@ namespace ToolBelt.Signal
         // then q = sum / n is checked by splitting q·n exactly into a double and its error (Dekker): q is kept when the sum
         // minus q·n is further than the bounds from half of n's gap around q (q's neighbours are tried next). Only a mean
         // near a midpoint, or outside 2^-900 to 2^990/n, is left to the exact sum. The entries are taken times scale, a
-        // power of two that leaves them exact, or within slack in all of the rounded sum. mean is left at the first q tried
-        // when it is not settled, for the caller to see its size. A scale of 0 takes the entries in units of 2^-1074 (a
+        // power of two that leaves them exact, or within slack in all of the rounded sum; at scale 1 subnormal entries are
+        // left out, their sizes in the bound. mean is left at the first q tried when it is not settled, for the caller to
+        // see its size. A scale of 0 takes the entries in units of 2^-1074 (a
         // subnormal one from its mantissa) and settles a subnormal mean on that grid, the mean itself returned.
         private static bool TryMean(double[] window, double scale, out double mean, double slack = 0)
         {
             bool whole = scale == 0;
             mean = 0;
             int count = window.Length;
-            double s = -0.0, c = 0, d = 0, size = 0;                         // from −0: a sum of −0 entries is −0 ([−0] gave +0)
+            double s = -0.0, c = 0, d = 0, size = 0, tiny = 0;               // from −0: a sum of −0 entries is −0 ([−0] gave +0)
             for (int j = 0; j < count; j++)
             {
-                double x = whole ? InUnits(window[j]) : scale == Up ? ScaleUp(window[j]) : window[j] * scale, sum = s + x, v = sum - s, e = (s - (sum - v)) + (x - v);
+                double w = window[j];
+                // At scale 1 a subnormal entry is left out and its size, in units of 2^-1074 from its mantissa, goes into the
+                // bound: each one was a microcode assist in every sum it entered, and a window with a subnormal tail took 5 to
+                // 8.5 times as long as with the tail 2^80 up (round 379). Their total is a sum of whole numbers, within
+                // count·2^-53 of itself relatively.
+                if (scale == 1 && Math.Abs(w) < 2.2250738585072014E-308 && w != 0)   // 2^-1022
+                {
+                    tiny += BitConverter.DoubleToInt64Bits(w) & 0xFFFFFFFFFFFFFL;
+                    continue;
+                }
+                double x = whole ? InUnits(w) : scale == Up ? ScaleUp(w) : w * scale, sum = s + x, v = sum - s, e = (s - (sum - v)) + (x - v);
                 s = sum;
                 double c1 = c + e, v1 = c1 - c, e1 = (c - (c1 - v1)) + (e - v1);
                 c = c1;
@@ -179,6 +190,7 @@ namespace ToolBelt.Signal
             // The errors are summed with their own errors kept too: summed plainly, the bound (count roundings, each a part
             // of the errors' total) grew as the square of the length, and every window near 2^26 or longer went exact (Hann of
             // 2^26 + 1 took 5.9 s for 0.09 s), as did [2^60, 1, …, 1, −2^60] at any length.
+            if (tiny != 0) slack += tiny * (1 + count * 2.2204460492503131e-16) * double.Epsilon + double.Epsilon;   // rounded up
             double bound = size * count * 4.4408920985006262e-16 + slack;    // count roundings of d, each under 2^-53 of size
             double m = count, q = (s + (c + d)) / m;
             mean = q;

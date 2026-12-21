@@ -74,7 +74,14 @@ namespace ToolBelt.Signal
             // (6.2434219313738834e144, 6.243479082300001e144, 6.243452974771369e144). Close values subtract exactly.
             double denom = (left - center) + (right - center);
             if (denom == 0) return (0, center);
-            double delta = 0.5 * (left - right) / denom;
+            // A subnormal left − right lost its last bit to the halving: (3·2^-1074, 2^-400, 0) gave an offset 33% off, and
+            // (2^-1074, 1e-100, 0) gave −0 for −1.2e-224 (round 379; only peaks under 2^-400 are scaled up). Halved after
+            // the division instead, where the quotient is normal (it is under 2^53, so the halving cannot overflow) and the
+            // halving exact.
+            double difference = left - right;
+            double delta = Math.Abs(difference) < 4.4501477170144028E-308       // 2^-1021
+                ? difference / denom * 0.5
+                : 0.5 * difference / denom;
             return (delta, center - 0.25 * (left - right) * delta);
         }
 

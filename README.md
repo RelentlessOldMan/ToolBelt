@@ -902,6 +902,7 @@ tests/
       SignalReview376Tests.cs (round 376: Convolve, EquivalentNoiseBandwidth and pulse levels on subnormal records, timed and against exact references)
       SignalReview377Tests.cs (round 377: Fft and Hilbert on records with tails far below the peak, timed and against the record scaled by a power of two)
       SignalReview378Tests.cs (round 378: Hampel, SpectralPeak and Hilbert on subnormal records and rates, timed and against the record scaled by a power of two; Hampel's even-window median)
+      SignalReview379Tests.cs (round 379: Convolution, PulseMeasurements and CoherentGain on subnormal samples beside peaks, timed and against exact sums and means; Parabolic's subnormal neighbours; Unwrap at a jump of exactly ±π)
     Objects/
       ActivatorUtilsTests.cs
       AttributeCacheTests.cs

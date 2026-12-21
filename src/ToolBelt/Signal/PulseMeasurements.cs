@@ -83,13 +83,41 @@ namespace ToolBelt.Signal
             // its product could be subnormal, each an assist, and a record whose tail lay 2^-1022 of its range from lo took 5
             // times as long as one 2^80 further (round 376).
             double first = halfRange * 8.6736173798840355E-19;              // 2^-60
+            // Only a record with a peak from 2^423 holds samples under 2^-938 here (Scaled moved any other up), so `first` is
+            // at least 2^361: such a sample is in bin 0 beside a low end under `first`, and beside any other (at least 2^361)
+            // where 0 is, its half being under half an ulp of the low end's, all without the arithmetic. Their mean is kept
+            // apart, 2^600 up and exact from the bits: each subnormal operand and each step under 2^-1022 was an assist, and a
+            // record with a subnormal tail took 4 times as long as with the tail 2^80 up, its low level rounded to the 2^-1074
+            // grid at every step besides (round 379).
+            var smallCounts = new int[Bins];
+            var smallMeans = new double[Bins];
+            bool anySmall = false;
+            double fromZero = -(lo / 2);
+            bool belowFirst = Math.Abs(lo) < first;
             foreach (double v in samples)
             {
+                int b;
+                if (Math.Abs(v) < 4.303918780958246E-283 && v != 0)   // 2^-938
+                {
+                    b = belowFirst ? 0 : (int)Math.Min(Bins - 1, Math.Floor(fromZero / halfRange * Bins));
+                    anySmall = true;
+                    counts[b]++;
+                    smallCounts[b]++;
+                    smallMeans[b] += (ScaleUp(v) - smallMeans[b]) / smallCounts[b];
+                    continue;
+                }
                 double d = v / 2 - lo / 2;
-                int b = d < first ? 0 : (int)Math.Min(Bins - 1, Math.Floor(d / halfRange * Bins));
+                b = d < first ? 0 : (int)Math.Min(Bins - 1, Math.Floor(d / halfRange * Bins));
                 counts[b]++;
-                means[b] += (v - means[b]) / counts[b];
+                means[b] += (v - means[b]) / (counts[b] - smallCounts[b]);
             }
+            if (anySmall)
+                for (int b = 0; b < Bins; b++)
+                {
+                    if (smallCounts[b] == 0) continue;
+                    double small = smallMeans[b] * Down;
+                    means[b] = smallCounts[b] == counts[b] ? small : means[b] + (small - means[b]) * ((double)smallCounts[b] / counts[b]);
+                }
             int low = 0, high = Bins - 1;
             for (int b = 1; b < Bins / 2; b++) if (counts[b] > counts[low]) low = b;
             for (int b = Bins - 2; b >= Bins / 2; b--) if (counts[b] > counts[high]) high = b;

@@ -22,8 +22,8 @@ namespace ToolBelt.Signal
 
         /// <summary>
         /// Unwraps <paramref name="phase"/> (radians): wherever a successive difference is at least <paramref name="tolerance"/>
-        /// in magnitude, whole turns of 2π are added or removed to bring it into (−π, π], as NumPy's <c>unwrap</c> (with
-        /// <c>discont</c>) and MATLAB's <c>unwrap</c> (with <c>tol</c>) do. A tolerance below π therefore acts like π (a
+        /// in magnitude, whole turns of 2π are added or removed to bring it into [−π, π] (a jump of exactly ±π keeps its
+        /// sign), as NumPy's <c>unwrap</c> (with <c>discont</c>) and MATLAB's <c>unwrap</c> (with <c>tol</c>) do. A tolerance below π therefore acts like π (a
         /// jump already within π is left alone); one above π leaves jumps below it alone. Phases must be finite.
         /// </summary>
         public static double[] Unwrap(double[] phase, double tolerance = Math.PI)
@@ -43,7 +43,7 @@ namespace ToolBelt.Signal
                     throw new ArgumentException($"Phase[{i}] is {phase[i]}; phases must be finite.", nameof(phase));
                 if (i == 0) continue;
                 double delta = phase[i] - phase[i - 1];
-                // A jump at the tolerance is corrected, and into (−π, π]: correcting only past it, and only to within it, left
+                // A jump at the tolerance is corrected, and into [−π, π]: correcting only past it, and only to within it, left
                 // [0, 10] at tolerance 4 as [0, 3.72] where NumPy gives [0, −2.57].
                 if (Math.Abs(delta) >= tolerance)
                 {
