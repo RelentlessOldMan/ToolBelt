@@ -905,6 +905,7 @@ tests/
       SignalReview379Tests.cs (round 379: Convolution, PulseMeasurements and CoherentGain on subnormal samples beside peaks, timed and against exact sums and means; Parabolic's subnormal neighbours; Unwrap at a jump of exactly ±π)
       SignalReview380Tests.cs (round 380: EnvelopeFollower on records under 2^-900, bit for bit against the old arithmetic and timed against the record scaled by a power of two)
       SignalReview381Tests.cs (round 381: EnvelopeFollower where the product is subnormal, bit for bit against the old arithmetic and timed against the record scaled by a power of two)
+      SignalReview384Tests.cs (round 384: EnvelopeFollower with a subnormal weight, bit for bit against the old arithmetic, product ties, and timed against a normal weight)
     Objects/
       ActivatorUtilsTests.cs
       AttributeCacheTests.cs

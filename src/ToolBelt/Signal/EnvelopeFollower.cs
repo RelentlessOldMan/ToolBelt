@@ -16,10 +16,10 @@ namespace ToolBelt.Signal
         // The weights of the new level (1 − a for the pole a), kept rather than a: once τ·fs passed about 2^53, a rounded to 1
         // and the envelope froze (τ·fs = 1e17 left it at 0 after a million samples).
         private readonly double _attack, _release;
-        // Per weight, where Next is worked 2^600 up and the scaled step under which the product rounds to 0 (see Near); the
+        // Per weight, g·2^600, where Next is worked 2^600 up and the step under which the product rounds to 0 (see Near); the
         // larger of the two weights' near and product for Next's tests.
-        private readonly double _attackNear, _attackProduct, _attackZero, _releaseNear, _releaseProduct, _releaseZero;
-        private readonly double _near, _product;
+        private readonly double _attackUp, _attackNear, _attackProduct, _attackZero;
+        private readonly double _releaseUp, _releaseNear, _releaseProduct, _releaseZero, _near, _product;
 
         /// <param name="sampleRate">Samples per second.</param>
         /// <param name="attackSeconds">Rise time constant (0 = follow rises instantly).</param>
@@ -31,8 +31,10 @@ namespace ToolBelt.Signal
             if (!(releaseSeconds >= 0) || double.IsInfinity(releaseSeconds)) throw new ArgumentOutOfRangeException(nameof(releaseSeconds), releaseSeconds, "Must be non-negative and finite.");
             _attack = Coefficient(attackSeconds, sampleRate);
             _release = Coefficient(releaseSeconds, sampleRate);
-            Near(_attack, out _attackNear, out _attackProduct, out _attackZero);
-            Near(_release, out _releaseNear, out _releaseProduct, out _releaseZero);
+            _attackUp = ScaleUp(_attack);
+            _releaseUp = ScaleUp(_release);
+            Near(_attack, _attackUp, out _attackNear, out _attackProduct, out _attackZero);
+            Near(_release, _releaseUp, out _releaseNear, out _releaseProduct, out _releaseZero);
             _near = Math.Max(_attackNear, _releaseNear);
             _product = Math.Max(_attackProduct, _releaseProduct);
         }
@@ -72,25 +74,89 @@ namespace ToolBelt.Signal
             else
             {
                 double step = level - Value;                             // can overflow only after Reset to a huge negative
+                // a subnormal weight and a normal step (with a step of 0 or a subnormal one the product is 0: no assist)
+                if (g < 2.2250738585072014E-308 && g != 0 && !(Math.Abs(step) < 2.2250738585072014E-308))   // 2^-1022
+                    SmallNext(level, size, g);
                 // The convex form can't overflow either (Value + (g·level − g·Value) did once g > 0.5: ∞ after Reset(−Max)).
-                Value = double.IsInfinity(step) ? (1 - g) * Value + g * level : Value + g * step;
+                else Value = double.IsInfinity(step) ? (1 - g) * Value + g * level : Value + g * step;
             }
             return Value;
         }
 
-        // For the weight g: near, the smaller of the level and |Value| under which Next is worked 2^600 up; product, the size
-        // under which g·size is subnormal; zero, the step 2^600 up under which g·step rounds to 0 (under 2^-476/g, so the
-        // product is under 2^-475, half the grid's unit there). Where the smaller is at least 2^-968/g (and not 0) neither is
-        // subnormal, and the difference is 0 or over the smaller's ulp, over 2^-1021/g, so it and the product are normal: no
-        // subnormal operand anywhere but in a sum that crosses 0 after a Reset to a negative value. A weight of 1 sets the
-        // level, with no arithmetic, a subnormal weight is a subnormal operand 2^600 up too (R381-1), and with a weight of 0
-        // the plain step on a subnormal record is as fast as on the record 2^600 up (scaled it was 1.8 times, R381-3): never.
-        private static void Near(double g, out double near, out double product, out double zero)
+        // For the weight g, up = g·2^600: near, the smaller of the level and |Value| under which Next is worked 2^600 up;
+        // product, the size under which g·size is subnormal; zero, the step 2^600 up under which g·step rounds to 0 (under
+        // 2^-476/g, so the product is under 2^-475, half the grid's unit there), or for SmallNext the step under which
+        // up·step is under 2^-476. Where the smaller is at least 2^-968/g (and not 0) neither is subnormal, and the
+        // difference is 0 or over the smaller's ulp, over 2^-1021/g, so it and the product are normal: no subnormal operand
+        // anywhere but in a sum that crosses 0 after a Reset to a negative value. A weight of 1 sets the level, with no
+        // arithmetic, and a subnormal one takes SmallNext: never.
+        private static void Near(double g, double up, out double near, out double product, out double zero)
         {
-            if (g == 1 || g < 2.2250738585072014E-308) { near = product = zero = 0; return; }            // 2^-1022
+            if (g == 1 || g < 2.2250738585072014E-308)                                         // 2^-1022
+            {
+                near = product = 0;
+                zero = 5.1253327236687385E-144 / up;                                           // 2^-476; ∞ for a weight of 0
+                return;
+            }
             near = 4.008336720017946E-292 / g;                                                 // 2^-968
             product = 4.4501477170144028E-308 / g;                                             // 2^-1021
-            zero = 5.1253327236687385E-144 / g;                                                 // 2^-476
+            zero = 5.1253327236687385E-144 / g;
+        }
+
+        // Next for a subnormal weight (τ·fs over about 4.5e307), a subnormal operand in every product: an ordinary record
+        // was 3 to 5 times as long as with a normal weight (R381-1). The product is formed as up·step, which is normal
+        // wherever it is formed, and is under 2^-1022 for any step under 2^-422/up, over 2^-52. With the level and |Value|
+        // both under half of zero (over 2^-55) the step is under zero (it is at most level + size), so the product rounds
+        // to 0 and the envelope stays. With |Value| at least 2^-968 the step is 0 or normal (see Near), and a product under
+        // 2^-1022 is under half Value's ulp: the sum is Value. With a smaller envelope the level is over 2^-55, so the step
+        // is the level, exactly (|Value| is under half its ulp), and a product under 2^-1022 is rounded to whole units of
+        // 2^-1074 (as a subnormal product rounds, Dekker's error deciding a tie) and added as the subnormal it is (on this
+        // path a sum of subnormals took no assist; adding it in integer units was slower). The same bits; worked 2^600 up
+        // as in TinyNext instead, an envelope rising from 0 was about twice as long as with a normal weight. Called only for
+        // a normal step: with the call a held level or silence was 1.5 to 1.8 times as long as the plain step, whose
+        // product is then 0, and a weight of 0, never called, 1.3 times.
+#if !NETSTANDARD2_0
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+#endif
+        private void SmallNext(double level, double size, double g)
+        {
+            double up, zero;
+            if (level > Value) { up = _attackUp; zero = _attackZero; }
+            else { up = _releaseUp; zero = _releaseZero; }
+            double half = 0.5 * zero;
+            if (!(level < half && size < half))
+            {
+                if (size < 4.008336720017946E-292)                              // 2^-968: a rise, by the level
+                {
+                    if (!(level < zero))
+                    {
+                        double q = up * level;
+                        if (!(q < 9.232978617785736E-128)) { Value += q * 2.409919865102884E-181; return; }  // 2^-422; 2^-600
+                        double a = q * 4.877732109868738E+142;                  // 2^474, exact, under 2^52
+                        double r = (a + 4503599627370496.0) - 4503599627370496.0;   // 2^52: a rounded, ties to even
+                        double d = a - r;                                       // exact
+                        if (d == 0.5 || d == -0.5)
+                        {
+                            double error = ProductError(up, level, q);         // a tie in q: the exact product decides
+                            if (error > 0 && d > 0) r += 1;
+                            else if (error < 0 && d < 0) r -= 1;
+                        }
+                        Value += BitConverter.Int64BitsToDouble((long)r);
+                        return;
+                    }
+                }
+                else
+                {
+                    double step = level - Value;
+                    if (double.IsInfinity(step)) { Value = (1 - g) * Value + g * level; return; }   // after Reset(−huge)
+                    if (!(Math.Abs(step) < zero))
+                    {
+                        double q = up * step;
+                        if (!(Math.Abs(q) < 9.232978617785736E-128)) { Value += q * 2.409919865102884E-181; return; }
+                    }
+                }
+            }
+            if (Value == 0) Value = 0;                                          // −0 plus the product +0 is +0
         }
 
         private double _up;                                                 // Value·2^600 while _scaled
@@ -193,8 +259,8 @@ namespace ToolBelt.Signal
         }
 
         // g·step − p exactly (Dekker): it is used where p is between 2^-476 and 2^-422, so step is at most 2^-422/g, at most
-        // 2^600 as g is normal, and no split overflows; the partial products are about p·2^-54 at least, so none
-        // underflows (the low half of a g near 2^-1022 is subnormal but exact).
+        // 2^600 as g is normal (2^52 for SmallNext's g·2^600, at least 2^-474), and no split overflows; the partial products
+        // are about p·2^-54 at least, so none underflows (the low half of a g near 2^-1022 is subnormal but exact).
         private static double ProductError(double g, double step, double p)
         {
             const double Split = 134217729;                                 // 2^27 + 1
