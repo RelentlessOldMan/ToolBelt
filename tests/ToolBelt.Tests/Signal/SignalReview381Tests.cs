@@ -167,6 +167,24 @@ namespace ToolBelt.Tests.Signal
             Check.True(!double.IsNaN(sink));
         }
 
+        // R381-3: with a weight of 0 round 381 worked a subnormal record 2^600 up, 1.8 times as long as the plain step, which
+        // is as fast as on a record of zeros, which never takes the scaled path (a reference with a weight above 0 is no
+        // good: a random record's rises and falls mispredict, as slow as the scaled path).
+        public void EnvelopeFollower_ZeroWeight_SubnormalRecord_IsNotSlow()
+        {
+            var random = new Random(3815);
+            var tiny = new double[200000];
+            for (int i = 0; i < tiny.Length; i++) tiny[i] = BitConverter.Int64BitsToDouble((long)(random.NextDouble() * (1L << 52)));
+            var plain = new double[tiny.Length];
+            var a = new EnvelopeFollower(1e308, 1e308, 1e308);
+            var b = new EnvelopeFollower(1e308, 1e308, 1e308);
+            Check.Equal(0.0, Weight(a, "_attack"));
+            double sink = 0;
+            CheckFast(() => { a.Reset(); foreach (double x in tiny) a.Next(x); sink += a.Value; },
+                      () => { b.Reset(); foreach (double x in plain) b.Next(x); sink += b.Value; }, 1.3, 0.2, "EnvelopeFollower, a weight of 0 on a subnormal record");
+            Check.True(!double.IsNaN(sink));
+        }
+
         private static void Timed(double tau, double start, double[] tiny, string what, double rate = 1000)
         {
             var plain = new double[tiny.Length];

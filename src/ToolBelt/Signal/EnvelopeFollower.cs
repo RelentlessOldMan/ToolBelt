@@ -69,13 +69,14 @@ namespace ToolBelt.Signal
         // product is under 2^-475, half the grid's unit there). Where the smaller is at least 2^-968/g (and not 0) neither is
         // subnormal, and the difference is 0 or over the smaller's ulp, over 2^-1021/g, so it and the product are normal: no
         // subnormal operand anywhere but in a sum that crosses 0 after a Reset to a negative value. A weight of 1 sets the
-        // level, with no arithmetic, and a subnormal weight is a subnormal operand 2^600 up too (R381-1): never.
+        // level, with no arithmetic, a subnormal weight is a subnormal operand 2^600 up too (R381-1), and with a weight of 0
+        // the plain step on a subnormal record is as fast as on the record 2^600 up (scaled it was 1.8 times, R381-3): never.
         private static void Near(double g, out double near, out double product, out double zero)
         {
-            if (g == 1 || (g > 0 && g < 2.2250738585072014E-308)) { near = product = zero = 0; return; }   // 2^-1022
-            near = g == 0 ? 4.008336720017946E-292 : 4.008336720017946E-292 / g;              // 2^-968
-            product = g == 0 ? 4.4501477170144028E-308 : 4.4501477170144028E-308 / g;          // 2^-1021
-            zero = 5.1253327236687385E-144 / g;                                                 // 2^-476; ∞ for 0
+            if (g == 1 || g < 2.2250738585072014E-308) { near = product = zero = 0; return; }            // 2^-1022
+            near = 4.008336720017946E-292 / g;                                                 // 2^-968
+            product = 4.4501477170144028E-308 / g;                                             // 2^-1021
+            zero = 5.1253327236687385E-144 / g;                                                 // 2^-476
         }
 
         private double _up;                                                 // Value·2^600 while _scaled
