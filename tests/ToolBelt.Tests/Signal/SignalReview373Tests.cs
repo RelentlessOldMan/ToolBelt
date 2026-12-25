@@ -168,8 +168,8 @@ namespace ToolBelt.Tests.Signal
                         : (1 + rng.NextDouble()) * Math.Pow(2, rng.Next(-1074, 1023)));
                 if (trial % 5 == 0) w[n - 1] = -w[0];
                 var args = new object[] { w, 0 };
-                double got = (double)method.Invoke(null, args);
-                int exponent = (int)args[1];
+                double got = (double)method!.Invoke(null, args)!;
+                int exponent = (int)args[1]!;
                 BigInteger sum = 0;
                 foreach (double v in w) sum += Units(v);
                 if (sum.IsZero) { Same(got, 0, "zero sum " + trial); continue; }

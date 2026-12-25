@@ -90,7 +90,7 @@ namespace ToolBelt.Tests.Signal
         private delegate double FrequencyStep(double a, double b, double r, int er, double rate);
 
         private static MethodInfo Private(string name, params Type[] types)
-            => typeof(Hilbert).GetMethod(name, BindingFlags.NonPublic | BindingFlags.Static, null, types, null);
+            => typeof(Hilbert).GetMethod(name, BindingFlags.NonPublic | BindingFlags.Static, null, types, null)!;
 
         private static FrequencyStep Step => (FrequencyStep)Private("Frequency", typeof(double), typeof(double), typeof(double), typeof(int), typeof(double))
             .CreateDelegate(typeof(FrequencyStep));
@@ -101,8 +101,8 @@ namespace ToolBelt.Tests.Signal
         // The rate as r·2^er with r in [1, 2), as InstantaneousFrequency splits it.
         private static (double R, int Er) Split(double rate)
         {
-            int er = (int)Private("Exponent", typeof(double)).Invoke(null, new object[] { rate });
-            double r = (double)Private("Scale", typeof(double), typeof(int)).Invoke(null, new object[] { rate, er });
+            int er = (int)Private("Exponent", typeof(double)).Invoke(null, new object[] { rate })!;
+            double r = (double)Private("Scale", typeof(double), typeof(int)).Invoke(null, new object[] { rate, er })!;
             return (r, er);
         }
 

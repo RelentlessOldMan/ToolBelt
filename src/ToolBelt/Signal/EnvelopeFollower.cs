@@ -16,8 +16,10 @@ namespace ToolBelt.Signal
         // The weights of the new level (1 − a for the pole a), kept rather than a: once τ·fs passed about 2^53, a rounded to 1
         // and the envelope froze (τ·fs = 1e17 left it at 0 after a million samples).
         private readonly double _attack, _release;
-        // Per weight, where Next is worked 2^600 up and the scaled step under which the product rounds to 0 (see Near).
-        private readonly double _attackNear, _attackProduct, _attackZero, _releaseNear, _releaseProduct, _releaseZero, _near;
+        // Per weight, where Next is worked 2^600 up and the scaled step under which the product rounds to 0 (see Near); the
+        // larger of the two weights' near and product for Next's tests.
+        private readonly double _attackNear, _attackProduct, _attackZero, _releaseNear, _releaseProduct, _releaseZero;
+        private readonly double _near, _product;
 
         /// <param name="sampleRate">Samples per second.</param>
         /// <param name="attackSeconds">Rise time constant (0 = follow rises instantly).</param>
@@ -32,6 +34,7 @@ namespace ToolBelt.Signal
             Near(_attack, out _attackNear, out _attackProduct, out _attackZero);
             Near(_release, out _releaseNear, out _releaseProduct, out _releaseZero);
             _near = Math.Max(_attackNear, _releaseNear);
+            _product = Math.Max(_attackProduct, _releaseProduct);
         }
 
         /// <summary>The current envelope value.</summary>
@@ -49,8 +52,19 @@ namespace ToolBelt.Signal
             // rises and falls 1.2 times as long)
             if ((level < _near && level != 0) || (size < _near && size != 0))
             {
-                double scaled = TinyNext(level, size);
-                if (!double.IsNaN(scaled)) return scaled;
+                // With one of them at least 2^-968 the difference is 0 or normal (over the smaller's ulp, or half the
+                // larger), and so is the new envelope (at least (1 − g)·|Value| falling, with 1 − g at least 2^-53, or the
+                // envelope plus the product rising), so the difference is formed to test it: worked 2^600 up only where the
+                // product can be subnormal (a difference under product), as subnormal levels under an envelope near 1,
+                // every operation normal, were 1.9 to 2.7 times as long 2^600 up (R381-3). Under 2^-968 the difference can
+                // itself be subnormal: formed first, a held level near 1e-300 was 5 times as long.
+                double difference;
+                if ((level < 4.008336720017946E-292 && size < 4.008336720017946E-292)                // 2^-968
+                    || ((difference = Math.Abs(level - Value)) < _product && difference != 0))
+                {
+                    double scaled = TinyNext(level, size);
+                    if (!double.IsNaN(scaled)) return scaled;
+                }
             }
             _scaled = false;
             double g = level > Value ? _attack : _release;

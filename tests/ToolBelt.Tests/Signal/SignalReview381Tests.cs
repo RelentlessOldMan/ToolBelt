@@ -185,6 +185,44 @@ namespace ToolBelt.Tests.Signal
             Check.True(!double.IsNaN(sink));
         }
 
+        // R381-3: round 381 worked a step 2^600 up wherever the level or the envelope was under the bound, so subnormal levels
+        // under a normal envelope, where the difference, the product and the sum are all normal, were 2.7 and 2.3 times as
+        // long as the same record with zeros for the subnormals (which never takes the scaled path), and a level held at a
+        // small envelope steps by 0 and needs no scaling either.
+        public void EnvelopeFollower_SubnormalLevelsUnderANormalEnvelope_AreNotSlow()
+        {
+            var random = new Random(3816);
+            var tiny = new double[200000];
+            var mixed = new double[tiny.Length];
+            for (int i = 0; i < tiny.Length; i++)
+            {
+                tiny[i] = BitConverter.Int64BitsToDouble((long)(random.NextDouble() * (1L << 52)));
+                mixed[i] = random.Next(4) == 0 ? random.NextDouble() : tiny[i];
+            }
+            var zeros = new double[tiny.Length];
+            var mixedZeros = new double[tiny.Length];
+            for (int i = 0; i < tiny.Length; i++) mixedZeros[i] = mixed[i] < 2.2250738585072014E-308 ? 0 : mixed[i];
+            double sink = 0;
+            var a = new EnvelopeFollower(1000, 1e100, 1e100);
+            var b = new EnvelopeFollower(1000, 1e100, 1e100);
+            CheckFast(() => { a.Reset(1); foreach (double x in tiny) a.Next(x); sink += a.Value; },
+                      () => { b.Reset(1); foreach (double x in zeros) b.Next(x); sink += b.Value; }, 1.3, 0.2, "EnvelopeFollower, subnormal levels under an envelope of 1");
+            var c = new EnvelopeFollower(48000, 0.001, 0.1);
+            var d = new EnvelopeFollower(48000, 0.001, 0.1);
+            CheckFast(() => { c.Reset(); foreach (double x in mixed) c.Next(x); sink += c.Value; },
+                      () => { d.Reset(); foreach (double x in mixedZeros) d.Next(x); sink += d.Value; }, 1.3, 0.2, "EnvelopeFollower, subnormal levels between normal ones");
+            // a level held at the envelope, 1e-290, over 2^-968 but under near: no step at all
+            var held = new double[1000000];
+            var ones = new double[held.Length];
+            for (int i = 0; i < held.Length; i++) { held[i] = 1e-290; ones[i] = 1; }
+            var e = new EnvelopeFollower(48000, 0.001, 0.001);
+            var f = new EnvelopeFollower(48000, 0.001, 0.001);
+            Check.True(1e-290 < Weight(e, "_near"));
+            CheckFast(() => { e.Reset(1e-290); foreach (double x in held) e.Next(x); sink += e.Value; },
+                      () => { f.Reset(1); foreach (double x in ones) f.Next(x); sink += f.Value; }, 1.3, 0.2, "EnvelopeFollower, a level held at the envelope");
+            Check.True(!double.IsNaN(sink));
+        }
+
         private static void Timed(double tau, double start, double[] tiny, string what, double rate = 1000)
         {
             var plain = new double[tiny.Length];
