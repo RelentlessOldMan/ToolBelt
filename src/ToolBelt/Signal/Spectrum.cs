@@ -304,8 +304,10 @@ namespace ToolBelt.Signal
             double ql = (((y - p) - pe) + yl) / divisor;                    // units ≈ q + ql; y − p exact
             double g = Math.Round(q), d = (q - g) + ql;                     // q − g exact
             // ql can pass 1 (a² + b² rounded in sh), so d's own nearest whole number moves g: one step left the reviewer's
-            // 4503599627370230.498 units at …231 (round 374). d − k is exact, both under 4.
+            // 4503599627370230.498 units at …231 (round 374). d − k is exact, both under 4. .NET Framework's Math.Round
+            // gives 0 for 0.5000000000000001 (in g too, which leaves d that, so this one step covers both; R374-3).
             double k = Math.Round(d);
+            if (k < d - 0.5) k += 1;
             g += k;
             d -= k;
             if (Math.Abs(Math.Abs(d) - 0.5) > q * 8.0779356694631609E-28) // 2^-90

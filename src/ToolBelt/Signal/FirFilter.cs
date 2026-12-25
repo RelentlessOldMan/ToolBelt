@@ -317,10 +317,10 @@ namespace ToolBelt.Signal
         // (hi − lo)·cos(π·m·(lo + hi)/2)·sinc(m·(hi − lo)/2), with nothing left to cancel.
         private static double BandTerm(double lo, double hi, double top, double m)
         {
-            if (lo == 0) return hi / top * Sinc(hi * m);
+            if (lo == 0) return hi / top * Sinc(hi, m);
             double width = hi - lo;
             if (m == 0) return width / top;
-            return width / top * CosPiHalfSum(m, lo, hi) * Sinc(m * width * 0.5);
+            return width / top * CosPiHalfSum(m, lo, hi) * Sinc(width, m * 0.5);
         }
 
         // cos(π·m·(lo + hi)/2) with the argument reduced exactly: by Nyquist the cosine sits next to a zero, where π·m·s
@@ -354,11 +354,20 @@ namespace ToolBelt.Signal
             return ((aHi * bHi - p) + aHi * bLo + aLo * bHi) + aLo * bLo;
         }
 
-        private static double Sinc(double x)
+        // sinc(c·m) with the sine's argument reduced exactly (c·m is split into a whole number, an exact fraction and the
+        // product's rounding error, as in CosPiHalfSum): next to a zero, sin(π·c·m) with π·c·m rounded was mostly rounding,
+        // and LowPass(5, 0.25000000000000006, 1)'s end taps were 10% off (R386-1). Under 1/2 nothing is near a zero (and c
+        // can be subnormal there, where the error term is inexact). A k one off (.NET Framework's Math.Round gives 0 for
+        // 0.5000000000000001) leaves r just past 1/2, as accurate.
+        private static double Sinc(double c, double m)
         {
+            double x = c * m;
             if (x == 0) return 1;
-            double px = Math.PI * x;
-            return Math.Sin(px) / px;
+            if (Math.Abs(x) < 0.5) return Math.Sin(Math.PI * x) / (Math.PI * x);
+            double k = Math.Round(x);
+            double r = (x - k) + ProductError(c, m, x);          // x − k exact
+            double s = Math.Sin(Math.PI * r) / (Math.PI * x);
+            return ((long)k & 1) == 0 ? s : -s;
         }
 
         // Symmetric windows (the ends both touch the taper), as filter design wants.

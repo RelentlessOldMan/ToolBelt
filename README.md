@@ -907,6 +907,7 @@ tests/
       SignalReview381Tests.cs (round 381: EnvelopeFollower where the product is subnormal, bit for bit against the old arithmetic and timed against the record scaled by a power of two)
       SignalReview384Tests.cs (round 384: EnvelopeFollower with a subnormal weight, bit for bit against the old arithmetic, product ties, and timed against a normal weight)
       SignalReview385Tests.cs (round 385: EnvelopeFollower's scaled-path routes, silence under a subnormal envelope and a held level with unequal weights, timed against the record 2^600 up)
+      SignalReview386Tests.cs (round 386: FIR low-pass and band-pass taps next to a sinc zero against exact reduction, Spectrum's subnormal amplitude just over half a unit)
     Objects/
       ActivatorUtilsTests.cs
       AttributeCacheTests.cs
@@ -1264,6 +1265,7 @@ tests/
       ChartsReview352Tests.cs (thirty-second pass: box plot fences past an overflowed reach, loose linear ticks from the first nice step that fits)
       DocsVizReviewRegressionTests.cs  (2026-10-05 review regressions: Documents and Visualization)
       ChartsReview358Tests.cs (round 358: Histogram.Bin's edges past .NET Framework's array limit)
+      ChartsReview386Tests.cs (round 386: a clipped dashed line's phase just over half a pixel)
     Resilience/
       RetryTests.cs
       CircuitBreakerTests.cs

@@ -479,7 +479,9 @@ namespace ToolBelt.Visualization
             int sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
             // Keep the dash phase of the part cut off the start.
             double cut = flip ? 1 - t1 : t0;
-            int step = dash == LineDash.Solid ? 0 : (int)(Math.Round(cut * Math.Max(Math.Abs(ddx), Math.Abs(ddy))) % (on + off));
+            double phase = cut * Math.Max(Math.Abs(ddx), Math.Abs(ddy)), whole = Math.Round(phase);
+            if (whole < phase - 0.5) whole += 1;                // .NET Framework rounds 0.5000000000000001 to 0 (R374-3)
+            int step = dash == LineDash.Solid ? 0 : (int)(whole % (on + off));
             int err = dx + dy, half = (thickness - 1) / 2;
             int cl = Math.Max(0, Px(area.Left)), ct = Math.Max(0, Px(area.Top));
             int cr = Math.Min(image.Width - 1, Px(area.Right)), cb = Math.Min(image.Height - 1, Px(area.Bottom));
