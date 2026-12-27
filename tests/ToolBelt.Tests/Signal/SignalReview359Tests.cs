@@ -16,15 +16,16 @@ namespace ToolBelt.Tests.Signal
         private static bool OnFramework => RuntimeInformation.FrameworkDescription.StartsWith(".NET Framework", StringComparison.Ordinal);
 
         // The slow input against the plain one, timed in turns (the best of three runs each, after one of each to warm up), so a
-        // burst of load slows both; three attempts, since load only slows code and one pass shows the speed is there. Until
-        // round 378 each side was timed once, apart.
+        // burst of load slows both; three attempts, each side's best over all of them compared once (R387-1, round 389:
+        // passing on any one attempt let a burst that slowed only the plain runs pass slow code). Until round 378 each side
+        // was timed once, apart.
         private static void CheckFast(Action slow, Action plain, double bound, double slack, string what)
         {
             for (int i = 0; i < 1; i++) { slow(); plain(); }
             string seen = "";
+            double a = double.MaxValue, b = double.MaxValue;
             for (int attempt = 0; attempt < 3; attempt++)
             {
-                double a = double.MaxValue, b = double.MaxValue;
                 for (int i = 0; i < 3; i++)
                 {
                     var watch = Stopwatch.StartNew();
@@ -34,10 +35,9 @@ namespace ToolBelt.Tests.Signal
                     plain();
                     b = Math.Min(b, watch.Elapsed.TotalMilliseconds);
                 }
-                if (a < bound * b + slack) return;
                 seen += " " + a + "/" + b + " ms";
             }
-            throw new CheckFailedException(what + ", slow/plain:" + seen);
+            if (!(a < bound * b + slack)) throw new CheckFailedException(what + ", slow/plain:" + seen);
         }
 
         // A list that claims a length without holding it: nothing past the limit is allocated.

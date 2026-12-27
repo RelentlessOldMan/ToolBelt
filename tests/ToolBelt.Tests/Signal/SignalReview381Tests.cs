@@ -29,17 +29,20 @@ namespace ToolBelt.Tests.Signal
             return (a, b);
         }
 
-        // Three attempts: load only slows code, so one pass shows the speed is there.
+        // Three attempts, each side's best over all of them compared once: load only slows code, and passing on
+        // any one attempt let a burst that slowed only the plain runs pass slow code (R387-1, round 389).
         private static void CheckFast(Action slow, Action plain, double bound, double slack, string what)
         {
             string seen = "";
+            double a = double.MaxValue, b = double.MaxValue;
             for (int attempt = 0; attempt < 3; attempt++)
             {
-                var (a, b) = TimePair(slow, plain);
-                if (a < bound * b + slack) return;
-                seen += " " + a + "/" + b + " ms";
+                var (x, y) = TimePair(slow, plain);
+                a = Math.Min(a, x);
+                b = Math.Min(b, y);
+                seen += " " + x + "/" + y + " ms";
             }
-            throw new CheckFailedException(what + ", slow/plain:" + seen);
+            if (!(a < bound * b + slack)) throw new CheckFailedException(what + ", slow/plain:" + seen);
         }
 
         // Value + g·(level − Value) as Next worked it before round 380, with the subnormal arithmetic the hardware does.
@@ -129,10 +132,10 @@ namespace ToolBelt.Tests.Signal
         public void EnvelopeFollower_SubnormalProduct_IsNotSlow()
         {
             var random = new Random(3811);
-            var subnormal = new double[200000];
+            var subnormal = new double[1000000];
             for (int i = 0; i < subnormal.Length; i++) subnormal[i] = BitConverter.Int64BitsToDouble((long)(random.NextDouble() * (1L << 52)));
             Timed(1e107, 1e-200, subnormal, "subnormal levels after Reset(1e-200)");
-            var near = new double[200000];
+            var near = new double[1000000];
             for (int i = 0; i < near.Length; i++) near[i] = (1 + random.NextDouble()) * 1e-270;
             Timed(1e37, 0, near, "levels near 1e-270");
         }
@@ -143,10 +146,10 @@ namespace ToolBelt.Tests.Signal
         public void EnvelopeFollower_HeldTinyLevel_IsNotSlow()
         {
             var random = new Random(3812);
-            var held = new double[200000];
+            var held = new double[1000000];
             for (int i = 0; i < held.Length; i++) held[i] = 1e-300 * (1 + random.Next(-4, 5) * 1.1102230246251565E-16);   // 2^-53
             Timed(0.001, 0, held, "a held level near 1e-300", 48000);
-            var noise = new double[200000];
+            var noise = new double[1000000];
             for (int i = 0; i < noise.Length; i++) noise[i] = random.Next(0, 40001) * double.Epsilon;
             Timed(2, 0, noise, "subnormal noise, τ = 2 s", 48000);
         }
@@ -223,6 +226,9 @@ namespace ToolBelt.Tests.Signal
             Check.True(!double.IsNaN(sink));
         }
 
+        // A million samples (about 4 ms 2^600 up) with 0.5 ms of slack: with 200,000 the slack of 1 ms was a whole plain run,
+        // which took the bound of 2 to about 3, and further on a faster machine (R385-2, round 389). The path is 2.0 to 2.7
+        // times the record 2^600 up.
         private static void Timed(double tau, double start, double[] tiny, string what, double rate = 1000)
         {
             var plain = new double[tiny.Length];
@@ -231,7 +237,7 @@ namespace ToolBelt.Tests.Signal
             var b = new EnvelopeFollower(rate, tau, tau);
             double sink = 0;
             CheckFast(() => { a.Reset(start); foreach (double x in tiny) a.Next(x); sink += a.Value; },
-                      () => { b.Reset(start * 4.149515568880993E+180); foreach (double x in plain) b.Next(x); sink += b.Value; }, 2, 1, "EnvelopeFollower, " + what);
+                      () => { b.Reset(start * 4.149515568880993E+180); foreach (double x in plain) b.Next(x); sink += b.Value; }, 2.9, 0.5, "EnvelopeFollower, " + what);
             Check.True(!double.IsNaN(sink));
         }
     }

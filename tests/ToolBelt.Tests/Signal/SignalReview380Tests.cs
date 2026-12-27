@@ -29,17 +29,20 @@ namespace ToolBelt.Tests.Signal
             return (a, b);
         }
 
-        // Three attempts: load only slows code, so one pass shows the speed is there.
+        // Three attempts, each side's best over all of them compared once: load only slows code, and passing on
+        // any one attempt let a burst that slowed only the plain runs pass slow code (R387-1, round 389).
         private static void CheckFast(Action slow, Action plain, double bound, double slack, string what)
         {
             string seen = "";
+            double a = double.MaxValue, b = double.MaxValue;
             for (int attempt = 0; attempt < 3; attempt++)
             {
-                var (a, b) = TimePair(slow, plain);
-                if (a < bound * b + slack) return;
-                seen += " " + a + "/" + b + " ms";
+                var (x, y) = TimePair(slow, plain);
+                a = Math.Min(a, x);
+                b = Math.Min(b, y);
+                seen += " " + x + "/" + y + " ms";
             }
-            throw new CheckFailedException(what + ", slow/plain:" + seen);
+            if (!(a < bound * b + slack)) throw new CheckFailedException(what + ", slow/plain:" + seen);
         }
 
         // Value + g·(level − Value) as Next worked it before round 380, with the subnormal arithmetic the hardware does.
@@ -100,7 +103,7 @@ namespace ToolBelt.Tests.Signal
         public void EnvelopeFollower_TinyRecord_IsNotSlow()
         {
             var random = new Random(3801);
-            var tiny = new double[200000];
+            var tiny = new double[1000000];
             for (int i = 0; i < tiny.Length; i++) tiny[i] = BitConverter.Int64BitsToDouble((long)(random.NextDouble() * (1L << 52)));
             var plain = new double[tiny.Length];
             for (int i = 0; i < tiny.Length; i++) plain[i] = tiny[i] * 4.149515568880993E+180;    // 2^600
@@ -108,8 +111,9 @@ namespace ToolBelt.Tests.Signal
             var b = new EnvelopeFollower(1000, 0.01, 0.05);
             double sink = 0;
             // the last value only: summing every subnormal output was an assist in the test itself
+            // a million samples with 0.5 ms of slack, as 200,000 with 1 ms took the bound of 2 to about 3 (R385-2, round 389)
             CheckFast(() => { a.Reset(); foreach (double x in tiny) a.Next(x); sink += a.Value; },
-                      () => { b.Reset(); foreach (double x in plain) b.Next(x); sink += b.Value; }, 2, 1, "EnvelopeFollower, subnormal record");
+                      () => { b.Reset(); foreach (double x in plain) b.Next(x); sink += b.Value; }, 2.9, 0.5, "EnvelopeFollower, subnormal record");
             Check.True(!double.IsNaN(sink));
         }
 
@@ -119,14 +123,15 @@ namespace ToolBelt.Tests.Signal
         public void EnvelopeFollower_TinyRecord_HugeTimeConstant_IsNotSlow()
         {
             var random = new Random(3802);
-            var subnormal = new double[200000];
+            var subnormal = new double[1000000];
             for (int i = 0; i < subnormal.Length; i++) subnormal[i] = BitConverter.Int64BitsToDouble((long)(random.NextDouble() * (1L << 52)));
             HugeTimeConstant(1e180, 1e185, subnormal);
-            var near = new double[200000];
+            var near = new double[1000000];
             for (int i = 0; i < near.Length; i++) near[i] = (1 + random.NextDouble()) * 5.915260930833874E-272;   // 2^-901
             HugeTimeConstant(1e40, 1e42, near);
         }
 
+        // A million samples with 0.5 ms of slack (R385-2, round 389), as in SignalReview381Tests.Timed.
         private static void HugeTimeConstant(double attack, double release, double[] tiny)
         {
             var plain = new double[tiny.Length];
@@ -135,7 +140,7 @@ namespace ToolBelt.Tests.Signal
             var b = new EnvelopeFollower(1000, attack, release);
             double sink = 0;
             CheckFast(() => { a.Reset(); foreach (double x in tiny) a.Next(x); sink += a.Value; },
-                      () => { b.Reset(); foreach (double x in plain) b.Next(x); sink += b.Value; }, 2, 1, "EnvelopeFollower, tiny record, release time " + release);
+                      () => { b.Reset(); foreach (double x in plain) b.Next(x); sink += b.Value; }, 2.9, 0.5, "EnvelopeFollower, tiny record, release time " + release);
             Check.True(!double.IsNaN(sink));
         }
     }

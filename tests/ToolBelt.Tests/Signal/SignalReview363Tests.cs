@@ -27,18 +27,21 @@ namespace ToolBelt.Tests.Signal
             return (a, b);
         }
 
-        // Five attempts: load only slows code, so one pass shows the speed is there. With three of the best of three,
-        // Quantize_SubnormalCentres_AreFast failed once in a full verify on a machine short of memory (round 365).
+        // Five attempts, each side's best over all of them compared once: load only slows code, and passing on any one
+        // attempt let a burst that slowed only the plain runs pass slow code (R387-1, round 389). With three of the best of
+        // three, Quantize_SubnormalCentres_AreFast failed once in a full verify on a machine short of memory (round 365).
         private static void CheckFast(Action slow, Action plain, double bound, double slack, string what)
         {
             string seen = "";
+            double a = double.MaxValue, b = double.MaxValue;
             for (int attempt = 0; attempt < 5; attempt++)
             {
-                var (a, b) = TimePair(slow, plain);
-                if (a < bound * b + slack) return;
-                seen += " " + a + "/" + b + " ms";
+                var (x, y) = TimePair(slow, plain);
+                a = Math.Min(a, x);
+                b = Math.Min(b, y);
+                seen += " " + x + "/" + y + " ms";
             }
-            throw new CheckFailedException(what + ", slow/plain:" + seen);
+            if (!(a < bound * b + slack)) throw new CheckFailedException(what + ", slow/plain:" + seen);
         }
 
         // ---------- Spectrum.Amplitude: subnormal amplitudes ----------
