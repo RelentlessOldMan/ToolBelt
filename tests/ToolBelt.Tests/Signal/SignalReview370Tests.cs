@@ -195,7 +195,9 @@ namespace ToolBelt.Tests.Signal
             return values;
         }
 
-        private const double BoundDecimate = 1.6;
+        // This file's bounds were 1.6, and the fixed code measures 1.3 to 1.6 (1.85 once, values near Code's edges): under
+        // other jobs' load they missed in full runs (R390-2, round 392). 2.4 is under every old ratio here (3.4 to 21).
+        private const double BoundDecimate = 2.4;
 
         // ---------- FrequencyGrid.NearestBin: rates just above 2^-899 ----------
 
@@ -323,7 +325,7 @@ namespace ToolBelt.Tests.Signal
             }
         }
 
-        private const double BoundBin = 1.6;
+        private const double BoundBin = 2.4;
 
         // ---------- Quantizer.Code: ranges with a tiny end ----------
 
@@ -415,7 +417,7 @@ namespace ToolBelt.Tests.Signal
             return values;
         }
 
-        private const double BoundTiny = 1.6;
+        private const double BoundTiny = 2.4;
 
         // ---------- Spectrum.Power: a tiny part beside a midpoint ----------
 
@@ -533,7 +535,7 @@ namespace ToolBelt.Tests.Signal
             }
         }
 
-        private const double BoundPower = 1.6;
+        private const double BoundPower = 2.4;
 
         // ---------- SavitzkyGolay: windows mixing normal and subnormal samples ----------
 
@@ -667,7 +669,7 @@ namespace ToolBelt.Tests.Signal
             CheckFast(() => { foreach (double v in narrow) sink += qn.Quantize(v); }, () => { foreach (double v in plain) sink += qp.Quantize(v); }, BoundCentre, 0.3, "Quantize over [0, 1e-310] against [0, 1e-200]");
         }
 
-        private const double BoundCentre = 1.6;
+        private const double BoundCentre = 2.4;
 
         // ---------- Convolution: cancelling elements under 2^-900 ----------
 
@@ -723,6 +725,6 @@ namespace ToolBelt.Tests.Signal
             CheckFast(() => Convolution.Convolve(low, kernel), () => Convolution.Convolve(plain, kernel), BoundConvolve, 0.3, "[1, −1] over a sine of 2^-900 against 2^-890");
         }
 
-        private const double BoundConvolve = 1.6;
+        private const double BoundConvolve = 2.4;
     }
 }

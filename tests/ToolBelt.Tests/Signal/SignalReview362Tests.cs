@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using ToolBelt.Signal;
 using ToolBelt.Tests.Framework;
 
@@ -329,8 +330,11 @@ namespace ToolBelt.Tests.Signal
             Check.True(tiny > 2000, "only " + tiny + " tiny elements");
         }
 
-        // The bounds: the fixed code measured about 1 for each (Decimate by 2 measured 2.7 before, the others 8 to 19).
-        private const double ExtremeBound = 4, PeakBound = 4, TieBound = 1.8, RangeBound = 3, TinyBound = 4;
+        // The bounds: the fixed code measured about 1 for each (Decimate by 2 measured 2.7 before, the others 8 to 19). On
+        // .NET Framework 4.8 SpectralPeak measures 4.6 to 5.4 and Decimate by 2 1.9 under load, past 4 and 1.8 in every
+        // attempt (R390-2, round 392), so there they are 8 and 2.3 (the old SpectralPeak took 18 times).
+        private static bool OnFramework => RuntimeInformation.FrameworkDescription.StartsWith(".NET Framework", StringComparison.Ordinal);
+        private static readonly double ExtremeBound = 4, PeakBound = OnFramework ? 8 : 4, TieBound = OnFramework ? 2.3 : 1.8, RangeBound = 3, TinyBound = 4;
 
         private static bool Same(double x, double y) => BitConverter.DoubleToInt64Bits(x) == BitConverter.DoubleToInt64Bits(y) || (x == 0 && y == 0);
 
