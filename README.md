@@ -908,6 +908,7 @@ tests/
       SignalReview384Tests.cs (round 384: EnvelopeFollower with a subnormal weight, bit for bit against the old arithmetic, product ties, and timed against a normal weight)
       SignalReview385Tests.cs (round 385: EnvelopeFollower's scaled-path routes, silence under a subnormal envelope and a held level with unequal weights, timed against the record 2^600 up)
       SignalReview386Tests.cs (round 386: FIR low-pass and band-pass taps next to a sinc zero against exact reduction, Spectrum's subnormal amplitude just over half a unit)
+      SignalReview387Tests.cs (round 387: EnvelopeFollower's rises from a zero envelope, silence under a negative envelope and a held level near 1e-300, timed against the record 2^600 up)
     Objects/
       ActivatorUtilsTests.cs
       AttributeCacheTests.cs

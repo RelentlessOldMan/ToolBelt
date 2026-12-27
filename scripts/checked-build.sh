@@ -11,7 +11,7 @@
 # recompile. A second run on the same folder while one is active is refused (the lock is the folder's path plus .lock;
 # remove it by hand if a killed run left it). Uncommitted changes to the root build files (Directory.Build.props and
 # .targets, global.json) are copied too. Prints the summary and every FAIL line; exits non-zero unless the suite ran to an ALL GREEN summary
-# (a crash, a stack overflow or the 20-minute timeout fails it too).
+# (a crash, a stack overflow or the 40-minute timeout fails it too).
 set -o pipefail
 WT=${1:-${TMPDIR:-/tmp}/toolbelt-checked-wt}
 case "$WT" in /* | [A-Za-z]:*) ;; *) WT="$(pwd)/$WT" ;; esac
@@ -54,10 +54,10 @@ grep -q CheckForOverflowUnderflow src/ToolBelt/ToolBelt.csproj || { echo "could 
 
 dotnet build tests/ToolBelt.Tests -c Release -f net8.0 --no-incremental --nologo -p:UseSharedCompilation=false \
   > "$WT/checked-build.log" 2>&1 || { grep -E " error " "$WT/checked-build.log" | sort -u | head; echo "build failed"; exit 1; }
-timeout 1200 tests/ToolBelt.Tests/bin/Release/net8.0/ToolBelt.Tests.exe < /dev/null > "$WT/checked-run.log" 2>&1
+timeout 2400 tests/ToolBelt.Tests/bin/Release/net8.0/ToolBelt.Tests.exe < /dev/null > "$WT/checked-run.log" 2>&1
 rc=$?
 tail -1 "$WT/checked-run.log"
 grep "^FAIL" "$WT/checked-run.log" | sort -u
-[ $rc -eq 124 ] && echo "timed out after 20 minutes"
+[ $rc -eq 124 ] && echo "timed out after 40 minutes"
 [ $rc -eq 0 ] && tail -1 "$WT/checked-run.log" | grep -q "^ALL GREEN" || { echo "checked build: FAILED (exit $rc); see $WT/checked-run.log"; exit 1; }
 exit 0

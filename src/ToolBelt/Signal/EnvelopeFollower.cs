@@ -60,9 +60,15 @@ namespace ToolBelt.Signal
                 // product can be subnormal (a difference under product), as subnormal levels under an envelope near 1,
                 // every operation normal, were 1.9 to 2.7 times as long 2^600 up (R381-3). Under 2^-968 the difference can
                 // itself be subnormal: formed first, a held level near 1e-300 was 5 times as long.
+                // On the both-tiny route, with one of them 0, the direction is known (a zero envelope rises; silence falls,
+                // or rises onto a negative envelope) and the step is worked only for the other under that direction's
+                // product, TinyNext's own test: under the larger weight's, rises from a zero envelope with a fast attack and
+                // slow release (a level past the attack's product) entered to be sent back, 1.8 times as long as 2^600 up
+                // (R385-1). Tested on both routes, the extra test made levels near 1e-270 1.1 times as long.
                 double difference;
-                if ((level < 4.008336720017946E-292 && size < 4.008336720017946E-292)                // 2^-968
-                    || ((difference = Math.Abs(level - Value)) < _product && difference != 0))
+                if (level < 4.008336720017946E-292 && size < 4.008336720017946E-292                  // 2^-968
+                    ? (level == 0 ? size < (Value < 0 ? _attackProduct : _releaseProduct) : size != 0 || level < _attackProduct)
+                    : (difference = Math.Abs(level - Value)) < _product && difference != 0)
                 {
                     double scaled = TinyNext(level, size);
                     if (!double.IsNaN(scaled)) return scaled;
