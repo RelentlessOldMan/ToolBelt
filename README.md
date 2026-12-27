@@ -911,6 +911,7 @@ tests/
       SignalReview387Tests.cs (round 387: EnvelopeFollower's rises from a zero envelope, silence under a negative envelope and a held level near 1e-300, timed against the record 2^600 up)
       SignalReview388Tests.cs (round 388: Window.CoherentGain's means under 2^-900 against the exact mean, and windows cancelling to a subnormal mean timed against a normal one)
       SignalReview389Tests.cs (round 389: every Signal review CheckFast, found by reflection, against a burst of load that slows only the later plain runs)
+      SignalReview390Tests.cs (round 390: TimeDelayEstimate.CrossCorrelationPeak on decaying tails timed whole and part by part, and records near the new cut-offs against the exact peak)
     Objects/
       ActivatorUtilsTests.cs
       AttributeCacheTests.cs

@@ -39,8 +39,8 @@ namespace ToolBelt.Signal
             // Each input is scaled to a peak of 1 first: the products overflowed (NaN, so lag 0 with value −∞) from about
             // 1e154 and underflowed (every lag 0, so lag 0) below about 1e-165. The value is scaled back at the end.
             double sa = MaxAbs(reference), sb = MaxAbs(delayed);
-            var fa = Fft.Forward(Pad(reference, m, sa));
-            var fb = Fft.Forward(Pad(delayed, m, sb));
+            var fa = Fft.Forward(Pad(reference, m, sa, true));
+            var fb = Fft.Forward(Pad(delayed, m, sb, true));
             var prod = new Complex[m];
             // conj(A)·B places lag k = sum_l delayed[l+k]·reference[l], so a right-shifted (later)
             // delayed copy peaks at a positive lag — the intuitive sign.
@@ -57,13 +57,7 @@ namespace ToolBelt.Signal
             if (value == 0 || double.IsNaN(value) || double.IsInfinity(value)) return (lag, value * sa * sb);
             var p = Decompose(new[] { value, sa, sb });
             double result = ToDouble(new BigInteger(p[0].Mantissa) * p[1].Mantissa * p[2].Mantissa, p[0].Exponent + p[1].Exponent + p[2].Exponent);
-            if (Math.Abs(result) < 2.2250738585072014e-308)
-            {
-                var r = Decompose(reference);
-                var d = Decompose(delayed);
-                int e = MinExponent(r) + MinExponent(d);
-                result = ToDouble(ExactDot(r, d, lag, e), e);
-            }
+            if (Math.Abs(result) < 2.2250738585072014e-308) result = ExactRounded(reference, delayed, lag);
             return (lag, result);
         }
 
@@ -86,8 +80,8 @@ namespace ToolBelt.Signal
             int len = a.Length;
             int m = PaddedLength(2L * len, nameof(a));
 
-            var fa = Fft.Forward(Pad(a, m, MaxAbs(a)));                 // scaled, as above: PHAT itself is scale-free
-            var fb = Fft.Forward(Pad(b, m, MaxAbs(b)));
+            var fa = Fft.Forward(Pad(a, m, MaxAbs(a), false));                 // scaled, as above: PHAT itself is scale-free
+            var fb = Fft.Forward(Pad(b, m, MaxAbs(b), false));
             var cross = new Complex[m];
             double peak = 0;
             for (int i = 0; i < m; i++)
@@ -135,10 +129,15 @@ namespace ToolBelt.Signal
             return p;
         }
 
-        private static double[] Pad(double[] x, int length, double scale)
+        // With flush, samples under 2^-600 of the scale are padded as 0: the FFT only picks the lags to sum again, within a
+        // tolerance of at least 1e-12 (the norms are at least 1/4), and they move any lag's value by under n·2^-600. Kept, a
+        // decaying tail was subnormal through most of the FFT's passes, 4.3 times as long as with the tail cut to 0 (R374-1,
+        // round 390). PHAT keeps them: it divides each bin by its magnitude, so a bin of only tiny terms is not negligible.
+        private static double[] Pad(double[] x, int length, double scale, bool flush)
         {
             var padded = new double[length];
-            for (int i = 0; i < x.Length; i++) padded[i] = x[i] / scale;
+            double tiny = flush ? scale * 2.409919865102884E-181 : 0;      // 2^-600
+            for (int i = 0; i < x.Length; i++) padded[i] = Math.Abs(x[i]) < tiny ? 0 : x[i] / scale;
             return padded;
         }
 
@@ -176,6 +175,7 @@ namespace ToolBelt.Signal
             if (work > budget) candidates = Highest(corr, candidates, reference, delayed, budget);
             bool any = candidates.Count > 0;
             const double Low = 1e-140, High = 1e140;
+            double peakA = sa, peakB = sb;
             bool raw = sa > Low && sa < High && sb > Low && sb < High;
             if (raw) sa = sb = 1;
             if (!any) return (lag, value, false);
@@ -187,19 +187,28 @@ namespace ToolBelt.Signal
             (int, double, bool) Finish(int k, (double Sum, double Bound) s)
             {
                 if (s.Bound <= Math.Abs(s.Sum) * 1e-12 && TryRounded(reference, delayed, sa, sb, k, raw, out double rounded)) return (k, rounded, raw);
-                var r = Decompose(reference);
-                var d = Decompose(delayed);
-                int e = MinExponent(r) + MinExponent(d);
-                return (k, ToDouble(ExactDot(r, d, k, e), e), true);
+                return (k, ExactRounded(reference, delayed, k), true);
             }
             int bestLag = 0;
             double best = double.NegativeInfinity, bestBound = 0;
             bool grid = OnGrid(reference, delayed, sa, sb);
+            // Off the grid the direct sums leave out samples under 2^-600 of their signal's peak, each product then under
+            // 2^-600 of the peaks' product, and widen their bounds by as much a term: subnormal products made a decaying
+            // tail's direct sum 27 times as long as with the tail cut to 0 (R374-1, round 390). The exact sums keep them.
+            double[] ra = reference, da = delayed;
+            double slack = 0;
+            if (!grid)
+            {
+                ra = Flushed(reference, peakA * 2.409919865102884E-181);   // 2^-600
+                da = Flushed(delayed, peakB * 2.409919865102884E-181);
+                if (ra != reference || da != delayed) slack = Math.Max(peakA * 2.409919865102884E-181 / sa * (peakB / sb), double.Epsilon);
+            }
             var sums = new (double Sum, double Bound)[candidates.Count];
             for (int i = 0; i < candidates.Count; i++)
             {
                 int k = candidates[i];
-                sums[i] = Direct(reference, delayed, sa, sb, k);
+                sums[i] = Direct(ra, da, sa, sb, k);
+                sums[i].Bound += 2 * slack * Length(reference, delayed, k);
                 if (grid) sums[i].Bound = 0;
                 if (sums[i].Sum > best || (sums[i].Sum == best && Math.Abs(k) < Math.Abs(bestLag))) { best = sums[i].Sum; bestBound = sums[i].Bound; bestLag = k; }
             }
@@ -366,6 +375,19 @@ namespace ToolBelt.Signal
             return ((s0 + s1) + (s2 + s3), 2.3e-16 * (n + 4) * abs + 4 * (n + 1) * double.Epsilon);
         }
 
+        // x with its samples under tiny in magnitude set to 0, or x itself when it has none.
+        private static double[] Flushed(double[] x, double tiny)
+        {
+            double[]? flushed = null;
+            for (int i = 0; i < x.Length; i++)
+            {
+                if (x[i] == 0 || !(Math.Abs(x[i]) < tiny)) continue;
+                flushed ??= (double[])x.Clone();
+                flushed[i] = 0;
+            }
+            return flushed ?? x;
+        }
+
         // 1/scale, when it is exact (scale a power of two from 2^-1023 up): x·(1/scale) is then x/scale, rounded alike.
         private static bool Exact(double scale, out double inverse)
         {
@@ -444,24 +466,38 @@ namespace ToolBelt.Signal
             return loA + loB >= -1074 && hiA + hiB + 2 + bits <= 53 + loA + loB && hiA + hiB + 2 + bits <= 1023;
         }
 
-        // The lowest and highest set bits' places over the samples divided by scale; false when a division rounds.
+        // The lowest and highest set bits' places over the samples divided by scale; false when a division rounds, or once
+        // they span more than 51 places (OnGrid needs both spans' total within 51). For a power-of-two scale (2^shift) they
+        // are the samples' own places less shift, read from the bits: dividing and multiplying back took two subnormal
+        // operations a sample on a decaying tail, which also went on to its end after the span had failed (R374-1, round 390).
         private static bool Places(double[] x, double scale, out int lo, out int hi)
         {
             lo = int.MaxValue;
             hi = int.MinValue;
+            var (scaleMan, scaleExp) = Decompose(scale);
+            int shift = 0;
+            bool power = scaleMan > 0 && (scaleMan & (scaleMan - 1)) == 0;
+            if (power) for (shift = scaleExp; scaleMan > 1; scaleMan >>= 1) shift++;
             foreach (double v in x)
             {
-                double w = v / scale;
-                if (w * scale != v) return false;
+                double w = v;
+                if (!power)
+                {
+                    w = v / scale;
+                    if (w * scale != v) return false;
+                }
                 if (w == 0) continue;
                 var (man, exp) = Decompose(w);
+                if (power) exp -= shift;
                 long u = Math.Abs(man);
                 int low = exp;
                 while ((u & 1) == 0) { u >>= 1; low++; }
                 int high = low;
                 while (u > 1) { u >>= 1; high++; }
+                if (power && (low < -1074 || high > 1023)) return false;   // v/scale would round or overflow
                 lo = Math.Min(lo, low);
                 hi = Math.Max(hi, high);
+                if (hi - lo > 51) return false;
             }
             return true;
         }
@@ -611,32 +647,23 @@ namespace ToolBelt.Signal
             return negative ? -r : r;
         }
 
-        private static int MinExponent((long Mantissa, int Exponent)[] x)
+        // The exact correlation at lag k, rounded once: summed in the fixed-point digits, not in BigInteger, whose shifted
+        // product per term made a decaying tail (products under 2^-900, which TryCompensated leaves) 1.9 times as long as
+        // the same record with the tail cut to 0 (R374-1, round 390).
+        private static double ExactRounded(double[] reference, double[] delayed, int k)
         {
-            int min = int.MaxValue;
-            foreach (var v in x) if (v.Mantissa != 0) min = Math.Min(min, v.Exponent);
-            return min == int.MaxValue ? 0 : min;
+            var digits = new long[AccumulatorDigits];
+            bool negative = ExactDigits(reference, delayed, k, digits);
+            double exact = Round(digits);
+            return negative ? -exact : exact;
         }
 
-        // The exact correlation at lag k, in units of 2^e0.
-        private static BigInteger ExactDot((long Mantissa, int Exponent)[] reference, (long Mantissa, int Exponent)[] delayed, int k, int e0)
-        {
-            BigInteger sum = BigInteger.Zero;
-            int from = Math.Max(0, -k), to = Math.Min(reference.Length, delayed.Length - k);
-            for (int l = from; l < to; l++)
-            {
-                var a = reference[l];
-                var b = delayed[l + k];
-                if (a.Mantissa == 0 || b.Mantissa == 0) continue;
-                sum += (new BigInteger(a.Mantissa) * b.Mantissa) << (a.Exponent + b.Exponent - e0);
-            }
-            return sum;
-        }
-
+        // Samples under 2^-500 of the scale are left out: their squares, under 2^-1000, only set the tolerance, whose sum
+        // is at least 1/4, and each was two subnormal operations (34 times as long on a decaying tail; round 390).
         private static double SumSquares(double[] x, double scale)
         {
-            double sum = 0;
-            foreach (double v in x) { double s = v / scale; sum += s * s; }
+            double sum = 0, tiny = scale * 3.054936363499605E-151;          // 2^-500
+            foreach (double v in x) { if (Math.Abs(v) < tiny) continue; double s = v / scale; sum += s * s; }
             return sum;
         }
 
