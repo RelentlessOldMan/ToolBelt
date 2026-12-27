@@ -912,6 +912,7 @@ tests/
       SignalReview388Tests.cs (round 388: Window.CoherentGain's means under 2^-900 against the exact mean, and windows cancelling to a subnormal mean timed against a normal one)
       SignalReview389Tests.cs (round 389: every Signal review CheckFast, found by reflection, against a burst of load that slows only the later plain runs)
       SignalReview390Tests.cs (round 390: TimeDelayEstimate.CrossCorrelationPeak on decaying tails timed whole and part by part, and records near the new cut-offs against the exact peak)
+      SignalReview391Tests.cs (round 391: round 389's burst with the plain spins stretched as by preemption)
     Objects/
       ActivatorUtilsTests.cs
       AttributeCacheTests.cs
