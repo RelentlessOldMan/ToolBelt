@@ -146,7 +146,7 @@ namespace ToolBelt.Signal
                     return mean * 18446744073709551616.0;                   // 2^64
             }
             if (TryMean(window, 1, out mean)) return mean;
-            if (Math.Abs(mean) < 1.1830521861667747E-271 && TryMean(window, Up, out mean) && (mean == 0 || Math.Abs(mean) >= 1.7210290925524478E-127))
+            if (Math.Abs(mean) < 1.1830521861667747E-271 && Math.Abs(mean) >= 1.1125369292536007E-308 && TryMean(window, Up, out mean) && (mean == 0 || Math.Abs(mean) >= 1.7210290925524478E-127))
                 return mean * Down;                                         // 2^-422 times 2^-600 is 2^-1022: exact
             return ExactMean(window, window.Length, 0);
         }
@@ -166,20 +166,36 @@ namespace ToolBelt.Signal
             bool whole = scale == 0;
             mean = 0;
             int count = window.Length;
-            double s = -0.0, c = 0, d = 0, size = 0, tiny = 0;               // from −0: a sum of −0 entries is −0 ([−0] gave +0)
-            for (int j = 0; j < count; j++)
+            double s = -0.0, c = 0, d = 0, size = 0, tiny = 0, tinySum = 0;  // from −0: a sum of −0 entries is −0 ([−0] gave +0)
+            for (int j = 0; j <= count; j++)
             {
-                double w = window[j];
-                // At scale 1 a subnormal entry is left out and its size, in units of 2^-1074 from its mantissa, goes into the
-                // bound: each one was a microcode assist in every sum it entered, and a window with a subnormal tail took 5 to
-                // 8.5 times as long as with the tail 2^80 up (round 379). Their total is a sum of whole numbers, within
-                // count·2^-53 of itself relatively.
-                if (scale == 1 && Math.Abs(w) < 2.2250738585072014E-308 && w != 0)   // 2^-1022
+                double x;
+                if (j == count)
                 {
-                    tiny += BitConverter.DoubleToInt64Bits(w) & 0xFFFFFFFFFFFFFL;
-                    continue;
+                    // The subnormal entries left out are added once, exactly while their sizes sum under 2^53 units (so every
+                    // partial sum was exact): in the bound, a mean they carried could never be settled, and a normal window
+                    // cancelling to a subnormal mean went exact, 2.2 to 2.8 times as long (round 388).
+                    if (!(tiny != 0 && tiny < 9007199254740992.0)) break;   // 2^53
+                    x = tinySum * double.Epsilon;
+                    tiny = 0;
                 }
-                double x = whole ? InUnits(w) : scale == Up ? ScaleUp(w) : w * scale, sum = s + x, v = sum - s, e = (s - (sum - v)) + (x - v);
+                else
+                {
+                    double w = window[j];
+                    // At scale 1 a subnormal entry is left out and its size, in units of 2^-1074 from its mantissa, goes into
+                    // the bound: each one was a microcode assist in every sum it entered, and a window with a subnormal tail
+                    // took 5 to 8.5 times as long as with the tail 2^80 up (round 379). Their total is a sum of whole numbers,
+                    // within count·2^-53 of itself relatively.
+                    if (scale == 1 && Math.Abs(w) < 2.2250738585072014E-308 && w != 0)   // 2^-1022
+                    {
+                        long bits = BitConverter.DoubleToInt64Bits(w), units = bits & 0xFFFFFFFFFFFFFL;
+                        tiny += units;
+                        tinySum += bits < 0 ? -units : units;
+                        continue;
+                    }
+                    x = whole ? InUnits(w) : scale == Up ? ScaleUp(w) : w * scale;
+                }
+                double sum = s + x, v = sum - s, e = (s - (sum - v)) + (x - v);
                 s = sum;
                 double c1 = c + e, v1 = c1 - c, e1 = (c - (c1 - v1)) + (e - v1);
                 c = c1;
@@ -208,7 +224,10 @@ namespace ToolBelt.Signal
             for (int step = 0; step < 4; step++)
             {
                 double aq = Math.Abs(q);
-                if (!(aq >= 1.1830521861667747E-271 && aq <= limit)) return false;   // 2^-900
+                // At scale 1 a mean under 2^-900 is settled too, subnormal ones on their own grid: every double is a multiple of
+                // 2^-1074 and n a whole number, so each product and sum here is one, exact when it is subnormal, and Dekker's
+                // split stays exact. Scaled, the mean would be rounded on the wrong grid.
+                if (!(aq >= (scale == 1 ? double.Epsilon : 1.1830521861667747E-271) && aq <= limit)) return false;   // 2^-900
                 t = Split * q;
                 double p = q * m, qh = t - (t - q), ql = q - qh;
                 double pe = ((qh * mh - p) + qh * ml + ql * mh) + ql * ml;  // q·n = p + pe exactly

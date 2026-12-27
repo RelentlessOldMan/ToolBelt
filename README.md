@@ -909,6 +909,7 @@ tests/
       SignalReview385Tests.cs (round 385: EnvelopeFollower's scaled-path routes, silence under a subnormal envelope and a held level with unequal weights, timed against the record 2^600 up)
       SignalReview386Tests.cs (round 386: FIR low-pass and band-pass taps next to a sinc zero against exact reduction, Spectrum's subnormal amplitude just over half a unit)
       SignalReview387Tests.cs (round 387: EnvelopeFollower's rises from a zero envelope, silence under a negative envelope and a held level near 1e-300, timed against the record 2^600 up)
+      SignalReview388Tests.cs (round 388: Window.CoherentGain's means under 2^-900 against the exact mean, and windows cancelling to a subnormal mean timed against a normal one)
     Objects/
       ActivatorUtilsTests.cs
       AttributeCacheTests.cs
