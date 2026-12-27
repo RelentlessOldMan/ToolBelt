@@ -605,11 +605,18 @@ namespace ToolBelt.Process
         // while the callbacks get through the lines queued before the budget ran out (each grace period must finish one),
         // then allows the grace period for the pipes to close. Text read after that is the child's (or a grandchild's)
         // and still counts against the timeout.
+        // The budget is at least a grace period, so a call already under way when it began and still unfinished at its end
+        // is stuck. Waiting another grace period for it, then StopCallbacks' second, held a run killed at its timeout 3 s
+        // past the kill, not the 2 the docs give, and a call that ended in that extra second let the rest of the backlog run
+        // before the run returned (round 393).
         private static bool ReadersEndWithin(RunState run, int milliseconds)
         {
+            long before = Interlocked.Read(ref run.CallbacksDone);
+            bool waiting = Backlog(run, Interlocked.Read(ref run.Out.Queued), Interlocked.Read(ref run.Err.Queued));
             if (run.ReadersLeft.Wait(milliseconds)) return true;
             long outQueued = Interlocked.Read(ref run.Out.Queued), errQueued = Interlocked.Read(ref run.Err.Queued);
             if (!Backlog(run, outQueued, errQueued)) return false;
+            if (waiting && Interlocked.Read(ref run.CallbacksDone) == before) return false;
             do
             {
                 long done = Interlocked.Read(ref run.CallbacksDone);
@@ -622,9 +629,12 @@ namespace ToolBelt.Process
         // RunAsync's ReadersEndWithin.
         private static async Task<bool> OutputClosesWithin(RunState run, int milliseconds, CancellationToken cancellationToken)
         {
+            long before = Interlocked.Read(ref run.CallbacksDone);
+            bool waiting = Backlog(run, Interlocked.Read(ref run.Out.Queued), Interlocked.Read(ref run.Err.Queued));
             if (await CompletesWithin(run.OutputClosed, milliseconds, cancellationToken).ConfigureAwait(false)) return true;
             long outQueued = Interlocked.Read(ref run.Out.Queued), errQueued = Interlocked.Read(ref run.Err.Queued);
             if (!Backlog(run, outQueued, errQueued)) return false;
+            if (waiting && Interlocked.Read(ref run.CallbacksDone) == before) return false;
             do
             {
                 if (cancellationToken.IsCancellationRequested) return false;
